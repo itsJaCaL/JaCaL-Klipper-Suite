@@ -20,12 +20,13 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Temperature offset and fan scaling**: `_JKS_TEMP_OFFSET EXTRUDER=5` or `_JKS_FAN_SCALE PERCENT=80` for this print only. Applies to the slicer's own M104 / M106 with `scaling_aliases.cfg` turned on.
 - **Parking**: pick back, front, centre or "here" from the menu (separately for pause and end of print). No config editing.
 - **Build plates**: each plate keeps its own Z offset. Babystep once, press Save, and every print on that plate starts right. Each plate can keep its own saved mesh too. Orca can pick the plate for you.
+- **Nozzle change** (in the `JKS` menu): unloads, parks the head at the front within reach, heats for a hot swap with a 15-minute safety switch-off, asks which nozzle went in, then reminds you to redo the Z offset.
 - **Slow bed cooldown**: after ABS, ASA, PC, PA and other warm-chamber materials the bed steps down 10 C every 3 minutes instead of switching off, so corners don't lift and layers don't crack. On by default for those materials, changeable in Settings.
 - **MMUs**: Load and Unload use the MMU's own commands on Happy Hare, AFC / BoxTurtle and Trad Rack, so it forms the tip and keeps track of the filament.
 - **Happy Hare**: JKS works alongside it. An ERCF error gets the same pause popup, with MMU status and recover buttons, and the print stops before heating if a gate holds a different material from what the slicer expects.
 - **Filament**: load, unload with tip shaping, M600 colour change, and a guided cold pull.
 - **Nozzles**: size, material (brass, plated copper, stainless, hardened steel, tungsten carbide, ruby, diamond) and style (standard, CHT, high flow, Volcano). Add your own with `_JKS_ADD_NOZZLE`. A CHT or Volcano purges faster.
-- **Calibration wizards** (`JKS_CALIBRATE`): hardware check, PID, extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper, skew, then per material: temperature tower, pressure advance lines, flow squares, retraction towers and max flow. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
+- **Calibration wizards** (`JKS_CALIBRATE`): hardware check (live endstop and probe check, probe accuracy), PID, extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper (with an accelerometer, or a printed ringing box you measure with calipers), max speed and acceleration (does the head land back on its mark), skew, then per material: temperature tower, pressure advance lines, flow squares, retraction towers and max flow. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
 - **Diagnostics**: `_JKS_EXPORT_DIAGNOSTICS` prints everything JKS found and how it is set up, ready to paste into a support question.
 - **Extras**: the air filter runs during and after ABS/ASA prints, status LEDs and beeper work if fitted, and the printer can power off once it has cooled.
 - **Settings popup**: the common settings can be flipped from the menu (Settings), no config editing. Saved across restarts.
@@ -72,7 +73,7 @@ By default JKS uses its own names (`_JKS_PRINT_START`, `JKS_PAUSE`...) so it nev
 ```
 
 Two more opt-in files, same idea:
-- `slicer_aliases.cfg` - G-codes other slicers and printers send: `M900 K` (pressure advance), `M141` / `M191` (chamber), `M201` / `M203` / `M205` (limits), `G27` (park), `M701` / `M702` (load / unload), `M601` / `M602` (pause / resume).
+- `slicer_aliases.cfg` - G-codes other slicers and printers send: `M900 K` (pressure advance), `M141` / `M191` (chamber), `M201` / `M203` / `M205` (limits), `G27` (park), `M701` / `M702` (load / unload), `M601` / `M602` (pause / resume), `M420 S1` / `S0` (load / clear the saved mesh).
 - `scaling_aliases.cfg` - wraps `M104` / `M109` / `M140` / `M190` / `M106` so `_JKS_TEMP_OFFSET` and `_JKS_FAN_SCALE` change what the slicer asks for.
 
 First remove any other `PAUSE`, `RESUME`, `CANCEL_PRINT` and `START_PRINT` macros, for example `mainsail.cfg` or Creality's `gcode_macro.cfg`. Klipper merges sections with the same name instead of warning you. `toolhead_aliases.cfg` does the same for the Load / Unload / Clean / Park buttons on the toolhead card.

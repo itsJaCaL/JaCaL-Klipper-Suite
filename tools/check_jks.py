@@ -131,7 +131,7 @@ _JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CA
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
-MMU_STATUS MMU_RECOVER MMU_CHECK_GATE MMU_LOAD MMU_UNLOAD MMU_SELECT TOOL_LOAD TOOL_UNLOAD
+MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER MMU_LOAD MMU_UNLOAD MMU_SELECT TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 M104.557 M109.557 M140.557 M190.557 M106.557'''.split())
 
@@ -355,7 +355,7 @@ def printer_base(settings, size=(300, 300, 300), delta=False):
         amin, amax = {'x': 0, 'y': 0, 'z': -2}, {'x': size[0], 'y': size[1], 'z': size[2]}
     p = {
         'configfile': {'settings': settings},
-        'toolhead': {'axis_minimum': amin, 'axis_maximum': amax, 'homed_axes': '',
+        'toolhead': {'axis_minimum': amin, 'axis_maximum': amax, 'homed_axes': '', 'max_velocity': 300.0, 'max_accel': 3000.0,
                      'extruder': 'extruder', 'position': {'x': 0, 'y': 0, 'z': 0}},
         'gcode_move': {'gcode_position': {'x': 10, 'y': 10, 'z': 0.6}, 'homing_origin': {'x': 0.0, 'y': 0.0, 'z': 0.0}},
         'extruder': {'temperature': 24.0, 'target': 0.0, 'can_extrude': False},
@@ -674,6 +674,63 @@ def scenario_cooldown(macros, delayed):
     sim.require('slow cooldown stopped', 'stop button')
 
 
+def scenario_yumi_ideas(macros, delayed):
+    """Nozzle change, probe accuracy, M420 (needs the slicer aliases)."""
+    s = {'printer': {'kinematics': 'cartesian', 'max_velocity': 300, 'max_accel': 3000},
+         'extruder': {'nozzle_diameter': 0.4, 'min_extrude_temp': 170, 'max_extrude_only_distance': 50.0, 'max_temp': 300},
+         'heater_bed': {}, 'bltouch': {'x_offset': -30.0, 'y_offset': 0.0}, 'pause_resume': {}, 'save_variables': {},
+         'bed_mesh': {'mesh_min': (30.0, 30.0), 'mesh_max': (190.0, 190.0)}}
+    p = printer_base(s, (220, 220, 250))
+    p['print_stats']['state'] = 'standby'
+    p['probe'] = {'last_z_result': 0.0, 'last_query': False}
+    sim = Sim(macros, delayed, p, 'Yumi ideas')
+    sim.step('_JKS_DETECT')
+    # nozzle change
+    sim.step('JKS')
+    sim.require('Change nozzle (hot swap)', 'menu button')
+    sim.step('_JKS_NOZZLE_SWAP')
+    sim.require('Unload, then heat to 240C', 'PLA swaps at 240')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_NOZZLE_SWAP STEP=go UNLOAD=1 TEMP=240')
+    sim.require('JKS_UNLOAD TEMP=210', 'unloads at the material temperature')
+    sim.require('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=240', 'heats for the swap')
+    sim.require('prompt_begin Change nozzle - heating', 'heating popup')
+    if sim.saw('TEMPERATURE_WAIT SENSOR=extruder MINIMUM=237'):
+        err('[nozzle] heat-up must not block the Cancel button')
+    p['extruder']['temperature'] = 239.0
+    sim.fire('_JKS_NOZZLE_SWAP_HEAT')
+    sim.require('prompt_begin Change nozzle - swap it now', 'swap popup once hot')
+    sim.step('_JKS_NOZZLE_SWAP STEP=done')
+    sim.require('prompt_begin Nozzle size (step 1 of 3)', 'asks for the new nozzle')
+    if p['extruder']['target'] != 0:
+        err('[nozzle] heater left on after Done')
+    sim.step('_JKS_SET_NOZZLE DIAMETER=0.6 ASK_TYPE=1')
+    sim.step('_JKS_SET_NOZZLE TYPE=hardened_steel ASK_STYLE=1')
+    sim.step('_JKS_SET_NOZZLE STYLE=standard')
+    sim.require('prompt_begin Change nozzle - nearly done', 'Z offset reminder after the style')
+    if p['gcode_macro _JKS_NOZZLE_SWAP']['active']:
+        err('[nozzle] swap still marked active')
+    sim.step('_JKS_NOZZLE_SWAP STEP=go TEMP=240')
+    sim.step('_JKS_NOZZLE_SWAP STEP=cancel')
+    if p['extruder']['target'] != 0 or '_JKS_NOZZLE_SWAP_HEAT' in sim.timers:
+        err('[nozzle] cancel left the heater or the watch on')
+    # probe accuracy
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PROBE_ACC')
+    sim.require('G1 X140.00 Y110.00', 'probe (not nozzle) over the middle')
+    if sim.log.count('PROBE') != 10:
+        err('[probe acc] expected 10 probes, got %d' % sim.log.count('PROBE'))
+    sim.require('prompt_begin Probe accuracy - result', 'result popup')
+    sim.require('range 0.0000 mm', 'range shown')
+    sim.require('Excellent', 'verdict')
+    # M420
+    p['bed_mesh'] = {'profiles': {'default': {}}}
+    sim.step('M420 S1')
+    sim.require('BED_MESH_PROFILE LOAD=default', 'M420 S1 loads the mesh')
+    sim.step('M420 S0')
+    sim.require('BED_MESH_CLEAR', 'M420 S0 clears')
+
+
 def scenario_help(macros, delayed):
     """JKS_HELP reads the macro descriptions from configfile, like Klipper does."""
     cp = load()
@@ -773,10 +830,10 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_PA')
     sim.require('Heads up: not done yet - hardware check, PID', 'material test warns about machine steps')
     sim.step('JKS_CALIBRATE')
-    for want in ('1. Hardware check', '4. Level the bed', '6. Axis twist', '8. Skew', '9. Temperature tower (PLA)', '10. Pressure advance (PLA)', '12. Retraction (PLA)'):
+    for want in ('1. Hardware check', '4. Level the bed', '6. Axis twist', '9. Skew', '10. Temperature tower (PLA)', '11. Pressure advance (PLA)', '13. Retraction (PLA)'):
         sim.require(want, 'calibrate menu item')
-    if sim.saw('7. Input shaper'):
-        err('[Calibrate] input shaper offered without an accelerometer')
+    sim.require('7. Input shaper|_JKS_CAL_RINGING', 'printed ringing test without an accelerometer')
+    sim.require('8. Max speed and acceleration', 'speed test step')
     # hardware
     sim.step('_JKS_CAL_BUZZ_MENU')
     sim.require('_JKS_CAL_DO ACTION=buzz STEPPER=stepper_x', 'buzz stepper_x')
@@ -865,14 +922,55 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_MF_SAVE VALUE=4')
     if sv.get('jks_cal_pla_max_flow') != 4.0:
         err('[Calibrate] max flow not saved: %s' % sv)
+    # speed test: mark, run, result
+    p['print_stats']['state'] = 'standby'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_SPEED')
+    sim.require('Test 300 mm/s, 3000 mm/s2', 'speed test offers the config limits')
+    sim.step('_JKS_CAL_SPEED_MARK VELOCITY=375 ACCEL=3750')
+    sim.require('prompt_begin Mark the spot', 'mark popup')
+    sim.step('_JKS_CAL_SPEED_RUN')
+    sim.require('SET_VELOCITY_LIMIT VELOCITY=375.0 ACCEL=3750.0', 'test limits set')
+    sim.require('prompt_begin Is it back on the mark?', 'asks if it moved')
+    if not sim.log or not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=300') for l in sim.log):
+        err('[Calibrate] speed test did not put the limits back')
+    sim.step('_JKS_CAL_SPEED_RESULT OK=0')
+    sim.require('Try 25% slower', 'failed run offers slower')
+    sim.step('_JKS_CAL_SPEED_RESULT OK=1')
+    if sv.get('jks_speed_ok') != {'v': 375.0, 'a': 3750.0}:
+        err('[Calibrate] speed pass not saved: %s' % sv.get('jks_speed_ok'))
+    # ringing test print, then the frequency maths
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_RINGING')
+    sim.require('Print the ringing test', 'ringing popup')
+    sim.step('_JKS_CAL_RINGING GO=1')
+    sim.require('SET_PRESSURE_ADVANCE ADVANCE=0', 'PA off for the ringing test')
+    sim.require('SET_VELOCITY_LIMIT ACCEL=1200', 'first band accel (40% of 3000)')
+    sim.require('SET_VELOCITY_LIMIT ACCEL=3000', 'top band at max accel')
+    sim.require('prompt_begin Measure the ripples', 'ringing result popup')
+    if not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=') for l in sim.log):
+        err('[Calibrate] ringing test did not put the limits back')
+    pend = sv.get('jks_cal_pending', {})
+    if pend.get('test') != 'ringing' or not pend.get('v'):
+        err('[Calibrate] ringing pending result missing speed: %s' % pend)
+    v = pend.get('v', 0)
+    sim.out.clear()
+    sim.step('_JKS_CAL_SHAPER AXIS=X DISTANCE=%s COUNT=6' % (v * 6 / 45.0))
+    sim.require('X rings at 45.0 Hz', 'frequency from the measurement')
+    sim.require('shaper_freq_x: 45.0', 'printer.cfg line')
+    sim.step('_JKS_CAL_SHAPER AXIS=Y DISTANCE=1 COUNT=6')
+    sim.require('outside what printers ring at', 'silly numbers rejected')
+    sim.step('_JKS_CAL_SHAPER AXIS=Y DISTANCE=%s COUNT=5' % (v * 5 / 38.0))
+    if sv.get('jks_shaper_y') != 38.0 or sv.get('jks_cal_pending'):
+        err('[Calibrate] Y shaper not saved or pending not cleared: %s %s' % (sv.get('jks_shaper_y'), sv.get('jks_cal_pending')))
     done = set(sv.get('jks_cal_done', []))
-    for k in ('hardware', 'pid', 'extruder', 'level', 'z_offset', 'twist', 'skew', 'pa', 'flow', 'max_flow'):
+    for k in ('hardware', 'pid', 'extruder', 'level', 'z_offset', 'twist', 'shaper', 'speed', 'skew', 'pa', 'flow', 'max_flow'):
         if k not in done:
             err('[Calibrate] %s not ticked as done: %s' % (k, sorted(done)))
     sim.out.clear()
     sim.step('JKS_CALIBRATE')
-    sim.require('10. Pressure advance (PLA) (done)', 'menu shows done steps')
-    sim.require('Next step: 9. Temperature tower (PLA)', 'next step after the done ones')
+    sim.require('11. Pressure advance (PLA) (done)', 'menu shows done steps')
+    sim.require('Next step: 10. Temperature tower (PLA)', 'next step after the done ones')
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_CAL_TEMP')
     if sim.saw('Heads up: not done yet'):
@@ -945,12 +1043,12 @@ def scenario_cal(macros, delayed):
     sim2.require('Tick steps done before JKS', 'tick machine steps offered')
     sim2.step('_JKS_CAL_MARK_MACHINE')
     sim2.require('[  ] 2. Heater tuning (PID)', 'unticked to start')
-    for k in ('hardware', 'pid', 'extruder', 'level', 'z_offset', 'shaper', 'pid'):
+    for k in ('hardware', 'pid', 'extruder', 'level', 'z_offset', 'shaper', 'speed', 'pid'):
         sim2.step('_JKS_CAL_MARK_MACHINE TOGGLE=' + k)
     sim2.require('[x] 7. Input shaper', 'ticked shows [x]')
     sim2.step('_JKS_CAL_MARK_MACHINE SAVE=1')
     d2 = p2['save_variables']['variables'].get('jks_cal_done', [])
-    if d2 != ['hardware', 'extruder', 'level', 'z_offset', 'shaper']:
+    if d2 != ['hardware', 'extruder', 'level', 'z_offset', 'shaper', 'speed']:
         err('[Calibrate Carto] only the ticked steps should be saved: %s' % d2)
     sim2.out.clear(); sim2.log.clear()
     sim2.step('JKS_CALIBRATE')
@@ -959,11 +1057,11 @@ def scenario_cal(macros, delayed):
     sim2.step('_JKS_CAL_MARK_MACHINE TOGGLE=pid')
     sim2.step('_JKS_CAL_MARK_MACHINE SAVE=1')
     d2 = p2['save_variables']['variables'].get('jks_cal_done', [])
-    if sorted(d2) != sorted(['hardware', 'pid', 'extruder', 'level', 'z_offset', 'shaper']):
+    if sorted(d2) != sorted(['hardware', 'pid', 'extruder', 'level', 'z_offset', 'shaper', 'speed']):
         err('[Calibrate Carto] machine steps not ticked right: %s' % d2)
     sim2.out.clear(); sim2.log.clear()
     sim2.step('JKS_CALIBRATE')
-    sim2.require('Next step: 9. Temperature tower (PLA)', 'material steps next after ticking')
+    sim2.require('Next step: 10. Temperature tower (PLA)', 'material steps next after ticking')
     if sim2.saw('Tick steps done before JKS'):
         err('[Calibrate Carto] tick button still shown')
     sim2.step('_JKS_CAL_Z_MENU')
@@ -1579,6 +1677,12 @@ def main():
     except AssertionError as e:
         err('scenario_layers: %s' % e)
     print('ran scenario_layers')
+    m, d = build(load(user))
+    try:
+        scenario_yumi_ideas(m, d)
+    except AssertionError as e:
+        err('scenario_yumi_ideas: %s' % e)
+    print('ran scenario_yumi_ideas')
     print('\n%d problem(s).' % len(ERRORS))
     sys.exit(1 if ERRORS else 0)
 
