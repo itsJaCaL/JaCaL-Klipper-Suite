@@ -1,0 +1,76 @@
+# JKS roadmap
+
+## Done: Phase 1 (foundation) and Phase 2 (print lifecycle) = JKS Macro 0.1.0, extended in 0.2.0
+
+- Loader, update-safe `jks_user/` folder, defaults plus user override by section merge
+- Popup builder (Mainsail/Fluidd prompts, numbered console fallback, `JKS_PICK`)
+- Hardware detection: kinematics, probes, leveling, mesh, chamber, filter fan, LEDs, beeper, sensors, MMU / multi-tool, base PAUSE/RESUME/CANCEL names
+- Opt-in print and toolhead aliases
+- Engine bridge commands plus Macro explainer popups
+- `_JKS_PRINT_START` stage chain: preflight → heat → soak → level → mesh → heat → purge → finish
+- Material, nozzle size and nozzle type mismatch guard, abrasive-filament guard, thermistor sanity check, contact-probe 150 °C rule
+- Chamber/bed soak with live popup and Skip, adaptive mesh, adaptive purge line
+- Pause / resume / cancel, nozzle cool-down while paused, exclude-object menu
+- Load / unload / M600 / cold pull / set material / set nozzle
+- Air filter during and after print, auto power-off
+- Full nozzle list: material, style (CHT, high flow, Volcano), max flow, your own nozzles (`_JKS_ADD_NOZZLE`). Style speeds up the purge
+- Calibration wizards (`JKS_CALIBRATE`): hardware check, PID, extruder, leveling and mesh, Z offset and babystep save, axis twist, input shaper, skew, and per-material temperature tower, PA lines, flow squares, retraction towers and max flow, drawn by JKS itself. Ideas and maths taken from Calibration_Hub
+- Happy Hare: slicer tool data passed with `MMU_START_SETUP` / `MMU_START_CHECK` in Orca, JKS pause popup on Happy Hare pauses (`user_pause_extension`), gate material check at print start
+- Park picker (back / front / centre / here, for pause and end of print)
+- Build plates with a Z offset each (`_JKS_PLATE`, Orca `[curr_bed_type]`)
+- `_JKS_EXPORT_DIAGNOSTICS`
+- First-time setup wizard (`JKS_SETUP`)
+- Layer actions (pause / temp / fan / speed / flow / any command at a layer), Mainsail pause-at-layer
+- Opt-in slicer G-code aliases (M900, M141/M191, M201/M203/M205, G27, M701/M702, M601/M602) and temperature offset / fan scaling
+- Per-print switches (`MESH=`, `LEVEL=`, `PURGE=`, `SOAK=`, `PLATE=`), user stage hooks, settings popup
+- Saved mesh per build plate; pausable and stoppable test prints; tick-box picker for steps done before JKS
+
+**Rule: JKS Macro gets everything a macro can do.** The tiers are "works on any printer" and "more automatic on a printer that can run a Python extra", not free and paid. JKS Engine only holds what needs Python.
+
+## Then: Phase 3, JKS Engine
+
+Design settled 2026-12-06 (Claude + Gemini brainstorm).
+
+**Shape: a standalone daemon, not a Klipper extra or Moonraker component.**
+- Its own repo/folder (`~/jks-engine`), own `[update_manager jks_engine]` block, talks to Moonraker over its websocket (JSON-RPC). Never touches Klipper's or Moonraker's folders, so no "dirty" updater and no Klipper boot failure if it vanishes.
+- Can run on the printer (systemd unit on Debian; `/etc/init.d` procd script on the Sonic Pad) **or on another box** (home server) pointed at one or more printers. One daemon can serve Larry and Chris.
+- A Klipper extra was rejected: a slow network call blocks the reactor ("Timer too close"), vendor forks change internals, and a firmware wipe leaves a `[jks_engine]` section that stops Klipper booting.
+- Remote-safe rules: read logs via Moonraker HTTP (`/server/files/logs/klippy.log`, Range for the tail), never local disk; reconnect with backoff and re-query state; keep Engine's own data on the Engine host.
+- **Change from the old plan:** the bridge macros call `_JKS_ENGINE_*` commands that a Klipper extra would have registered. Those need rewiring to the `_JKS_STATE` + remote-method handshake below.
+
+**Handshake (heat-window sync).** Klipper renders a macro's whole template before it runs, and `virtual_sdcard` keeps reading the file once a macro returns, so no wait loops and no `delayed_gcode` watchdogs.
+1. Stage 1 (`_JKS_PRINT_START`): bump `request_id` in `_JKS_STATE`, call the Engine remote method (`action_call_remote_method jks_sync`) with event, filename, request_id. Heat to a safe soak temp (`M190`/`M109`).
+2. Engine answers during heat-up: writes values into `_JKS_STATE` with `SET_GCODE_VARIABLE`, then `ack_id = request_id` and `engine_version`.
+3. Stage 2 (`_JKS_PRINT_START_2`, rendered after heating): if `ack_id == request_id` use Engine values (adjust bed/nozzle to final temps), else fall back to slicer/Macro defaults. Hot restarts (near-zero heat window) just fall back; harmless.
+- Every Engine-only feature checks the ack first. Macro never needs Engine.
+
+**What Engine does (only what needs Python):**
+- Spoolman sync, including the active Happy Hare gate's spool on Chris; write usage back if Moonraker isn't already.
+- Read the slicer settings from the gcode header via `/server/files/metadata` (filament type, nozzle, first-layer temps, max volumetric speed) so stock slicer start gcode works.
+- Crash diagnosis: on `webhooks.state` shutdown/error, tail klippy.log, match common faults, and print a plain-English cause to the console.
+- Later: learn heat-soak time from past prints (ambient/bed/chamber vs Z drift).
+
+**Moved to Macro instead** (doable with `save_variables`): Z offset per plate+material, abrasive-weighted nozzle wear, and the volumetric flow limit `V = Q / (w × h)` via `SET_VELOCITY_LIMIT`.
+
+**Engine 0.1 build order:** websocket client (reconnect, API key, multi-printer config, remote method, ack) → gcode header reading → Spoolman + HH gate → crash diagnosis.
+**Left out of 0.1:** heat-soak learning (needs history), PA/flow curves, any web UI (console only), and Engine never rewrites printer.cfg / `SAVE_CONFIG` (overrides stay in `_JKS_STATE` only).
+**Details from the full chat:**
+- Stage 1 heats the bed to target but the nozzle only to a 150 °C no-ooze standby; Stage 2 sets the final nozzle temp just before the purge (also avoids ooze during probing).
+- On Chris, Stage 2 must run before Happy Hare's `MMU_START_LOAD_INITIAL_TOOL` so the right gate's values are in place.
+- 0.1 should quietly log bed/chamber/ambient temps and Z drift per print, so 0.2 has real data for soak learning.
+- One daemon, many printers: one session per printer in `jks_engine.toml`, `printer_id` on every stored record, optional `api_key` for Moonraker auth.
+- Crash bundles saved per printer on the Engine host (`crashes/<printer_id>/`).
+**Check first:** whether a stock Sonic Pad's Moonraker accepts an outside client registering a remote method (test on Larry).
+
+## After that: Phase 4, Engine extras
+
+- Read calibration results automatically (ERCF encoder or extruder load for max flow), save per spool in Spoolman
+- Diagnostics written to a file you can download, with klippy.log excerpts
+
+## Known limits (Macro)
+
+- Klipper can't define a macro only when it's missing, so the `START_PRINT` / `PAUSE` / `LOAD_FILAMENT` aliases are opt-in includes rather than automatic.
+- A Voron Tap looks like a plain `[probe]`. Set `nozzle_contact_probe: True`.
+- Material and nozzle checks need `[save_variables]`.
+- Larry (Sonic Pad) and Chris (Cartographer + ERCF + Happy Hare v4) both printed fine 2026-12-06. Run on real hardware since: PA, temperature tower and retraction (Larry), flow squares and the gate check (Chris), setup wizard, park picker, plate mapping from Orca, slicer and scaling aliases, fan scale, diagnostics, manual pause and resume (both), and Happy Hare load / unload from a pause (Chris). Not yet: Tune this print, layer actions, runout, the Happy Hare error popup on a real print, cancel, max flow, plate Z save, the live hardware check, AFC and Trad Rack load / unload.
+- With Happy Hare, leave the JKS print aliases off: Happy Hare's `client_macros.cfg` owns PAUSE / RESUME / CANCEL_PRINT, and JKS calls those.

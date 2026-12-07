@@ -1,0 +1,169 @@
+# JaCaL Klipper Suite (JKS)
+
+One set of Klipper macros that works out what your printer has and adapts to it. That covers a stock Sonic Pad Ender 3 up to a 48 V AWD CoreXY with a Cartographer and an ERCF. Every step that needs you opens a plain-English popup in Mainsail or Fluidd. Nothing has to be typed or remembered.
+
+By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
+
+> **Status: JKS Macro 0.2.0.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md).
+
+## What it does
+
+- **First-time setup** (`JKS_SETUP`): a few popups for material, nozzle, plate and park, then the exact Orca G-code printed in the console, then on to calibration. The boot message and the menu remind you until it's done.
+- **Print start**: heats, homes, levels the gantry (QGL or Z-tilt), meshes only where the print is, heats to print temperature, then lays a purge line just outside the print.
+- **Nozzle-contact safety**: with a Voron Tap, load cell or Creality PRTouch, the nozzle is held at 150 °C or below whenever it touches the bed.
+- **Checks before anything heats**: if the slicer was set up for PETG and you told JKS that PLA is loaded, or for a 0.6 nozzle when a 0.4 is fitted, a popup asks you which is right. Carbon or glass fibre filament on a brass or stainless nozzle is stopped too. A broken thermistor stops the print before any heater turns on.
+- **Chamber soak**: for ABS, ASA and nylon it waits for the chamber to warm up, with a live popup and a **Skip** button.
+- **Per-print switches**: add `MESH=0`, `LEVEL=never`, `PURGE=0`, `SOAK=0` or `PLATE=` to the start line to change one print without touching the config.
+- **Pause**: lifts and parks the head. After 15 minutes it turns the nozzle heater off so the filament doesn't cook, and reheats when you resume. The pause popup has Load, Unload, **Skip a failed part** and Cancel.
+- **Layer actions**: pause at a layer, or change temperature, fan, speed or flow at a layer, from the menu during a print. Mainsail's own "pause at layer" buttons work too (with the print aliases on).
+- **Tune this print**: during a print the `JKS` menu has nozzle and bed ±5 °C and part fan 50 / 75 / 100 % buttons, plus "Back to as sliced". Everything resets when the print ends.
+- **Temperature offset and fan scaling**: `_JKS_TEMP_OFFSET EXTRUDER=5` or `_JKS_FAN_SCALE PERCENT=80` for this print only. Applies to the slicer's own M104 / M106 with `scaling_aliases.cfg` turned on.
+- **Parking**: pick back, front, centre or "here" from the menu (separately for pause and end of print). No config editing.
+- **Build plates**: each plate keeps its own Z offset. Babystep once, press Save, and every print on that plate starts right. Each plate can keep its own saved mesh too. Orca can pick the plate for you.
+- **MMUs**: Load and Unload use the MMU's own commands on Happy Hare, AFC / BoxTurtle and Trad Rack, so it forms the tip and keeps track of the filament.
+- **Happy Hare**: JKS works alongside it. An ERCF error gets the same pause popup, with MMU status and recover buttons, and the print stops before heating if a gate holds a different material from what the slicer expects.
+- **Filament**: load, unload with tip shaping, M600 colour change, and a guided cold pull.
+- **Nozzles**: size, material (brass, plated copper, stainless, hardened steel, tungsten carbide, ruby, diamond) and style (standard, CHT, high flow, Volcano). Add your own with `_JKS_ADD_NOZZLE`. A CHT or Volcano purges faster.
+- **Calibration wizards** (`JKS_CALIBRATE`): hardware check, PID, extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper, skew, then per material: temperature tower, pressure advance lines, flow squares, retraction towers and max flow. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
+- **Diagnostics**: `_JKS_EXPORT_DIAGNOSTICS` prints everything JKS found and how it is set up, ready to paste into a support question.
+- **Extras**: the air filter runs during and after ABS/ASA prints, status LEDs and beeper work if fitted, and the printer can power off once it has cooled.
+- **Settings popup**: the common settings can be flipped from the menu (Settings), no config editing. Saved across restarts.
+- **Your own hooks**: define `_JKS_USER_BEFORE_<STAGE>` (e.g. `_JKS_USER_BEFORE_MESH`), `_JKS_USER_PAUSE`, `_JKS_USER_RESUME`, `_JKS_USER_CANCEL` or `_JKS_USER_LAYER_HOOK` in `jks_user` and JKS calls them.
+- **Popups everywhere**: older Sonic Pad and K1 screens that can't show popups get a numbered console menu instead (`JKS_PICK N=2`).
+
+## What it detects
+
+| | |
+|---|---|
+| Kinematics | Cartesian, CoreXY, CoreXZ, hybrids (rectangle). Delta (circle). Anything else gets Z-lift only. |
+| Probes | Cartographer / Scanner, Beacon, Eddy current, load cell / PRTouch, Smart Effector, BLTouch, generic probe, no probe (loads your saved mesh) |
+| Leveling | Quad gantry level, Z-tilt, delta |
+| Filament | Single extruder, Happy Hare, AFC / BoxTurtle, TradRack, toolchanger / IDEX / multi-extruder |
+| Peripherals | Runout and motion sensors, chamber sensor and heater, air filter fan, NeoPixel / DotStar LEDs, beeper / M300 |
+
+Type `_JKS_REPORT` in the console to see what it found on your printer.
+
+## Install (JKS Macro: works on any Klipper, no SSH needed)
+
+1. Upload the **`jks`** folder and the **`jks_user`** folder into your config folder, next to `printer.cfg`. In Mainsail: Machine → upload folder. In Fluidd: Configuration → upload.
+2. Add this line near the top of `printer.cfg`:
+   ```ini
+   [include jks/jks_loader.cfg]
+   ```
+3. Make sure `printer.cfg` has these sections. Add any that are missing:
+   ```ini
+   [pause_resume]
+   [exclude_object]
+   [respond]
+   ```
+   `[respond]` isn't required by JKS, but you'll want it anyway.
+4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
+5. Restart Klipper. The console should say `JKS 0.2.0-macro ready - ...`.
+6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
+7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
+
+### Optional: use the normal command names
+
+By default JKS uses its own names (`_JKS_PRINT_START`, `JKS_PAUSE`...) so it never clashes with factory Creality, QIDI or Elegoo macros. To make the Mainsail/Fluidd Pause/Resume/Cancel buttons, `START_PRINT` and `M600` go through JKS, uncomment this line in `jks_user_config.cfg`:
+
+```ini
+[include ../jks/aliases/print_aliases.cfg]
+```
+
+Two more opt-in files, same idea:
+- `slicer_aliases.cfg` - G-codes other slicers and printers send: `M900 K` (pressure advance), `M141` / `M191` (chamber), `M201` / `M203` / `M205` (limits), `G27` (park), `M701` / `M702` (load / unload), `M601` / `M602` (pause / resume).
+- `scaling_aliases.cfg` - wraps `M104` / `M109` / `M140` / `M190` / `M106` so `_JKS_TEMP_OFFSET` and `_JKS_FAN_SCALE` change what the slicer asks for.
+
+First remove any other `PAUSE`, `RESUME`, `CANCEL_PRINT` and `START_PRINT` macros, for example `mainsail.cfg` or Creality's `gcode_macro.cfg`. Klipper merges sections with the same name instead of warning you. `toolhead_aliases.cfg` does the same for the Load / Unload / Clean / Park buttons on the toolhead card.
+
+## Changing settings
+
+Never edit files inside `jks/`, because updates replace them. Copy any `variable_...` line from `jks/core/settings_default.cfg` into the `[gcode_macro _JKS_SETTINGS]` section of `jks_user/jks_user_config.cfg` and change it there. Your copy wins.
+
+Common ones:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ui_mode` | `'auto'` | `'console'` for screens with no popups |
+| `nozzle_contact_probe` | `'auto'` | Set `True` for a Voron Tap |
+| `abrasive_check` | `True` | Stop CF / GF filament on a brass or stainless nozzle |
+| `touch_home_cmd` | `''` | e.g. `'CARTOGRAPHER_TOUCH_HOME'` |
+| `mesh_mode` | `'adaptive'` | `'full'`, `'load'` or `'off'` |
+| `purge_amount` | `30.0` | mm of filament in the purge line |
+| `park_pos` / `end_park` | `'back'` | `'front'`, `'center'`, `'custom'` |
+| `load_fast_length` | `0` | Bowden tube length, for a fast load |
+| `bed_soak_min` | `0` | Minutes to soak the bed before leveling |
+| `power_off_after_print` | `False` | Uses a Moonraker `[power]` device |
+
+## Commands
+
+Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: `JKS`, `JKS_SETUP`, `JKS_CALIBRATE`, `JKS_LOAD`, `JKS_UNLOAD`, `JKS_PARK`, `JKS_COLD_PULL`, `JKS_PAUSE`, `JKS_RESUME`, `JKS_CANCEL_PRINT`, `JKS_PICK` and `JKS_HELP`. Everything else starts with `_`, including the ones Orca calls (`_JKS_PRINT_START`, `_JKS_PRINT_END`, `_JKS_LAYER_HOOK`, `_JKS_M600`) and `_JKS_RUNOUT`, so they stay out of the way. They still work when typed in the console, and the `JKS` menu reaches all of it.
+
+| Command | What it does |
+|---|---|
+| `JKS` | Main menu |
+| `JKS_SETUP` | First-time setup wizard |
+| `_JKS_SETTINGS_MENU` / `_JKS_SETTINGS_LIST` | Change or list settings |
+| `_JKS_PRINT_START` / `_JKS_PRINT_END` | Called by OrcaSlicer |
+| `JKS_PAUSE` / `JKS_RESUME` / `JKS_CANCEL_PRINT` | Pause menu, reheat and prime on resume |
+| `JKS_HELP` | Lists the commands. `JKS_HELP FIND=word` searches all of them and copes with typos, `JKS_HELP ALL=1` shows the hidden ones too. |
+| `JKS_LOAD` / `JKS_UNLOAD` / `_JKS_M600` | Filament. On an MMU (Happy Hare, AFC, Trad Rack) they hand over to the MMU's own load and unload, and `JKS_LOAD` asks which gate (or `JKS_LOAD GATE=n`). |
+| `JKS_COLD_PULL` | Guided nozzle cleaning |
+| `_JKS_SET_MATERIAL` / `_JKS_SET_NOZZLE` | Tell JKS what's loaded. `_JKS_SET_NOZZLE DIAMETER=0.4 TYPE=hardened_steel STYLE=cht` (optional `MAX_FLOW=25`) |
+| `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |
+| `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
+| `_JKS_CAL_TEMP` / `_JKS_CAL_PA` / `_JKS_CAL_FLOW` / `_JKS_CAL_RETRACT` / `_JKS_CAL_MAX_FLOW` | Material tests. Finer passes: `_JKS_CAL_PA GO=1 START=0.02 STEP=0.002`, `_JKS_CAL_FLOW GO=1 CENTER=0.95 STEP=0.02` |
+| `_JKS_CAL_EXTRUDER LEFT=20` / `_JKS_CAL_SKEW AC= BD= AD=` | Type your measurements in after those tests |
+| `_JKS_SAVE_CALIBRATION KEY=pa VALUE=0.04` | Saved per material (`pa`, `flow`, `temp`, `retract`, `max_flow`). PA and flow are applied at every print start, retraction too with `[firmware_retraction]` |
+| `JKS_PARK` / `_JKS_PARK_MENU` / `_JKS_CLEAN_NOZZLE` / `_JKS_EXERCISE_AXES` | Motion helpers. `_JKS_PARK_MENU` changes where it parks |
+| `_JKS_PLATE` | Build plates, their Z offsets and saved meshes |
+| `_JKS_LAYER_MENU` | Layer actions during a print |
+| `_JKS_PAUSE_AT_LAYER LAYER=` / `_JKS_PAUSE_NEXT_LAYER` | Pause at a layer |
+| `_JKS_AT_LAYER LAYER=30 CMD="M117 hi"` | Run any command at a layer (`LAYER=+5` = five from now). Also `_JKS_TEMP_AT_LAYER`, `_JKS_FAN_AT_LAYER`, `_JKS_SPEED_AT_LAYER`, `_JKS_FLOW_AT_LAYER`, `_JKS_LAYER_LIST`, `_JKS_LAYER_CLEAR` |
+| `_JKS_TEMP_OFFSET EXTRUDER= BED=` / `_JKS_FAN_SCALE PERCENT=` | This print only, reset at the end |
+| `_JKS_HOME` | Home only the axes that aren't homed |
+| `_JKS_CHAMBER TEMP= [WAIT=1]` | Chamber heater, or wait for the chamber sensor |
+| `_JKS_EXPORT_DIAGNOSTICS` | Everything JKS knows, to paste into a support question |
+| `_JKS_REPORT` / `_JKS_STATUS` | Hardware report |
+| `_JKS_AUTO_POWER_OFF` | Switch off after this print |
+| `JKS_PICK N=` | Choose a popup option from the console |
+| `_JKS_RUNOUT` | Use as your sensor's `runout_gcode` |
+
+## Files
+
+```
+jks/                     <- replaced by updates
+  jks_loader.cfg         <- the one file printer.cfg includes
+  core/                  <- settings, print lifecycle, layers, helpers, filament, parking, safety, Engine bridge
+  hardware/              <- auto-detection
+  ui/                    <- popup builder, menu, settings, setup wizard, LEDs, Engine previews
+  calibrations/          <- calibration wizards and test prints
+  maintenance/           <- build plates, diagnostics
+  profiles/              <- built-in materials
+  aliases/               <- opt-in START_PRINT / PAUSE / LOAD_FILAMENT names, slicer G-codes, scaling
+jks_user/                <- YOURS, never touched
+  jks_user_config.cfg
+  jks_user_materials.cfg
+  jks_variables.cfg      <- created by Klipper (save_variables)
+```
+
+## Checking changes
+
+`tools/check_jks.py` parses every file the way Klipper does, compiles every macro, and renders the main ones against a fake printer. Run it after editing:
+
+```
+python tools/check_jks.py
+```
+
+## Calibration notes
+
+- **Flow** is saved per material and applied with `M221` at print start, on top of the slicer's flow ratio. Leave Orca's flow ratio at 1.0 for that filament if you use the JKS flow test, or the two multiply.
+- **Max flow** is saved per material. Put about 85% of it into Orca's *Max volumetric speed* for that filament. JKS Engine will enforce it while printing.
+- **Temperature** from the tower is saved per material and used by the other JKS tests. Put it in the Orca filament profile too. JKS won't override the slicer's temperature, but it tells you at print start when they differ by 5 °C or more.
+- **Retraction** is set by JKS at print start if printer.cfg has `[firmware_retraction]` (and Orca has *Use firmware retraction* on). Otherwise put it in Orca's filament retraction length.
+- **Build plate offsets** are set with `SET_GCODE_OFFSET` at print start. If you later save a babystep into the probe with `Z_OFFSET_APPLY_PROBE`, reset the plate offsets to 0 or they add up.
+- Machine results (PID, mesh, Z offset, twist, input shaper, skew) are written to printer.cfg with `SAVE_CONFIG`, which restarts Klipper. The extruder test can't be saved that way - JKS tells you the `rotation_distance` to put in printer.cfg.
+
+## Licence
+
+GPL-3.0, the same as Klipper. See [LICENSE](LICENSE).

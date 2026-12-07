@@ -1,0 +1,20 @@
+# Klipper writes this (save_variables) - your printer's saved values
+jks_variables.cfg
+variables.cfg
+
+# Printer config backups and copies
+_backups/
+*.bak
+printer-*.cfg
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
