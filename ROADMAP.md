@@ -47,6 +47,7 @@ Design settled 2026-12-06 (Claude + Gemini brainstorm).
 **What Engine does (only what needs Python):**
 - Spoolman sync, including the active Happy Hare gate's spool on Chris; write usage back if Moonraker isn't already.
 - Read the slicer settings from the gcode header via `/server/files/metadata` (filament type, nozzle, first-layer temps, max volumetric speed) so stock slicer start gcode works.
+- Automatic speed test (idea from Nozzle's Ender 6 script): home, read the motor step counts with `GET_POSITION` (from `gcode_store`), run the move, home again, compare - no mark to check by eye, so it can run unattended. Ladder acceleration then speed, stop a level after two fails in a row, suggest about 85% of the last clean result. Uses the per-motor paths from the Macro test (X / Y, CoreXY A / B diagonals, AWD one-motor-alone, delta towers). Tolerance: one full step with physical switches, looser for sensorless homing. A big loss (tens of mm) means a slipping pulley or jumped belt rather than a skipped step - say so.
 - Crash diagnosis: on `webhooks.state` shutdown/error, tail klippy.log, match common faults, and print a plain-English cause to the console.
 - Later: learn heat-soak time from past prints (ambient/bed/chamber vs Z drift).
 

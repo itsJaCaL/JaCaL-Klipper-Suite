@@ -131,7 +131,7 @@ _JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CA
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
-MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER MMU_LOAD MMU_UNLOAD MMU_SELECT TOOL_LOAD TOOL_UNLOAD
+MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_SELECT TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 M104.557 M109.557 M140.557 M190.557 M106.557'''.split())
 
@@ -729,6 +729,75 @@ def scenario_yumi_ideas(macros, delayed):
     sim.require('BED_MESH_PROFILE LOAD=default', 'M420 S1 loads the mesh')
     sim.step('M420 S0')
     sim.require('BED_MESH_CLEAR', 'M420 S0 clears')
+
+
+def scenario_motors(macros, delayed):
+    """Per-motor speed test: cartesian, CoreXY with AWD, delta with and without force_move."""
+    def run(settings, size, label, delta=False):
+        p = printer_base(settings, size, delta=delta)
+        p['print_stats']['state'] = 'standby'
+        p['save_variables'] = {'variables': {}}
+        sim = Sim(macros, delayed, p, label)
+        sim.step('_JKS_DETECT')
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_CAL_MOTOR_MENU')
+        return p, sim
+    base = {'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}}
+    # cartesian bed-slinger
+    s = dict(base, printer={'kinematics': 'cartesian', 'max_velocity': 300, 'max_accel': 3000}, stepper_x={}, stepper_y={}, stepper_z={})
+    p, sim = run(s, (220, 220, 250), 'Motors cartesian')
+    sim.require('X motor|_JKS_CAL_SPEED_MARK VELOCITY=300 ACCEL=3000 PATH=x', 'X motor offered')
+    sim.require('PATH=y', 'Y motor offered')
+    if sim.saw('alone'):
+        err('[motors] AWD offered on a single-motor printer')
+    sim.step('_JKS_CAL_SPEED_MARK VELOCITY=300 ACCEL=3000 PATH=y LABEL=Y_motor')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_SPEED_RUN')
+    n = sum(1 for l in sim.log if l.startswith('G1 X110.0 Y210.0'))
+    if n != 10:
+        err('[motors] Y shuttle should run 10 times, ran %d: %s' % (n, sim.log[:12]))
+    sim.require('prompt_begin Is it back on the mark?', 'asks after one motor')
+    sim.step('_JKS_CAL_SPEED_RESULT OK=0')
+    sim.require('The y motor lost its place', 'names the motor')
+    sim.require('PATH=y', 'retry keeps the motor')
+    if p['save_variables']['variables'].get('jks_speed_ok'):
+        err('[motors] one motor passing must not save the whole-printer result')
+    # CoreXY AWD with separate enable pins (Chris)
+    s = dict(base, printer={'kinematics': 'corexy', 'max_velocity': 600, 'max_accel': 25000},
+             stepper_x={'enable_pin': '!PC1'}, stepper_x1={'enable_pin': '!PC2'},
+             stepper_y={'enable_pin': '!PC3'}, stepper_y1={'enable_pin': '!PC4'}, stepper_z={})
+    p, sim = run(s, (393, 388, 380), 'Motors AWD')
+    sim.require('Motor A (stepper_x)', 'motor A')
+    sim.require('stepper_x1 alone', 'AWD partner test')
+    sim.require('PATH=b ONLY=stepper_y1', 'AWD B side')
+    sim.step('_JKS_CAL_SPEED_MARK VELOCITY=600 ACCEL=25000 PATH=a ONLY=stepper_x1 LABEL=stepper_x1')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_SPEED_RUN')
+    sim.require('SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=0', 'partner off')
+    sim.require('SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=1', 'partner back on')
+    if sim.saw('STEPPER=stepper_x1 ENABLE=0') or sim.saw('STEPPER=stepper_y ENABLE=0'):
+        err('[motors] switched off the wrong motor')
+    if not any(l.startswith('G1 X') and 'F36000' in l for l in sim.log):
+        err('[motors] diagonal shuttle missing')
+    sim.require('prompt_begin Is it back on the mark?', 'asks after the AWD test')
+    # same pins: no AWD option
+    s['stepper_x1'] = {'enable_pin': 'PC1'}
+    p, sim = run(s, (393, 388, 380), 'Motors shared enable')
+    if sim.saw('stepper_x1 alone'):
+        err('[motors] shared enable pin - switching one off switches both')
+    # delta: needs force_move
+    s = dict(base, printer={'kinematics': 'delta', 'max_velocity': 300, 'max_accel': 3000}, stepper_a={}, stepper_b={}, stepper_c={})
+    p, sim = run(s, (200, 200, 300), 'Motors delta', delta=True)
+    sim.require('enable_force_move: True', 'delta explains force_move')
+    s['force_move'] = {'enable_force_move': True}
+    p, sim = run(s, (200, 200, 300), 'Motors delta fm', delta=True)
+    sim.require('Tower B (stepper_b)', 'delta towers offered')
+    sim.step('_JKS_CAL_SPEED_MARK VELOCITY=300 ACCEL=3000 PATH=tower ONLY=stepper_c LABEL=Tower_C')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_SPEED_RUN')
+    if sim.log.count('FORCE_MOVE STEPPER=stepper_c DISTANCE=-20 VELOCITY=300.0 ACCEL=3000.0') != 10:
+        err('[motors] tower shuttle wrong: %s' % [l for l in sim.log if 'FORCE' in l][:3])
+    sim.require('prompt_begin Is it back on the mark?', 'asks after a tower')
 
 
 def scenario_help(macros, delayed):
@@ -1664,7 +1733,7 @@ def main():
     m2, d2 = build(load(user))
     crossref(m2, d2)
     print('Loaded %d macros, %d delayed_gcode.' % (len(macros), len(delayed)))
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_help, scenario_setup, scenario_setup_nosv):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_setup, scenario_setup_nosv):
         m, d = build(load())
         try:
             fn(m, d)
