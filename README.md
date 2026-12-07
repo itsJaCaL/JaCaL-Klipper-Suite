@@ -20,6 +20,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Temperature offset and fan scaling**: `_JKS_TEMP_OFFSET EXTRUDER=5` or `_JKS_FAN_SCALE PERCENT=80` for this print only. Applies to the slicer's own M104 / M106 with `scaling_aliases.cfg` turned on.
 - **Parking**: pick back, front, centre or "here" from the menu (separately for pause and end of print). No config editing.
 - **Build plates**: each plate keeps its own Z offset. Babystep once, press Save, and every print on that plate starts right. Each plate can keep its own saved mesh too. Orca can pick the plate for you.
+- **Slow bed cooldown**: after ABS, ASA, PC, PA and other warm-chamber materials the bed steps down 10 C every 3 minutes instead of switching off, so corners don't lift and layers don't crack. On by default for those materials, changeable in Settings.
 - **MMUs**: Load and Unload use the MMU's own commands on Happy Hare, AFC / BoxTurtle and Trad Rack, so it forms the tip and keeps track of the filament.
 - **Happy Hare**: JKS works alongside it. An ERCF error gets the same pause popup, with MMU status and recover buttons, and the print stops before heating if a gate holds a different material from what the slicer expects.
 - **Filament**: load, unload with tip shaping, M600 colour change, and a guided cold pull.

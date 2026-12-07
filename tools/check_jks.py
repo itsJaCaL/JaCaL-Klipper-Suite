@@ -611,6 +611,69 @@ def scenario_happy_hare(macros, delayed):
     p['print_stats']['state'] = 'standby'
 
 
+def scenario_cooldown(macros, delayed):
+    """Slow bed cooldown after ABS, straight off after PLA, cancelled by a new print."""
+    s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4, 'min_extrude_temp': 170,
+         'max_extrude_only_distance': 50.0}, 'heater_bed': {}, 'pause_resume': {}, 'save_variables': {}}
+    p = printer_base(s)
+    sim = Sim(macros, delayed, p, 'Cooldown')
+    sim.step('_JKS_DETECT')
+    st = p['gcode_macro _JKS_STATE']
+    # ABS: bed 100 -> 90, then 80 ... off below 50
+    st['job'] = dict(st.get('job') or {}, material='ABS')
+    p['heater_bed']['target'] = 100.0
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_END')
+    p['print_stats']['state'] = 'complete'
+    sim.require('HEATER=heater_bed TARGET=90', 'first step down')
+    sim.require('cooling the bed slowly so ABS', 'tells the user')
+    if p['gcode_macro _JKS_COOLDOWN']['target'] != 90:
+        err('[cooldown] target not stored: %s' % p['gcode_macro _JKS_COOLDOWN'])
+    sim.step('JKS')
+    sim.require('Stop slow cooldown (bed at 90C)', 'menu stop button')
+    for t in (80, 70, 60, 50):
+        sim.fire('_JKS_COOLDOWN_TICK')
+        sim.require('HEATER=heater_bed TARGET=%d' % t, 'step to %d' % t)
+    sim.fire('_JKS_COOLDOWN_TICK')
+    sim.require('slow cooldown done', 'finishes below 50')
+    if p['gcode_macro _JKS_COOLDOWN']['target'] != 0 or '_JKS_COOLDOWN_TICK' in sim.timers:
+        err('[cooldown] did not finish cleanly')
+    # PLA: no slow cooldown
+    st['job'] = dict(st['job'], material='PLA')
+    p['heater_bed']['target'] = 60.0
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_END')
+    if sim.saw('_JKS_COOLDOWN FROM') or '_JKS_COOLDOWN_TICK' in sim.timers:
+        err('[cooldown] PLA should not cool slowly')
+    # setting off: ABS goes straight off
+    p['gcode_macro _JKS_SETTINGS']['slow_cooldown'] = 'off'
+    st['job'] = dict(st['job'], material='ASA')
+    p['heater_bed']['target'] = 100.0
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_END')
+    if sim.saw('_JKS_COOLDOWN FROM'):
+        err('[cooldown] slow_cooldown off was ignored')
+    # a new print cancels a running cooldown
+    p['gcode_macro _JKS_SETTINGS']['slow_cooldown'] = 'auto'
+    p['heater_bed']['target'] = 100.0
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_END')
+    sim.require('_JKS_COOLDOWN FROM=100', 'ASA cools slowly on auto')
+    p['print_stats']['state'] = 'printing'
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4')
+    if '_JKS_COOLDOWN_TICK' in sim.timers or p['gcode_macro _JKS_COOLDOWN']['target'] != 0:
+        err('[cooldown] a new print did not cancel the cooldown')
+    # stop from the menu
+    st['job'] = dict(st['job'], material='ASA')
+    p['heater_bed']['target'] = 100.0
+    sim.step('_JKS_PRINT_END')
+    p['print_stats']['state'] = 'complete'
+    sim.step('_JKS_COOLDOWN STOP=1')
+    sim.require('slow cooldown stopped', 'stop button')
+
+
 def scenario_help(macros, delayed):
     """JKS_HELP reads the macro descriptions from configfile, like Klipper does."""
     cp = load()
@@ -1503,7 +1566,7 @@ def main():
     m2, d2 = build(load(user))
     crossref(m2, d2)
     print('Loaded %d macros, %d delayed_gcode.' % (len(macros), len(delayed)))
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_help, scenario_setup, scenario_setup_nosv):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_help, scenario_setup, scenario_setup_nosv):
         m, d = build(load())
         try:
             fn(m, d)
