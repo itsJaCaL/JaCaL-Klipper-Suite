@@ -9,6 +9,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 ## What it does
 
 - **First-time setup** (`JKS_SETUP`): a few popups for material, nozzle, plate and park, then the exact Orca G-code printed in the console, then on to calibration. The boot message and the menu remind you until it's done.
+- **Is your slicer set up?** JKS only runs when the slicer calls it, so the first start asks, in a big popup, with a button that prints the G-code to paste. It stops asking when you say yes, when a print starts with the full JKS start line, or when JKS Engine reads a file that is set up right. If a print starts with only part of the settings (or an Orca line pasted into another slicer, with `[names]` left unfilled), JKS uses the material's defaults and tells you what is missing. Menu: **Slicer G-code**.
 - **Print start**: heats, homes, levels the gantry (QGL or Z-tilt), meshes only where the print is, heats to print temperature, then lays a purge line just outside the print.
 - **Nozzle-contact safety**: with a Voron Tap, load cell or Creality PRTouch, the nozzle is held at 150 °C or below whenever it touches the bed.
 - **Checks before anything heats**: if the slicer was set up for PETG and you told JKS that PLA is loaded, or for a 0.6 nozzle when a 0.4 is fitted, a popup asks you which is right. Carbon or glass fibre filament on a brass or stainless nozzle is stopped too. A broken thermistor stops the print before any heater turns on.
@@ -161,7 +162,10 @@ jks_user/                <- YOURS, never touched
 
 ```
 python tools/check_jks.py
+python tools/check_engine.py
 ```
+
+`check_engine.py` tests Engine's slicer reader on made-up files.
 
 ## Calibration notes
 

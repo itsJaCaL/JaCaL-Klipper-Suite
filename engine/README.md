@@ -26,6 +26,16 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   your recently used spools to pick from (`ID=` for any other), and picking one
   sets JKS's loaded material too. Spoolman is reached through Moonraker, so
   Engine needs no address or login for it.
+- **Slicer check.** Each G-code file you upload, Engine reads the settings the
+  slicer saved at the end of it (Orca, Prusa, SuperSlicer, Bambu Studio) and the
+  start of the G-code. If JKS won't run right it pops up and says which box to
+  fix: no `_JKS_PRINT_START` (old start G-code), an Orca start line pasted into
+  another slicer, no `_JKS_PRINT_END`, arcs without `[gcode_arcs]`, firmware
+  retraction without `[firmware_retraction]`. Smaller things (no layer hook,
+  Label objects off, a leftover macro that isn't on this printer) go to the
+  console. It checks again when a print starts, with a Cancel button if that
+  print isn't using JKS at all. `_JKS_SLICER_CHECK` checks your newest file
+  (`FILE=` for another). `slicer_check: False` keeps it to the console.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine 0.1.0`).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.

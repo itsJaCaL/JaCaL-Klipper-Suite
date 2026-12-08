@@ -1976,6 +1976,128 @@ def scenario_setup(macros, delayed):
     sim.require('Not during a print', 'no setup mid-print')
 
 
+def scenario_slicer(macros, delayed):
+    """Is the slicer set up: first-run question, print start without settings, Engine's file check."""
+    s = {'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75},
+         'bltouch': {}, 'pause_resume': {}, 'save_variables': {},
+         'bed_mesh': {'mesh_min': (30.0, 30.0), 'mesh_max': (190.0, 190.0), 'probe_count': (5, 5)}}
+    p = printer_base(s, (220, 220, 270))
+    p['print_stats']['state'] = 'standby'
+    sv = p['save_variables']['variables']
+    sim = Sim(macros, delayed, p, 'Slicer')
+    sim.step('_JKS_DETECT')
+    sim.timers['_JKS_SLICER_BOOT'] = 8.0   # initial_duration, as Klipper schedules it at start
+    sim.fire('_JKS_SLICER_BOOT')
+    sim.require('Is your slicer set up for JKS?', 'first-run question')
+    sim.require('Run the full setup', 'setup offered before setup is done')
+    if sim.saw('Check my newest file'):
+        err('[slicer] file check offered without Engine')
+    sim.step('_JKS_SLICER_SHOW')
+    sim.require('_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single]', 'start line printed')
+    sim.require('Paste this into your slicer', 'show popup')
+    sim.step('_JKS_SLICER_OK')
+    if sv.get('jks_slicer_ok') is not True:
+        err('[slicer] yes was not saved')
+    sim.out.clear(); sim.log.clear()
+    sim.timers['_JKS_SLICER_BOOT'] = 8.0   # initial_duration, as Klipper schedules it at start
+    sim.fire('_JKS_SLICER_BOOT')
+    if sim.saw('Is your slicer set up'):
+        err('[slicer] asked again after yes')
+    sim.step('JKS')
+    if sim.saw('not set up yet'):
+        err('[slicer] menu still says not set up')
+    # a print with the full start line says yes by itself
+    sv['jks_slicer_ok'] = False
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 MESH_MIN=50,50 MESH_MAX=90,90')
+    if sv.get('jks_slicer_ok') is not True:
+        err('[slicer] a full start line did not mark the slicer as set up')
+    if sim.saw('Slicer did not send') or sim.saw('Slicer sent only'):
+        err('[slicer] warned on a full start line')
+    # an Orca line pasted into another slicer: values left in [brackets]
+    sv['jks_slicer_ok'] = False
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP=[nozzle_temperature_initial_layer] FILAMENT_TYPE=PETG NOZZLE_DIAMETER=0.4 MESH_MIN=50,50 MESH_MAX=90,90')
+    sim.require('Slicer did not send the temperatures', 'unfilled temps popup')
+    sim.require('BED_TEMP, EXTRUDER_TEMP unfilled', 'names the unfilled ones')
+    job = p['gcode_macro _JKS_STATE']['job']
+    if job['ext'] < 200 or job['bed'] < 50:
+        err('[slicer] unfilled temps not replaced by the material defaults: %s / %s' % (job['ext'], job['bed']))
+    if sv.get('jks_slicer_ok'):
+        err('[slicer] a broken start line marked the slicer as set up')
+    # only part of the settings: popup once per boot, then the console only
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210')
+    sim.require('Slicer sent only part of the settings', 'part popup')
+    sim.require('the filament type, the nozzle size, the print area', 'lists what is missing')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210')
+    if sim.saw('Slicer sent only part'):
+        err('[slicer] part popup shown twice in one boot')
+    sim.require("didn't send the filament type", 'console line every time')
+    # no temperatures at all: popup every time
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_START')
+    sim.require('Slicer did not send the temperatures', 'no temps popup even after the part popup')
+    # calibration prints are JKS's own
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 CAL=pa')
+    if sim.saw('Slicer did not') or sim.saw('Slicer sent'):
+        err('[slicer] warned on a calibration print: %s' % [o for o in sim.out if 'licer' in o])
+    # Engine
+    p['print_stats']['state'] = 'standby'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_SLICER_CHECK')
+    sim.require('Slicer check - JKS Engine', 'tease without Engine')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.3.0 FEATURES=typo,crash,slicer')
+    sim.log.clear()
+    sim.step('_JKS_SLICER_CHECK')
+    if not sim.saw("'action': 'slicer_check'"):
+        err('[slicer] check did not go to Engine: %s' % sim.log)
+    sim.log.clear()
+    sim.step('_JKS_SLICER_CHECK FILE="Lid v2.gcode"')
+    if not sim.saw("'file': 'Lid v2.gcode'"):
+        err('[slicer] FILE not passed on: %s' % sim.log)
+    sim.out.clear()
+    sim.step('_JKS_SLICER_ASK FORCE=1')
+    sim.require('Check my newest file', 'file check offered with Engine')
+    sim.out.clear()
+    sim.step('_JKS_ENGINE_SLICER FILE="Lid.gcode" SLICER=OrcaSlicer WHEN=upload START=0 POPUP=1 BAD="The start G-code calls PRINT_START_SET instead of _JKS_PRINT_START.|Second problem." TIPS="Before layer change G-code has no _JKS_LAYER_HOOK."')
+    sim.require('Slicer check: Lid.gcode', 'upload popup')
+    sim.require('- Second problem.', 'each problem listed')
+    sim.require('Tip: Before layer change', 'tips listed')
+    if sim.saw('Cancel the print'):
+        err('[slicer] cancel offered when not printing')
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear()
+    sim.step('_JKS_ENGINE_SLICER FILE="Lid.gcode" WHEN=print START=0 POPUP=1 BAD="No start."')
+    sim.require('This print is not using JKS', 'print popup title')
+    sim.require('Cancel the print', 'cancel offered mid-print')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_ENGINE_SLICER FILE="Lid.gcode" WHEN=upload START=0 POPUP=0 BAD="No start."')
+    if sim.saw('prompt_begin') or sim.saw('Slicer check:'):
+        err('[slicer] popup shown with POPUP=0')
+    sim.require('JKS Engine: Lid.gcode - No start.', 'console line without popup')
+    sv['jks_slicer_ok'] = False
+    sim.out.clear()
+    sim.step('_JKS_ENGINE_SLICER FILE="Body_Top.gcode" SLICER=OrcaSlicer WHEN=ask START=1 POPUP=0 BAD="" TIPS=""')
+    sim.require('Body_Top.gcode (OrcaSlicer) is set up for JKS.', 'ask says it is fine')
+    if sv.get('jks_slicer_ok') is not True:
+        err('[slicer] a good file from Engine did not mark the slicer as set up')
+    # the wizard's slicer step saves it too
+    sv['jks_slicer_ok'] = False
+    p['print_stats']['state'] = 'standby'
+    sim.step('JKS_SETUP')
+    sim.step('_JKS_SETUP_NEXT FROM=park')
+    sim.require("Done, it's pasted", 'wizard slicer step button')
+    sim.out.clear()
+    sim.step('_JKS_SLICER_OK NEXT=1')
+    sim.require('Setup done', 'wizard moves on')
+    if sv.get('jks_slicer_ok') is not True:
+        err('[slicer] wizard step did not save it')
+
+
 def scenario_setup_nosv(macros, delayed):
     s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75},
          'pause_resume': {}}
@@ -2001,7 +2123,7 @@ def main():
     m2, d2 = build(load(user))
     crossref(m2, d2)
     print('Loaded %d macros, %d delayed_gcode.' % (len(macros), len(delayed)))
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

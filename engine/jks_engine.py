@@ -28,10 +28,11 @@ import socket
 import struct
 import sys
 import time
+import urllib.parse
 import urllib.request
 
-VERSION = '0.2.0'
-FEATURES = ['typo', 'crash']           # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.3.0'
+FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -259,6 +260,133 @@ def clean(text):
     return re.sub(r'[#;*"\\|]', '', str(text or '')).replace('\n', ' ').strip()
 
 
+# ------------------------------------------------------------- slicer settings
+# Slicers save their settings as "; key = value" lines at the end of the file (Orca, Prusa,
+# SuperSlicer, Bambu Studio). Each box has an Orca name and a Prusa name.
+SLICER_BOXES = [
+    ('start', 'Machine start G-code', ('machine_start_gcode', 'start_gcode')),
+    ('before', 'Before layer change G-code', ('before_layer_change_gcode', 'before_layer_gcode')),
+    ('after', 'After layer change G-code', ('layer_change_gcode', 'layer_gcode')),
+    ('end', 'Machine end G-code', ('machine_end_gcode', 'end_gcode')),
+    ('change', 'Change filament G-code', ('change_filament_gcode', 'color_change_gcode')),
+]
+HEAD_BYTES = 512 * 1024     # thumbnails can fill the first 100-300 KB
+TAIL_BYTES = 160 * 1024     # Orca's settings block is about 40-80 KB
+
+
+def slicer_settings(tail):
+    """The '; key = value' settings a slicer saves at the end of the file."""
+    out = {}
+    for mo in re.finditer(r'^; ([A-Za-z0-9_]+) = (.*)$', tail, re.M):
+        out[mo.group(1)] = mo.group(2)
+    return out
+
+
+def gcode_lines(text):
+    """(command, whole line) for each line of G-code, comments cut off."""
+    for raw in text.splitlines():
+        line = raw.split(';', 1)[0].strip()
+        if line:
+            yield line.split()[0].upper(), line
+
+
+def box_commands(text):
+    """Macro names a slicer box calls, without slicer templates ({if ...}, [layer_num]) or G/M/T codes."""
+    for cmd, line in gcode_lines(text.replace('\\n', '\n')):
+        if cmd[0] in '{[' or re.match(r'^[GMTD]\d', cmd) or not re.match(r'^[A-Z_][A-Z0-9_]*$', cmd):
+            continue
+        yield cmd
+
+
+def gcode_params(line):
+    return {k.upper(): v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', line)}
+
+
+def read_slicer(head, tail, commands, sections, aliases):
+    """Check what a sliced file does against what JKS needs.
+    commands: G-code commands the printer knows (upper case). sections: printer.cfg section
+    names (lower case). aliases: the JKS print aliases (START_PRINT, PRINT_END...) are on.
+    Returns {'slicer', 'start', 'bad': [...], 'tips': [...], 'ok'}."""
+    cfg = slicer_settings(tail)
+    boxes = {}
+    for key, label, names in SLICER_BOXES:
+        for n in names:
+            if n in cfg:
+                boxes[key] = cfg[n].replace('\\n', '\n')
+                break
+    mo = re.search(r'generated (?:by|with) ([A-Za-z_ ]+?)[ -]+v?\d', head[:4000], re.I)
+    slicer = mo.group(1).strip() if mo else ''
+    bad, tips = [], []
+    starts = ['_JKS_PRINT_START'] + (['START_PRINT', 'PRINT_START'] if aliases else [])
+    ends = ['_JKS_PRINT_END'] + (['END_PRINT', 'PRINT_END'] if aliases else [])
+    start_line = None
+    for cmd, line in gcode_lines(head):
+        if cmd in starts:
+            start_line = line
+            break
+    if start_line is None:
+        other = [c for c, _l in gcode_lines(boxes.get('start', ''))
+                 if c in ('START_PRINT', 'PRINT_START', 'PRINT_START_SET') or 'PRINT_START' in c]
+        if other:
+            bad.append('The start G-code calls %s instead of _JKS_PRINT_START, so the JKS start '
+                       '(heating, mesh, purge, checks) does not run.%s'
+                       % (other[0], ' Turn on the JKS print aliases, or paste the JKS start line.'
+                          if other[0] in ('START_PRINT', 'PRINT_START') else
+                          ' Replace the start and end G-code with the JKS ones (JKS_SETUP shows them).'))
+        else:
+            bad.append('The start G-code never calls _JKS_PRINT_START, so the JKS start '
+                       '(heating, mesh, purge, checks) does not run.')
+    else:
+        p = gcode_params(start_line)
+        unfilled = sorted(k for k, v in p.items() if re.search(r'[\[\]{}]', v))
+        if unfilled:
+            bad.append('%s left %s unfilled. That start line is written for Orca - use the names your slicer knows.'
+                       % (slicer or 'The slicer', ', '.join(unfilled)))
+        if not ({'EXTRUDER_TEMP', 'EXTRUDER'} & set(p)):
+            bad.append('The start line has no EXTRUDER_TEMP, so JKS guesses the nozzle temperature from the material.')
+        if not ({'BED_TEMP', 'BED'} & set(p)):
+            bad.append('The start line has no BED_TEMP, so JKS guesses the bed temperature from the material.')
+        if not ({'FILAMENT_TYPE', 'MATERIAL'} & set(p)):
+            tips.append('Add FILAMENT_TYPE=[filament_type] to the start line so JKS can check the loaded material.')
+        if 'NOZZLE_DIAMETER' not in p:
+            tips.append('Add NOZZLE_DIAMETER=[nozzle_diameter] to the start line so JKS can check the nozzle.')
+        if 'bed_mesh' in sections and not ('MESH_MIN' in p and 'MESH_MAX' in p):
+            tips.append('Add MESH_MIN / MESH_MAX to the start line so JKS meshes only under the print.')
+    if 'before' in boxes:
+        has_hook = '_JKS_LAYER_HOOK' in boxes['before'].upper() or '_JKS_LAYER_HOOK' in boxes.get('after', '').upper()
+    else:
+        has_hook = '_JKS_LAYER_HOOK' in head or not re.search(r'^;\s*(LAYER_CHANGE|LAYER:)', head, re.M)
+    if not has_hook:
+        tips.append('Before layer change G-code has no _JKS_LAYER_HOOK, so layer actions, pause at layer '
+                    'and JKS_SPEED UNTIL= do not work.')
+    if 'end' in boxes:
+        has_end = any(c in ends for c, _l in gcode_lines(boxes['end']))
+    else:
+        has_end = any(c in ends for c, _l in gcode_lines(tail))
+    if start_line is not None and not has_end:
+        bad.append('The end G-code never calls _JKS_PRINT_END, so JKS does not park, cool down or tidy up after the print.')
+    unknown = {}
+    for key, label, names in SLICER_BOXES:
+        if start_line is None and key in ('start', 'end'):
+            continue        # those boxes get replaced whole, so their old commands don't matter
+        for c in box_commands(boxes.get(key, '')):
+            if c not in commands and c not in unknown:
+                unknown[c] = label
+    for c, label in sorted(unknown.items())[:4]:
+        tips.append('%s calls %s, which this printer does not have - Klipper says Unknown command each time. Delete that line.'
+                    % (label, c))
+    if 'exclude_object' in sections and 'EXCLUDE_OBJECT_DEFINE' not in head:
+        tips.append('Label objects is off (Others, G-code output), so JKS meshes the whole bed and you cannot skip a failed part.')
+    if re.search(r'^G[23] ', head, re.M) and 'gcode_arcs' not in sections:
+        bad.append('The file has arc moves (G2 / G3) but printer.cfg has no [gcode_arcs], so Klipper stops at the first one. '
+                   'Turn off Arc fitting in the slicer, or add [gcode_arcs].')
+    if re.search(r'^G1[01]\s*(;|$)', head, re.M) and 'firmware_retraction' not in sections:
+        bad.append('The file uses firmware retraction (G10 / G11) but printer.cfg has no [firmware_retraction], so it '
+                   'never retracts. Turn off Use firmware retraction in the slicer, or add [firmware_retraction].')
+    return {'slicer': slicer, 'start': start_line is not None, 'bad': bad, 'tips': tips,
+            'ok': start_line is not None and not bad}
+
+
 def gcode_say_text(msg):
     # Klipper splits commands with shlex and stops at # ; *
     msg = msg.replace('\n', ' | ').replace('"', "'").replace('\\', '/')
@@ -293,6 +421,9 @@ class PrinterSession:
         self.used_mm = 0.0
         self.job = None                # {'file', 'meta', 'warned_short', 'warned_mat'}
         self.job_task = None
+        self.sections = set()          # printer.cfg section names, lower case
+        self.aliases = False           # JKS print aliases (START_PRINT, PRINT_END...) are on
+        self.slicer_seen = {}          # path -> {'t': time, 'res': read_slicer(), 'shown': bool}
 
     # ---- JSON-RPC
     async def call(self, method, params=None, timeout=30):
@@ -409,6 +540,12 @@ class PrinterSession:
                     await self.on_state(wh['state'], wh.get('state_message', ''))
                 if st.get('print_stats'):
                     await self.on_print_stats(st['print_stats'])
+            elif method == 'notify_filelist_changed':
+                for ch in params or []:
+                    item = ch.get('item') or {}
+                    if ch.get('action') in ('create_file', 'modify_file') and item.get('root') == 'gcodes':
+                        await asyncio.sleep(2)      # let Moonraker / Happy Hare finish with the file
+                        await self.slicer_check(item.get('path', ''), 'upload')
             elif method == 'notify_active_spool_set':
                 if self.spoolman and self.state == 'ready':
                     await self.load_active_spool(announce=True)
@@ -442,9 +579,11 @@ class PrinterSession:
         self.has_hello = 'gcode_macro _jks_engine_hello' in low   # JKS 0.3+
         try:   # [respond] has no status object, so look in the config
             q = await self.call('printer.objects.query', {'objects': {'configfile': ['config']}})
-            self.has_respond = 'respond' in [k.lower() for k in q['status']['configfile']['config']]
+            self.sections = set(k.lower() for k in q['status']['configfile']['config'])
+            self.has_respond = 'respond' in self.sections
         except Exception:
             self.has_respond = False
+        self.aliases = 'gcode_macro _jks_aliases' in low
         try:
             self.commands = sorted((await self.call('printer.gcode.help')).keys())
         except Exception as e:
@@ -548,7 +687,10 @@ class PrinterSession:
         return ''
 
     def _http_tail(self, path, size):
-        req = urllib.request.Request(self.http + path, headers={'Range': 'bytes=-%d' % size})
+        return self._http_range(path, 'bytes=-%d' % size)
+
+    def _http_range(self, path, rng):
+        req = urllib.request.Request(self.http + path, headers={'Range': rng})
         if self.api_key:
             req.add_header('X-Api-Key', self.api_key)
         with urllib.request.urlopen(req, timeout=15) as r:
@@ -590,6 +732,7 @@ class PrinterSession:
                 if self.job_task:
                     self.job_task.cancel()
                 self.job_task = asyncio.ensure_future(self.job_loop())
+                asyncio.ensure_future(self.slicer_check(self.filename, 'print'))
         elif self.print_state in ('standby', 'complete', 'cancelled', 'error'):
             if self.job_task:
                 self.job_task.cancel()
@@ -643,6 +786,47 @@ class PrinterSession:
         if self.has_hello:
             return await self.gcode('_JKS_ENGINE_WARN TITLE="%s" MSG="%s"' % (clean(title), clean(msg)))
         return await self.say(title + ': ' + msg)
+
+    # ---- slicer settings in a G-code file
+    async def slicer_check(self, path, when, force=False):
+        """when: 'upload' (a new file), 'print' (it just started) or 'ask' (_JKS_SLICER_CHECK)."""
+        if not path or not re.search(r'\.(gcode|gco|g)$', path, re.I) or self.state != 'ready' or not self.has_jks:
+            return
+        prev = self.slicer_seen.get(path)
+        if prev and not force:
+            if time.time() - prev['t'] < 15 and when == 'upload':
+                return                      # Moonraker told us twice about the same upload
+            if when == 'print' and (prev['res']['ok'] or (prev['shown'] and prev['res']['start'])):
+                return                      # already fine, or already told (and JKS does run)
+        url = '/server/files/gcodes/' + urllib.parse.quote(path)
+        loop = asyncio.get_event_loop()
+        try:
+            head = await loop.run_in_executor(None, self._http_range, url, 'bytes=0-%d' % (HEAD_BYTES - 1))
+            tail = await loop.run_in_executor(None, self._http_range, url, 'bytes=-%d' % TAIL_BYTES)
+        except Exception as e:
+            log(self.name, 'could not read %s: %s' % (path, e))
+            if when == 'ask':
+                await self.say('could not read %s.' % path)
+            return
+        res = read_slicer(head, tail, set(c.upper() for c in self.commands), self.sections, self.aliases)
+        printing = self.print_state in ('printing', 'paused')
+        # a popup only when it helps: not over someone else's print, and not twice for one file
+        popup = bool(res['bad']) and (when != 'upload' or not printing)
+        self.slicer_seen[path] = {'t': time.time(), 'res': res, 'shown': popup or bool(prev and prev['shown'])}
+        log(self.name, 'slicer check %s (%s): %s' % (path, when, 'ok' if res['ok'] else '; '.join(res['bad'])))
+        if not self.has_hello:
+            for b in res['bad']:
+                await self.say(path + ': ' + b)
+            return
+        name = os.path.basename(path)
+        await self.gcode('_JKS_ENGINE_SLICER FILE="%s" SLICER="%s" WHEN=%s START=%d POPUP=%d BAD="%s" TIPS="%s"'
+                         % (clean(name), clean(res['slicer']), when, 1 if res['start'] else 0, 1 if popup else 0,
+                            '|'.join(clean(b) for b in res['bad']), '|'.join(clean(t) for t in res['tips'])))
+
+    async def newest_gcode(self):
+        files = await self.call('server.files.list', {'root': 'gcodes'})
+        files = [f for f in files or [] if re.search(r'\.(gcode|gco|g)$', f.get('path', ''), re.I)]
+        return max(files, key=lambda f: f.get('modified') or 0)['path'] if files else ''
 
     # ---- Spoolman (through Moonraker, so Engine needs no address or login for it)
     async def spoolman_get(self, path):
@@ -721,6 +905,14 @@ class PrinterSession:
             await self.say("Moonraker on this printer isn't connected to Spoolman. Add a [spoolman] section to moonraker.conf.")
         elif action == 'spool_set':
             await self.spool_set(args.get('id'))
+        elif action == 'slicer_check':
+            path = str(args.get('file') or '').strip()
+            if not path:
+                path = self.filename if self.print_state in ('printing', 'paused') else await self.newest_gcode()
+            if not path:
+                await self.say('there are no G-code files to check yet.')
+            else:
+                await self.slicer_check(path, 'ask', force=True)
         elif action == 'spoolman_sync':
             await self.load_active_spool(announce=True)
             if self.job:
