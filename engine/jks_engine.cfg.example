@@ -1,0 +1,18 @@
+# JKS Engine settings. Copy this file to jks_engine.cfg next to jks_engine.py.
+# With no [printer ...] sections, Engine looks after the printer on this host
+# (localhost:7125).
+
+[engine]
+# How often Engine tells the printer it is still running (seconds). If the
+# printer hears nothing for twice this long, JKS carries on without Engine.
+beat_seconds: 300
+
+# One section per printer. Engine can run on the printer's own host, or on any
+# computer on the same network and look after several printers at once.
+[printer larry]
+host: 192.168.1.20
+port: 7125
+# api_key: only if Moonraker needs one for this computer
+
+#[printer chris]
+#host: 192.168.1.21

@@ -15,6 +15,11 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Chamber soak**: for ABS, ASA and nylon it waits for the chamber to warm up, with a live popup and a **Skip** button.
 - **Per-print switches**: add `MESH=0`, `LEVEL=never`, `PURGE=0`, `SOAK=0` or `PLATE=` to the start line to change one print without touching the config.
 - **Pause**: lifts and parks the head. After 15 minutes it turns the nozzle heater off so the filament doesn't cook, and reheats when you resume. The pause popup has Load, Unload, **Skip a failed part** and Cancel.
+- **Speed now and later**: `JKS_SPEED SPEED=70 UNTIL=2` slows the print now and goes back to 100% at layer 2 - handy when the first layer was sliced too fast. `UP=10` / `DOWN=10`, `UNTIL=+3 BACK=90`, or `PLAN="2:85 3:100 40:80"` for your own layers. Buttons in the JKS menu during a print.
+- **Babystepping sticks**: nudge Z during a print and, when it finishes, that plate's Z offset keeps the change (`plate_autosave: False` to turn it off).
+- **Your own commands on events**: `variable_event_gcode: {'end': 'M117 Done'}` in your settings, or `_JKS_ON_EVENT EVENT=pause CMD="..."` for now. Events: ready, start, printing, pause, resume, cancel, end, cooled, load, unload, runout. Or make `_JKS_USER_EVENT`.
+- **Checks at boot**: JKS warns about settings that won't work (a word where a number goes, a choice that doesn't exist) and about a `[bed_mesh]` the probe can't reach. Run them any time with `_JKS_SETTINGS_CHECK` and `_JKS_MESH_CHECK`.
+- **M300 beep** (opt-in `beeper_aliases.cfg`) and **LAZY_HOME** (in the slicer aliases) for start G-code written for klipper-macros.
 - **Layer actions**: pause at a layer, or change temperature, fan, speed or flow at a layer, from the menu during a print. Mainsail's own "pause at layer" buttons work too (with the print aliases on).
 - **Tune this print**: during a print the `JKS` menu has nozzle and bed ±5 °C and part fan 50 / 75 / 100 % buttons, plus "Back to as sliced". Everything resets when the print ends.
 - **Temperature offset and fan scaling**: `_JKS_TEMP_OFFSET EXTRUDER=5` or `_JKS_FAN_SCALE PERCENT=80` for this print only. Applies to the slicer's own M104 / M106 with `scaling_aliases.cfg` turned on.
@@ -73,7 +78,8 @@ By default JKS uses its own names (`_JKS_PRINT_START`, `JKS_PAUSE`...) so it nev
 ```
 
 Two more opt-in files, same idea:
-- `slicer_aliases.cfg` - G-codes other slicers and printers send: `M900 K` (pressure advance), `M141` / `M191` (chamber), `M201` / `M203` / `M205` (limits), `G27` (park), `M701` / `M702` (load / unload), `M601` / `M602` (pause / resume), `M420 S1` / `S0` (load / clear the saved mesh).
+- `slicer_aliases.cfg` - G-codes other slicers and printers send: `M900 K` (pressure advance), `M141` / `M191` (chamber), `M201` / `M203` / `M205` (limits), `G27` (park), `M701` / `M702` (load / unload), `M601` / `M602` (pause / resume), `M420 S1` / `S0` (load / clear the saved mesh). Also `LAZY_HOME`.
+- `beeper_aliases.cfg` - `M300` beeps on an `[output_pin beeper]`, or stays quiet without one. Skip it if your config already has an `M300` macro.
 - `scaling_aliases.cfg` - wraps `M104` / `M109` / `M140` / `M190` / `M106` so `_JKS_TEMP_OFFSET` and `_JKS_FAN_SCALE` change what the slicer asks for.
 
 First remove any other `PAUSE`, `RESUME`, `CANCEL_PRINT` and `START_PRINT` macros, for example `mainsail.cfg` or Creality's `gcode_macro.cfg`. Klipper merges sections with the same name instead of warning you. `toolhead_aliases.cfg` does the same for the Load / Unload / Clean / Park buttons on the toolhead card.
@@ -99,7 +105,7 @@ Common ones:
 
 ## Commands
 
-Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: `JKS`, `JKS_SETUP`, `JKS_CALIBRATE`, `JKS_LOAD`, `JKS_UNLOAD`, `JKS_PARK`, `JKS_COLD_PULL`, `JKS_PAUSE`, `JKS_RESUME`, `JKS_CANCEL_PRINT`, `JKS_PICK` and `JKS_HELP`. Everything else starts with `_`, including the ones Orca calls (`_JKS_PRINT_START`, `_JKS_PRINT_END`, `_JKS_LAYER_HOOK`, `_JKS_M600`) and `_JKS_RUNOUT`, so they stay out of the way. They still work when typed in the console, and the `JKS` menu reaches all of it.
+Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: `JKS`, `JKS_SETUP`, `JKS_CALIBRATE`, `JKS_LOAD`, `JKS_UNLOAD`, `JKS_PARK`, `JKS_COLD_PULL`, `JKS_PAUSE`, `JKS_RESUME`, `JKS_CANCEL_PRINT`, `JKS_PICK`, `JKS_SPEED` and `JKS_HELP`. Everything else starts with `_`, including the ones Orca calls (`_JKS_PRINT_START`, `_JKS_PRINT_END`, `_JKS_LAYER_HOOK`, `_JKS_M600`) and `_JKS_RUNOUT`, so they stay out of the way. They still work when typed in the console, and the `JKS` menu reaches all of it.
 
 | Command | What it does |
 |---|---|

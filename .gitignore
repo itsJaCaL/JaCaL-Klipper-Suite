@@ -18,3 +18,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# JKS Engine - crash notes and your own settings
+engine/crashes/
+engine/jks_engine.cfg

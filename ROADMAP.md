@@ -61,7 +61,14 @@ Design settled 2026-12-06 (Claude + Gemini brainstorm).
 - 0.1 should quietly log bed/chamber/ambient temps and Z drift per print, so 0.2 has real data for soak learning.
 - One daemon, many printers: one session per printer in `jks_engine.toml`, `printer_id` on every stored record, optional `api_key` for Moonraker auth.
 - Crash bundles saved per printer on the Engine host (`crashes/<printer_id>/`).
-**Check first:** whether a stock Sonic Pad's Moonraker accepts an outside client registering a remote method (test on Larry).
+**Checked 2026-12-07:** the Sonic Pad's Moonraker (Larry, v0.10) and Chris's (v0.11) both accept an outside client registering the `jks_engine` remote method.
+
+**Built so far (engine/jks_engine.py, 0.1.0, not released):**
+- Websocket client (stdlib only, Python 3.7+), reconnect with backoff, API key, many printers from one daemon (`jks_engine.cfg`, INI rather than TOML because Python 3.7-3.10 have no TOML reader).
+- Handshake: `_JKS_ENGINE_HELLO VERSION FEATURES BEAT`, `_JKS_ENGINE_BEAT`, `[delayed_gcode _JKS_ENGINE_WATCH]` drops Engine after two missed beats, `_JKS_ENGINE_SAY`, `_JKS_ENGINE_PING`, and `_JKS_ENGINE_CALL` which hands a button to Engine only when Engine lists that feature (else the Macro teaser).
+- Typo catcher (proven on both printers from the PC) and crash explainer (proven on Chris's real ERCF undervoltage log), crash notes in `crashes/<printer>/`.
+- `engine/install.sh`: systemd service (crontab @reboot without systemd), moonraker.asvc, `[update_manager jks]` when cloned with git. Not yet run on a printer.
+- Still to do for 0.1: gcode header reading and Spoolman + HH gate. Engine's beat shows in the console history (Moonraker stores API commands), hence 5 minutes.
 
 ## After that: Phase 4, Engine extras
 

@@ -127,7 +127,7 @@ QUAD_GANTRY_LEVEL Z_TILT_ADJUST EXCLUDE_OBJECT CLEAR_PAUSE PAUSE RESUME CANCEL_P
 SET_PRESSURE_ADVANCE MMU_CHANGE_TOOL _JKS_BASE_PAUSE _JKS_BASE_RESUME _JKS_BASE_CANCEL_PRINT
 _JKS_ENGINE_SPOOL_SET _JKS_ENGINE_SPOOLMAN_SYNC _JKS_ENGINE_FLOW_GUARD _JKS_ENGINE_NOZZLE_WEAR
 _JKS_ENGINE_SAVE_CALIBRATION _JKS_USER_LED _JKS_USER_BEFORE_START _JKS_USER_AFTER_START
-_JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CANCEL SET_VELOCITY_LIMIT RESTART STEPPER_BUZZ QUERY_ENDSTOPS QUERY_PROBE BLTOUCH_DEBUG PID_CALIBRATE SAVE_CONFIG
+_JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CANCEL _JKS_USER_EVENT SET_VELOCITY_LIMIT RESTART STEPPER_BUZZ QUERY_ENDSTOPS QUERY_PROBE BLTOUCH_DEBUG PID_CALIBRATE SAVE_CONFIG
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
@@ -275,6 +275,8 @@ class Sim:
                 self.run(hh['user_resume_extension'], depth + 1)
             p['pause_resume']['is_paused'] = False
             p['print_stats']['state'] = 'printing'
+        elif cmd == 'M220':
+            p['gcode_move']['speed_factor'] = float(params.get('S', 100)) / 100.0
         elif cmd == 'SET_GCODE_OFFSET':
             p['gcode_move'].setdefault('homing_origin', {'x': 0.0, 'y': 0.0, 'z': 0.0})['z'] = float(params['Z'])
         elif cmd in ('CANCEL_PRINT', '_JKS_BASE_CANCEL_PRINT', 'CANCEL_PRINT_BASE'):
@@ -357,7 +359,7 @@ def printer_base(settings, size=(300, 300, 300), delta=False):
         'configfile': {'settings': settings},
         'toolhead': {'axis_minimum': amin, 'axis_maximum': amax, 'homed_axes': '', 'max_velocity': 300.0, 'max_accel': 3000.0,
                      'extruder': 'extruder', 'position': {'x': 0, 'y': 0, 'z': 0}},
-        'gcode_move': {'gcode_position': {'x': 10, 'y': 10, 'z': 0.6}, 'homing_origin': {'x': 0.0, 'y': 0.0, 'z': 0.0}},
+        'gcode_move': {'speed_factor': 1.0, 'gcode_position': {'x': 10, 'y': 10, 'z': 0.6}, 'homing_origin': {'x': 0.0, 'y': 0.0, 'z': 0.0}},
         'extruder': {'temperature': 24.0, 'target': 0.0, 'can_extrude': False},
         'heater_bed': {'temperature': 24.0, 'target': 0.0},
         'heaters': {'available_heaters': ['extruder', 'heater_bed'], 'available_sensors': []},
@@ -560,6 +562,14 @@ def scenario_happy_hare(macros, delayed):
     sim.step('JKS_PAUSE')
     sim.require('nothing to pause', 'JKS_PAUSE idle')
     # MMU error pause: JKS popup, no park, no prime on resume
+    p['print_stats']['state'] = 'printing'
+    p['pause_resume']['is_paused'] = False
+    p['mmu']['reason_for_pause'] = 'Failure during check gate 1 (T1):\nCouldn\'t pick up "filament" at gate 1\nFilament position is uncertain.'
+    sim.out.clear(); sim.log.clear()
+    sim.step('PAUSE')
+    if not sim.saw('Happy Hare stopped the print: Failure during check gate 1 (T1): Couldn'):
+        err('[HH] a several-line Happy Hare reason should be one line in the popup: %s' % sim.out[-3:])
+    sim.step('JKS_RESUME')
     p['print_stats']['state'] = 'printing'
     p['pause_resume']['is_paused'] = False
     p['mmu']['reason_for_pause'] = 'Encoder runout'
@@ -827,6 +837,238 @@ def scenario_help(macros, delayed):
     sim.out.clear()
     sim.step('JKS_HELP FIND=zzqq')
     sim.require('nothing matches ZZQQ', 'no match')
+
+
+def scenario_engine(macros, delayed):
+    """JKS Engine handshake: hello, beats, stop, and features handing over."""
+    p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
+                      'save_variables': {}})
+    sim = Sim(macros, delayed, p, 'Engine')
+    hw = p['gcode_macro _JKS_HW']
+    sim.step('_JKS_DETECT')
+    if hw['has_engine']:
+        err('[engine] has_engine should start False')
+    sim.step('_JKS_ENGINE_PING')
+    sim.require("isn't running", 'ping without Engine')
+    sim.step('_JKS_SPOOLMAN_SYNC')
+    if sim.saw('REMOTE'):
+        err('[engine] Spoolman went to Engine while it is not running')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.1.0 FEATURES=typo,crash')
+    if not hw['has_engine'] or hw['engine_version'] != '0.1.0' or hw['engine_features'] != ['typo', 'crash']:
+        err('[engine] hello did not set the state: %s %s %s' % (hw['has_engine'], hw['engine_version'], hw['engine_features']))
+    sim.step('_JKS_DETECT')
+    if not hw['has_engine']:
+        err('[engine] detect forgot Engine')
+    sim.step('_JKS_STATUS')
+    sim.require('+ Engine 0.1.0', 'status shows Engine')
+    sim.log.clear()
+    sim.step('_JKS_ENGINE_PING')
+    if not sim.saw("REMOTE jks_engine {'action': 'ping'"):
+        err('[engine] ping did not call the remote method: %s' % sim.log)
+    sim.log.clear()
+    sim.step('_JKS_SPOOLMAN_SYNC')
+    if sim.saw('REMOTE'):
+        err('[engine] Spoolman went to Engine without the spoolman feature')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.2.0 FEATURES=typo,crash,spoolman')
+    sim.step('_JKS_SPOOLMAN_SYNC')
+    if not sim.saw("'action': 'spoolman_sync'"):
+        err('[engine] Spoolman did not go to Engine: %s' % sim.log)
+    # watch: one beat keeps it, silence drops it
+    sim.step('_JKS_ENGINE_BEAT')
+    sim.fire('_JKS_ENGINE_WATCH')
+    if not hw['has_engine']:
+        err('[engine] watch dropped Engine after a beat')
+    sim.fire('_JKS_ENGINE_WATCH')
+    if hw['has_engine'] or hw['engine_features']:
+        err('[engine] watch kept Engine after it went quiet')
+    sim.require('stopped answering', 'stop message')
+    sim.step('_JKS_ENGINE_SAY MSG=hello')
+    sim.require('JKS Engine: hello', 'say')
+
+
+def scenario_speed(macros, delayed):
+    """JKS_SPEED: slow first layer, back up at a later layer, plans, menu."""
+    p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
+                      'pause_resume': {}, 'save_variables': {}})
+    p['print_stats']['state'] = 'printing'
+    sim = Sim(macros, delayed, p, 'Speed')
+    gm = p['gcode_move']
+    st = p['gcode_macro _JKS_STATE']
+    st['layer'] = 0
+    sim.step('JKS_SPEED SPEED=70 UNTIL=2')
+    if abs(gm['speed_factor'] - 0.7) > 0.001:
+        err('[speed] 70%% now not set: %s' % gm['speed_factor'])
+    sim.require('70% now, 100% from layer 2', 'message')
+    sim.step('_JKS_LAYER_HOOK LAYER=1')
+    if abs(gm['speed_factor'] - 0.7) > 0.001:
+        err('[speed] changed too early at layer 1')
+    sim.step('_JKS_LAYER_HOOK LAYER=2')
+    if abs(gm['speed_factor'] - 1.0) > 0.001:
+        err('[speed] not back to 100%% at layer 2: %s' % gm['speed_factor'])
+    sim.step('JKS_SPEED DOWN=15')
+    if abs(gm['speed_factor'] - 0.85) > 0.001:
+        err('[speed] DOWN=15 gave %s' % gm['speed_factor'])
+    sim.step('JKS_SPEED UP=500')
+    if abs(gm['speed_factor'] - 3.0) > 0.001:
+        err('[speed] UP is not capped at 300%%: %s' % gm['speed_factor'])
+    sim.out.clear()
+    sim.step('JKS_SPEED SPEED=100 PLAN="+2:80, 6:120 1:50 9:abc"')
+    sim.require('80% at layer 4', 'relative plan')
+    sim.require('120% at layer 6', 'plan')
+    sim.require('skipped layer 1, already printed', 'past layer')
+    sim.require("skipped '9:abc'", 'bad entry')
+    sim.step('_JKS_LAYER_HOOK LAYER=4')
+    if abs(gm['speed_factor'] - 0.8) > 0.001:
+        err('[speed] plan layer 4 gave %s' % gm['speed_factor'])
+    sim.step('_JKS_LAYER_HOOK LAYER=6')
+    if abs(gm['speed_factor'] - 1.2) > 0.001:
+        err('[speed] plan layer 6 gave %s' % gm['speed_factor'])
+    sim.out.clear()
+    sim.step('JKS_SPEED SPEED=60 UNTIL=3')
+    sim.require('already printed', 'UNTIL in the past')
+    sim.step('JKS_SPEED SPEED=90 UNTIL=+1 BACK=110')
+    sim.step('_JKS_SPEED_MENU')
+    sim.require('110% at layer 7', 'menu shows the plan')
+    sim.step('_JKS_SPEED_DO SPEED=50')
+    sim.step('JKS_SPEED')
+    sim.step('JKS')
+    sim.require('Speed (now 50%)', 'print menu shows the speed')
+    # typed after the file started but before _JKS_PRINT_START (Happy Hare's gate check): kept
+    p['virtual_sdcard'] = {'file_position': 300}
+    p['print_stats']['filename'] = 'dot.gcode'
+    macros['_JKS_LAYERS'].vars['start_mark'] = {'file': 'dot.gcode', 'pos': 900}
+    sim.step('_JKS_LAYER_CLEAR QUIET=1')
+    st['layer'] = 0
+    sim.step('JKS_SPEED SPEED=70 UNTIL=2')
+    p['virtual_sdcard']['file_position'] = 900
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=200')
+    if abs(gm['speed_factor'] - 0.7) > 0.001 or 2 not in p['gcode_macro _JKS_LAYERS']['actions']:
+        err('[speed] print start threw away a speed set while the file was starting: %s %s' % (gm['speed_factor'], p['gcode_macro _JKS_LAYERS']['actions']))
+    # left over from a print cancelled outside JKS: cleared at the next start
+    sim.step('JKS_SPEED SPEED=60 UNTIL=+3')
+    p['virtual_sdcard']['file_position'] = 900
+    sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=200')
+    if abs(gm['speed_factor'] - 1.0) > 0.001 or p['gcode_macro _JKS_LAYERS']['actions']:
+        err('[speed] a leftover speed plan survived print start: %s %s' % (gm['speed_factor'], p['gcode_macro _JKS_LAYERS']['actions']))
+
+
+def scenario_km_extras(macros, delayed):
+    """Things klipper-macros had: events, settings check, mesh check, plate Z autosave, LAZY_HOME, M300."""
+    s = {'printer': {'kinematics': 'cartesian'},
+         'extruder': {'nozzle_diameter': 0.4, 'min_extrude_temp': 170, 'max_extrude_only_distance': 50.0},
+         'heater_bed': {}, 'bltouch': {'x_offset': -30.0, 'y_offset': 0.0}, 'pause_resume': {}, 'save_variables': {},
+         'output_pin beeper': {'pwm': False},
+         'gcode_macro pause': {'rename_existing': '_JKS_BASE_PAUSE'},
+         'gcode_macro resume': {'rename_existing': '_JKS_BASE_RESUME'},
+         'gcode_macro cancel_print': {'rename_existing': '_JKS_BASE_CANCEL_PRINT'},
+         'bed_mesh': {'mesh_min': [30.0, 30.0], 'mesh_max': [190.0, 190.0], 'probe_count': [5, 5],
+                      'zero_reference_position': [110.0, 110.0], 'fade_start': 1.0, 'fade_end': 10.0}}
+    p = printer_base(s, (220, 220, 250))
+    p['print_stats']['state'] = 'standby'
+    sim = Sim(macros, delayed, p, 'KM extras')
+    sim.step('_JKS_DETECT')
+    cfg = p['gcode_macro _JKS_SETTINGS']
+    # settings check
+    sim.step('_JKS_SETTINGS_CHECK')
+    sim.require('settings check: all good', 'defaults pass')
+    cfg['travel_speed'], cfg['slow_cooldown'], cfg['beeper'] = 'fast', 'sometimes', 1
+    sim.out.clear()
+    sim.step('_JKS_SETTINGS_CHECK BOOT=1')
+    sim.require("travel_speed is 'fast' - it needs a number", 'string number')
+    sim.require("slow_cooldown is 'sometimes'", 'bad choice')
+    sim.require('beeper is 1 - use True or False', 'bad bool')
+    cfg['travel_speed'], cfg['slow_cooldown'], cfg['beeper'] = 150, 'auto', True
+    sim.out.clear()
+    sim.step('_JKS_SETTINGS_CHECK BOOT=1')
+    if sim.out:
+        err('[km] quiet boot check still printed: %s' % sim.out)
+    # mesh check
+    sim.step('_JKS_MESH_CHECK')
+    sim.require('bed mesh check: all good', 'mesh fits')
+    bm = p['configfile']['settings']['bed_mesh']
+    bm['mesh_max'] = [200.0, 190.0]
+    bm['zero_reference_position'] = [205.0, 110.0]
+    sim.out.clear()
+    sim.step('_JKS_MESH_CHECK BOOT=1')
+    sim.require("mesh_max X 200.0 is out of the probe's reach - the highest it can probe is 190.0", 'reach')
+    sim.require('zero_reference_position 205.0, 110.0 is outside the mesh', 'zero ref')
+    # events
+    cfg['event_gcode'] = {'pause': ['M117 a', 'M117 b'], 'end': 'M117 done'}
+    sim.step('_JKS_ON_EVENT EVENT=pause CMD="M117 c"')
+    sim.step('_JKS_ON_EVENT EVENT=bogus CMD="M117 x"')
+    sim.require("'bogus' isn't an event", 'unknown event')
+    sim.log.clear()
+    sim.step('_JKS_EVENT EVENT=pause REASON=layer')
+    for c in ('M117 a', 'M117 b', 'M117 c'):
+        if c not in sim.log:
+            err('[km] pause event did not run %s: %s' % (c, sim.log))
+    sim.log.clear()
+    sim.step('_JKS_EVENT EVENT=end')
+    if 'M117 done' not in sim.log:
+        err('[km] end event did not run: %s' % sim.log)
+    sim.step('_JKS_ON_EVENT EVENT=pause CMD=')
+    sim.log.clear()
+    sim.step('_JKS_EVENT EVENT=pause')
+    if 'M117 c' in sim.log:
+        err('[km] cleared event still ran')
+    sim.out.clear()
+    sim.step('_JKS_ON_EVENT')
+    sim.require('end: M117 done (settings)', 'list')
+    # pause really fires the event
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.step('JKS_PAUSE')
+    if 'M117 a' not in sim.log:
+        err('[km] JKS_PAUSE did not fire the pause event')
+    sim.step('_JKS_PROMPT_CLOSE')
+    # plate Z autosave
+    sv = p['save_variables']['variables']
+    sv['jks_plate'] = 'smooth_pei'
+    sv['jks_plate_offsets'] = {'smooth_pei': -0.05}
+    st = p['gcode_macro _JKS_STATE']
+    st['plate_z'] = -0.05
+    p['gcode_move']['homing_origin']['z'] = -0.07
+    sim.step('_JKS_PLATE_AUTOSAVE')
+    if abs(sv['jks_plate_offsets']['smooth_pei'] + 0.07) > 1e-6 or st['plate_z'] is not None:
+        err('[km] babystep not saved: %s %s' % (sv['jks_plate_offsets'], st['plate_z']))
+    sim.require('you babystepped -0.020', 'autosave message')
+    st['plate_z'] = -0.07
+    p['gcode_move']['homing_origin']['z'] = 0.9
+    sim.step('_JKS_PLATE_AUTOSAVE')
+    if abs(sv['jks_plate_offsets']['smooth_pei'] + 0.07) > 1e-6:
+        err('[km] a big jump was saved')
+    st['plate_z'] = -0.07
+    p['gcode_move']['homing_origin']['z'] = -0.09
+    cfg['plate_autosave'] = False
+    sim.step('_JKS_PLATE_AUTOSAVE')
+    if abs(sv['jks_plate_offsets']['smooth_pei'] + 0.07) > 1e-6:
+        err('[km] saved with plate_autosave off')
+    cfg['plate_autosave'] = True
+    # LAZY_HOME
+    p['toolhead']['homed_axes'] = 'z'
+    sim.log.clear()
+    sim.step('LAZY_HOME AXES=XY')
+    if 'G28 X Y' not in sim.log:
+        err('[km] LAZY_HOME AXES=XY: %s' % sim.log)
+    p['toolhead']['homed_axes'] = ''
+    sim.log.clear()
+    sim.step('LAZY_HOME')
+    if 'G28' not in sim.log:
+        err('[km] LAZY_HOME should home: %s' % sim.log)
+    sim.log.clear()
+    sim.step('LAZY_HOME')
+    if any(l.startswith('G28') for l in sim.log):
+        err('[km] LAZY_HOME homed again')
+    # M300
+    sim.log.clear()
+    sim.step('M300 P50 S1000')
+    if 'SET_PIN PIN=beeper VALUE=1' not in sim.log:
+        err('[km] M300 did not beep: %s' % sim.log)
+    cfg['beeper'] = False
+    sim.log.clear()
+    sim.step('M300')
+    if any('SET_PIN' in l for l in sim.log):
+        err('[km] M300 beeped with beeper off')
 
 
 def scenario_other_mmus(macros, delayed):
@@ -1733,7 +1975,7 @@ def main():
     m2, d2 = build(load(user))
     crossref(m2, d2)
     print('Loaded %d macros, %d delayed_gcode.' % (len(macros), len(delayed)))
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_setup, scenario_setup_nosv):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv):
         m, d = build(load())
         try:
             fn(m, d)
@@ -1752,6 +1994,12 @@ def main():
     except AssertionError as e:
         err('scenario_yumi_ideas: %s' % e)
     print('ran scenario_yumi_ideas')
+    m, d = build(load(user + [os.path.join(ROOT, 'jks', 'aliases', 'beeper_aliases.cfg')]))
+    try:
+        scenario_km_extras(m, d)
+    except AssertionError as e:
+        err('scenario_km_extras: %s' % e)
+    print('ran scenario_km_extras')
     print('\n%d problem(s).' % len(ERRORS))
     sys.exit(1 if ERRORS else 0)
 
