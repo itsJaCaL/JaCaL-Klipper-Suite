@@ -131,7 +131,7 @@ _JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CA
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
-MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_SELECT TOOL_LOAD TOOL_UNLOAD
+MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 M104.557 M109.557 M140.557 M190.557 M106.557'''.split())
 
@@ -521,6 +521,24 @@ def scenario_happy_hare(macros, delayed):
     sim.step('_JKS_HH_HOOK')
     if p['gcode_macro _MMU_CLIENT_VARS']['user_pause_extension'] != '_JKS_HH_PAUSED':
         err('[HH] JKS did not hook Happy Hare pause: %s' % p['gcode_macro _MMU_CLIENT_VARS'])
+    # resend the gate map to Spoolman after start-up, only in push / pull mode
+    if '_JKS_HH_SPOOLMAN_BOOT' not in delayed:
+        err('[HH] no _JKS_HH_SPOOLMAN_BOOT delayed_gcode')
+    state0 = p['print_stats']['state']
+    p['print_stats']['state'] = 'standby'
+    sim.log.clear()
+    sim.step('_JKS_HH_SPOOLMAN_SYNC')
+    if any(l.startswith('MMU_SPOOLMAN') for l in sim.log):
+        err('[HH] Spoolman resync ran with spoolman_support off')
+    p['mmu']['spoolman_support'] = 'push'
+    sim.step('_JKS_HH_SPOOLMAN_SYNC')
+    sim.require('MMU_SPOOLMAN SYNC=1 QUIET=1', 'gate map resent to Spoolman')
+    sim.log.clear()
+    p['print_stats']['state'] = 'printing'
+    sim.step('_JKS_HH_SPOOLMAN_SYNC')
+    if any(l.startswith('MMU_SPOOLMAN') for l in sim.log):
+        err('[HH] Spoolman resync ran during a print')
+    p['print_stats']['state'] = state0
     sim.step('_JKS_STATUS')
     sim.require('Happy Hare runs PAUSE', 'status explains who runs PAUSE')
     sim.require('JKS pause popup on Happy Hare pauses: on', 'status shows the HH pause hook')

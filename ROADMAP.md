@@ -1,6 +1,6 @@
 # JKS roadmap
 
-## Done: Phase 1 (foundation) and Phase 2 (print lifecycle) = JKS Macro 0.1.0, extended in 0.2.0
+## Done: Phase 1 (foundation) and Phase 2 (print lifecycle) = JKS Macro 0.1.0, extended in 0.2.0 and 0.3.0
 
 - Loader, update-safe `jks_user/` folder, defaults plus user override by section merge
 - Popup builder (Mainsail/Fluidd prompts, numbered console fallback, `JKS_PICK`)
