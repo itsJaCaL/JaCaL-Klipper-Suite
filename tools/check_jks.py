@@ -884,6 +884,32 @@ def scenario_engine(macros, delayed):
     sim.require('stopped answering', 'stop message')
     sim.step('_JKS_ENGINE_SAY MSG=hello')
     sim.require('JKS Engine: hello', 'say')
+    # Spoolman
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.2.0 FEATURES=typo,crash,spoolman')
+    p['save_variables']['variables']['jks_material'] = 'PETG'
+    sim.out.clear()
+    sim.step('_JKS_ENGINE_SPOOL ID=68 NAME="#68 Siddament Red PLA+" MATERIAL="PLA+" FAMILY=PLA LEFT=46 ANNOUNCE=1')
+    if hw['spool'].get('id') != 68 or p['save_variables']['variables']['jks_material'] != 'PLA':
+        err('[engine] spool not stored or material not set: %s %s' % (hw['spool'], p['save_variables']['variables'].get('jks_material')))
+    sim.require('Loaded material set to PLA', 'spool sets material')
+    sim.step('_JKS_ENGINE_SPOOL ID=12 NAME="#12 Tool Green PCTG" MATERIAL=PCTG FAMILY=PCTG LEFT=1000')
+    if p['save_variables']['variables']['jks_material'] != 'PCTG':
+        err('[engine] exact material match not used')
+    sim.step('_JKS_ENGINE_MENU')
+    sim.require('Spool on the printer: #12 Tool Green PCTG - 1000 g left', 'menu shows the spool')
+    sim.log.clear()
+    sim.step('_JKS_SPOOL_SET ID=5')
+    if not sim.saw("'action': 'spool_set', 'args': {'id': '5'}"):
+        err('[engine] spool set did not reach Engine: %s' % sim.log)
+    sim.step('_JKS_ENGINE_SPOOL ID=0')
+    if hw['spool']:
+        err('[engine] ID=0 did not clear the spool')
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear()
+    sim.step('_JKS_ENGINE_WARN TITLE="Not enough filament" MSG="about 13 g short"')
+    sim.require('Pause the print', 'warning offers a pause while printing')
+    sim.require('JKS Engine - Not enough filament: about 13 g short', 'warning in the console')
+    p['print_stats']['state'] = 'standby'
 
 
 def scenario_speed(macros, delayed):

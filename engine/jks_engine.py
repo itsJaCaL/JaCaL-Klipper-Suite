@@ -30,8 +30,8 @@ import sys
 import time
 import urllib.request
 
-VERSION = '0.1.0'
-FEATURES = ['typo', 'crash']
+VERSION = '0.2.0'
+FEATURES = ['typo', 'crash']           # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -216,6 +216,49 @@ def explain(text):
     return None
 
 
+# ------------------------------------------------------------- spools
+# Material families JKS knows. Order matters: PETG before PET, PCTG before PC, PLA before PA.
+FAMILIES = ['PETG', 'PCTG', 'PLA', 'ABS', 'ASA', 'HIPS', 'PVA', 'TPU', 'PC', 'PA']
+
+
+def material_family(material):
+    """'PLA+' -> 'PLA', 'PLA Pro' -> 'PLA', 'PA12-CF' -> 'PA-CF', 'Nylon' -> 'PA'."""
+    u = (material or '').upper().replace('NYLON', 'PA')
+    base = next((f for f in FAMILIES if re.search(r'(?<![A-Z])' + f + r'(?![A-Z])', u)), None)
+    if not base:
+        return ''
+    return base + '-CF' if re.search(r'(?<![A-Z])CF(?![A-Z])|CARBON', u) else base
+
+
+def grams_per_mm(spool):
+    f = spool.get('filament') or {}
+    d = float(f.get('diameter') or 1.75)
+    rho = float(f.get('density') or 1.24)
+    return rho * 3.14159265 * (d / 2.0) ** 2 / 1000.0
+
+
+def spool_label(spool):
+    f = spool.get('filament') or {}
+    vendor = (f.get('vendor') or {}).get('name') or ''
+    return ('#%s %s %s' % (spool.get('id'), vendor, f.get('name') or f.get('material') or '')).replace('  ', ' ').strip()
+
+
+def filament_check(meta, used_mm, spool):
+    """What is left to print against what is left on the spool.
+    Returns (short_mm, need_mm, left_mm) or None when there isn't enough to go on."""
+    total = float((meta or {}).get('filament_total') or 0)
+    if total <= 0 or not spool or spool.get('remaining_length') is None:
+        return None
+    need = max(total - float(used_mm or 0), 0.0)
+    left = float(spool['remaining_length'])
+    return need - left, need, left
+
+
+def clean(text):
+    """Text that is safe inside a G-code MSG="..." / LABEL="..." value."""
+    return re.sub(r'[#;*"\\|]', '', str(text or '')).replace('\n', ' ').strip()
+
+
 def gcode_say_text(msg):
     # Klipper splits commands with shlex and stops at # ; *
     msg = msg.replace('\n', ' | ').replace('"', "'").replace('\\', '/')
@@ -224,7 +267,8 @@ def gcode_say_text(msg):
 
 # ------------------------------------------------------------- one printer
 class PrinterSession:
-    def __init__(self, name, host, port=7125, api_key='', beat=300, data_dir=HERE):
+    def __init__(self, name, host, port=7125, api_key='', beat=300, data_dir=HERE, dry_run=False):
+        self.dry_run = dry_run         # log G-code instead of sending it, and register nothing
         self.name, self.host, self.port, self.api_key = name, host, int(port), api_key
         self.beat = beat
         self.data_dir = data_dir
@@ -241,6 +285,14 @@ class PrinterSession:
         self.ready_task = None
         self.beat_task = None
         self.http = 'http://%s:%d' % (host, self.port)
+        self.features = list(FEATURES)
+        self.spoolman = False
+        self.spool = None              # the active spool, as Spoolman gives it
+        self.print_state = ''
+        self.filename = ''
+        self.used_mm = 0.0
+        self.job = None                # {'file', 'meta', 'warned_short', 'warned_mat'}
+        self.job_task = None
 
     # ---- JSON-RPC
     async def call(self, method, params=None, timeout=30):
@@ -258,6 +310,9 @@ class PrinterSession:
             self.pending.pop(rid, None)
 
     async def gcode(self, script, timeout=60):
+        if self.dry_run:
+            log(self.name, 'DRY-RUN would send: ' + script.replace('\n', ' / ')[:400])
+            return True
         try:
             await self.call('printer.gcode.script', {'script': script}, timeout)
             return True
@@ -307,7 +362,8 @@ class PrinterSession:
                 ident['api_key'] = self.api_key
             await self.call('server.connection.identify', ident)
             try:
-                await self.call('connection.register_remote_method', {'method_name': 'jks_engine'})
+                if not self.dry_run:
+                    await self.call('connection.register_remote_method', {'method_name': 'jks_engine'})
             except Exception as e:
                 log(self.name, 'could not register the jks_engine method: %s' % e)
             info = await self.call('server.info')
@@ -347,9 +403,15 @@ class PrinterSession:
             elif method == 'notify_klippy_disconnected':
                 await self.on_state('disconnected', '')
             elif method == 'notify_status_update':
-                wh = (params or [{}])[0].get('webhooks') if params else None
+                st = (params or [{}])[0] if params else {}
+                wh = st.get('webhooks')
                 if wh and wh.get('state'):
                     await self.on_state(wh['state'], wh.get('state_message', ''))
+                if st.get('print_stats'):
+                    await self.on_print_stats(st['print_stats'])
+            elif method == 'notify_active_spool_set':
+                if self.spoolman and self.state == 'ready':
+                    await self.load_active_spool(announce=True)
             elif method == 'jks_engine':
                 await self.on_remote(params or {})
         except Exception as e:
@@ -372,7 +434,8 @@ class PrinterSession:
     async def on_ready(self):
         await asyncio.sleep(3)          # let JKS boot (_JKS_BOOT runs at 1 s)
         await self.call('printer.objects.subscribe',
-                        {'objects': {'webhooks': ['state', 'state_message'], 'print_stats': ['state']}})
+                        {'objects': {'webhooks': ['state', 'state_message'],
+                                     'print_stats': ['state', 'filename', 'filament_used']}})
         objs = (await self.call('printer.objects.list')).get('objects', [])
         low = [o.lower() for o in objs]
         self.has_jks = 'gcode_macro _jks_hw' in low
@@ -386,9 +449,22 @@ class PrinterSession:
             self.commands = sorted((await self.call('printer.gcode.help')).keys())
         except Exception as e:
             log(self.name, 'could not read the command list: %s' % e)
+        try:
+            sm = await self.call('server.spoolman.status')
+            self.spoolman = bool(sm.get('spoolman_connected'))
+        except Exception:
+            self.spoolman = False      # no [spoolman] in moonraker.conf
+        self.features = list(FEATURES) + (['spoolman'] if self.spoolman else [])
         if self.has_hello:
             await self.gcode('_JKS_ENGINE_HELLO VERSION=%s FEATURES=%s BEAT=%d'
-                             % (VERSION, ','.join(FEATURES), self.beat))
+                             % (VERSION, ','.join(self.features), self.beat))
+        if self.spoolman:
+            await self.load_active_spool(announce=False)
+        try:
+            ps = (await self.call('printer.objects.query', {'objects': {'print_stats': None}}))['status']['print_stats']
+            await self.on_print_stats(ps)
+        except Exception as e:
+            log(self.name, 'could not read the print state: %s' % e)
         log(self.name, 'ready - %s, %d commands' % ('JKS found' if self.has_jks else 'no JKS on this printer',
                                                     len(self.commands)))
         if self.crash_note:
@@ -498,12 +574,158 @@ class PrinterSession:
             f.write('\n'.join(tail.splitlines()[-400:]))
         return path
 
+    # ---- print jobs: is there enough filament, is it the right material
+    async def on_print_stats(self, ps):
+        if 'filament_used' in ps:
+            self.used_mm = float(ps['filament_used'] or 0)
+        if 'filename' in ps:
+            self.filename = ps['filename'] or ''
+        if 'state' not in ps:
+            return
+        old, self.print_state = self.print_state, ps['state']
+        if self.print_state == 'printing' and old not in ('printing', 'paused'):
+            if not self.job or self.job['file'] != self.filename or old in ('', 'standby', 'complete', 'cancelled', 'error'):
+                self.job = {'file': self.filename, 'meta': None, 'warned_short': False, 'warned_mat': False,
+                            'started': old not in ('',)}
+                if self.job_task:
+                    self.job_task.cancel()
+                self.job_task = asyncio.ensure_future(self.job_loop())
+        elif self.print_state in ('standby', 'complete', 'cancelled', 'error'):
+            if self.job_task:
+                self.job_task.cancel()
+            self.job = None
+
+    async def job_loop(self):
+        try:
+            self.job['meta'] = await self.call('server.files.metadata', {'filename': self.job['file']})
+        except Exception as e:
+            log(self.name, 'no metadata for %s: %s' % (self.job['file'], e))
+            return
+        first = True
+        while self.job and self.print_state in ('printing', 'paused'):
+            if self.spoolman:
+                if not first:
+                    await self.load_active_spool(announce=False)
+                await self.check_job(start=first)
+            first = False
+            await asyncio.sleep(120)
+
+    async def check_job(self, start):
+        job, spool = self.job, self.spool
+        if not job or not job.get('meta'):
+            return
+        meta = job['meta']
+        if spool and start and not job['warned_mat'] and meta.get('filament_type'):
+            want = material_family(meta.get('filament_type'))
+            have = material_family((spool.get('filament') or {}).get('material'))
+            if want and have and want != have:
+                job['warned_mat'] = True
+                await self.warn('Wrong filament?', 'The file was sliced for %s, but the spool on the printer is %s (%s). '
+                                'Check the right spool is loaded, or set the right one in Spoolman.'
+                                % (meta.get('filament_type'), (spool.get('filament') or {}).get('material'), spool_label(spool)))
+        res = filament_check(meta, self.used_mm, spool)
+        if not res or job['warned_short']:
+            return
+        short, need, left = res
+        gpm = grams_per_mm(spool)
+        if short > 0:
+            job['warned_short'] = True
+            await self.warn('Not enough filament', 'This print needs about %.1f m (%.0f g) more, but spool %s has about %.1f m (%.0f g) left - '
+                            'about %.0f g short. Have the next spool ready, or plan a filament change.'
+                            % (need / 1000, need * gpm, spool_label(spool), left / 1000, left * gpm, short * gpm))
+        elif left - need < max(0.05 * need, 2000):
+            job['warned_short'] = True
+            await self.say('Filament is tight: this print needs about %.0f g more and spool %s has about %.0f g left.'
+                           % (need * gpm, spool_label(spool), left * gpm))
+
+    async def warn(self, title, msg):
+        log(self.name, 'WARN %s: %s' % (title, msg))
+        if self.has_hello:
+            return await self.gcode('_JKS_ENGINE_WARN TITLE="%s" MSG="%s"' % (clean(title), clean(msg)))
+        return await self.say(title + ': ' + msg)
+
+    # ---- Spoolman (through Moonraker, so Engine needs no address or login for it)
+    async def spoolman_get(self, path):
+        r = await self.call('server.spoolman.proxy', {'request_method': 'GET', 'path': path, 'use_v2_response': True})
+        if r.get('error'):
+            raise RuntimeError(r['error'])
+        return r.get('response')
+
+    async def load_active_spool(self, announce):
+        try:
+            sid = (await self.call('server.spoolman.get_spool_id')).get('spool_id')
+            self.spool = await self.spoolman_get('/v1/spool/%d' % int(sid)) if sid else None
+        except Exception as e:
+            log(self.name, 'could not read the active spool: %s' % e)
+            return
+        if not self.has_hello:
+            return
+        sp = self.spool
+        if not sp:
+            await self.gcode('_JKS_ENGINE_SPOOL ID=0')
+            if announce:
+                await self.say('no Spoolman spool is set as active.')
+            return
+        f = sp.get('filament') or {}
+        gpm = grams_per_mm(sp)
+        left = sp.get('remaining_weight')
+        if left is None and sp.get('remaining_length') is not None:
+            left = sp['remaining_length'] * gpm
+        await self.gcode('_JKS_ENGINE_SPOOL ID=%s NAME="%s" MATERIAL="%s" FAMILY=%s LEFT=%d ANNOUNCE=%d'
+                         % (sp.get('id'), clean(spool_label(sp)), clean(f.get('material') or ''),
+                            material_family(f.get('material')) or 'none', int(left or 0), 1 if announce else 0))
+
+    async def spool_set(self, sid):
+        sid = str(sid or '').strip()
+        if self.dry_run and sid:
+            log(self.name, 'DRY-RUN would set the active spool to %s' % sid)
+            return
+        if sid.lower() in ('0', 'none', 'clear'):
+            await self.call('server.spoolman.post_spool_id', {'spool_id': None})
+            return
+        if sid.isdigit():
+            try:
+                sp = await self.spoolman_get('/v1/spool/%d' % int(sid))
+            except Exception:
+                await self.say('Spoolman has no spool #%s.' % sid)
+                return
+            await self.call('server.spoolman.post_spool_id', {'spool_id': int(sid)})   # notify_active_spool_set follows
+            return
+        try:
+            spools = await self.spoolman_get('/v1/spool?allow_archived=false') or []
+        except Exception as e:
+            await self.say('could not read Spoolman: %s' % e)
+            return
+        spools.sort(key=lambda s: s.get('last_used') or s.get('registered') or '', reverse=True)
+        cur = (self.spool or {}).get('id')
+        lines = ['_JKS_PROMPT_OPEN TITLE="Which spool is on the printer?"',
+                 '_JKS_PROMPT_TEXT MSG="Your most recently used spools. For another one type _JKS_SPOOL_SET ID=number (the number in Spoolman)."']
+        for sp in spools[:8]:
+            left = sp.get('remaining_weight')
+            lab = '%s - %s%s' % (clean(spool_label(sp)), ('%d g' % left) if left is not None else '?', ' (on now)' if sp.get('id') == cur else '')
+            lines.append('_JKS_PROMPT_BUTTON LABEL="%s" CMD="_JKS_SPOOL_SET ID=%s"%s'
+                         % (lab, sp.get('id'), ' STYLE=primary' if sp.get('id') == cur else ''))
+        if cur:
+            lines.append('_JKS_PROMPT_BUTTON LABEL="No spool (clear)" CMD="_JKS_SPOOL_SET ID=0" STYLE=warning')
+        lines += ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+        await self.gcode('\n'.join(lines))
+
     # ---- calls from the macros
     async def on_remote(self, params):
         action = str(params.get('action', 'ping')).lower()
+        args = params.get('args') or {}
         if action == 'ping':
             await self.say('Engine %s is answering, running on %s, with: %s.'
-                           % (VERSION, socket.gethostname(), ', '.join(FEATURES)))
+                           % (VERSION, socket.gethostname(), ', '.join(self.features)))
+        elif action in ('spool_set', 'spoolman_sync') and not self.spoolman:
+            await self.say("Moonraker on this printer isn't connected to Spoolman. Add a [spoolman] section to moonraker.conf.")
+        elif action == 'spool_set':
+            await self.spool_set(args.get('id'))
+        elif action == 'spoolman_sync':
+            await self.load_active_spool(announce=True)
+            if self.job:
+                self.job['warned_short'] = False
+                await self.check_job(start=False)
         else:
             await self.say("this Engine (%s) can't do '%s' yet." % (VERSION, action))
 
@@ -538,6 +760,7 @@ def main():
                     help='[name=]host[:port] - can be given more than once')
     ap.add_argument('--beat', type=int, default=None, help='seconds between "still here" checks')
     ap.add_argument('--data', default=HERE, help='folder for crash notes')
+    ap.add_argument('--dry-run', action='store_true', help='watch and log, but send nothing to the printer')
     ap.add_argument('--version', action='version', version=VERSION)
     a = ap.parse_args()
     beat, printers = load_config(a.config)
@@ -546,7 +769,7 @@ def main():
         printers = [parse_printer(p, i) + ('', beat) for i, p in enumerate(a.printer)]
     if not printers:
         printers = [('printer', 'localhost', 7125, '', beat)]
-    sessions = [PrinterSession(n, h, p, k, beat, a.data) for n, h, p, k, _ in printers]
+    sessions = [PrinterSession(n, h, p, k, beat, a.data, a.dry_run) for n, h, p, k, _ in printers]
     log('engine', 'JKS Engine %s looking after %s' % (VERSION, ', '.join(
         '%s (%s:%d)' % (s.name, s.host, s.port) for s in sessions)))
     loop = asyncio.new_event_loop()

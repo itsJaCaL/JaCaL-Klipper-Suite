@@ -8,7 +8,7 @@ with JKS Macro.
 
 Python 3.7 or newer, standard library only. Nothing to pip install.
 
-## What 0.1 does
+## What it does
 
 - **Typo catcher.** Type `JKS_UNLAOD` and the console answers
   `JKS_UNLAOD is not a command. Did you mean JKS_UNLOAD or JKS_LOAD?`
@@ -18,6 +18,14 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   lost board, thermistor, heater, probe, config typos and more), saves a crash
   note in `crashes/<printer>/`, and posts the explanation in the console as soon
   as Klipper is back.
+- **Spoolman** (when Moonraker has a `[spoolman]` section). When a print
+  starts, and every two minutes while it runs, Engine compares what the file
+  still needs with what Spoolman says is left on the spool, and pops up a
+  warning (with a Pause button) if it will run out. It also warns when the file
+  was sliced for a different material from the spool's. `_JKS_SPOOL_SET` shows
+  your recently used spools to pick from (`ID=` for any other), and picking one
+  sets JKS's loaded material too. Spoolman is reached through Moonraker, so
+  Engine needs no address or login for it.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine 0.1.0`).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.
@@ -33,7 +41,7 @@ Over SSH, as your normal printer user:
 
 It checks Python, makes `jks_engine.cfg` for this printer, starts Engine as a
 service (systemd, or a crontab `@reboot` line on hosts without it), lets
-Moonraker restart it, and adds an `[update_manager jks]` block to
+Moonraker restart it, and adds an `[update_manager jks-engine]` block to
 moonraker.conf (with a backup) so updates show in Mainsail and Fluidd.
 Crash notes go in `printer_data/logs/crashes/`, so they show under Logs in
 Mainsail. `./install.sh --uninstall` takes the service away again.
@@ -47,6 +55,9 @@ On the printer host:
 From another computer, for one or more printers:
 
     python3 jks_engine.py --printer larry=192.168.1.20 --printer chris=192.168.1.21
+
+`--dry-run` watches and logs what Engine would do, but sends nothing to the
+printer - handy for trying it on a printer that is mid-print.
 
 Or copy `jks_engine.cfg.example` to `jks_engine.cfg` and list the printers there.
 

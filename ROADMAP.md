@@ -67,8 +67,9 @@ Design settled 2026-12-06 (Claude + Gemini brainstorm).
 - Websocket client (stdlib only, Python 3.7+), reconnect with backoff, API key, many printers from one daemon (`jks_engine.cfg`, INI rather than TOML because Python 3.7-3.10 have no TOML reader).
 - Handshake: `_JKS_ENGINE_HELLO VERSION FEATURES BEAT`, `_JKS_ENGINE_BEAT`, `[delayed_gcode _JKS_ENGINE_WATCH]` drops Engine after two missed beats, `_JKS_ENGINE_SAY`, `_JKS_ENGINE_PING`, and `_JKS_ENGINE_CALL` which hands a button to Engine only when Engine lists that feature (else the Macro teaser).
 - Typo catcher (proven on both printers from the PC) and crash explainer (proven on Chris's real ERCF undervoltage log), crash notes in `crashes/<printer>/`.
-- `engine/install.sh`: systemd service (crontab @reboot without systemd), moonraker.asvc, `[update_manager jks]` when cloned with git. Not yet run on a printer.
-- Still to do for 0.1: gcode header reading and Spoolman + HH gate. Engine's beat shows in the console history (Moonraker stores API commands), hence 5 minutes.
+- `engine/install.sh`: systemd service (crontab @reboot without systemd), moonraker.asvc, `[update_manager jks-engine]` when cloned with git (the name must match the service or Moonraker refuses it). Installed and running on Chris 2026-12-08.
+- 0.2.0: Spoolman - not-enough-filament check at print start and every 2 min (file `filament_total` minus `filament_used` against the spool's `remaining_length`), material mismatch warning, `_JKS_SPOOL_SET` picker, spool sets the loaded material (not on an MMU), `--dry-run`. Happy Hare's own `spoolman_support: push` keeps the active spool in step on tool changes.
+- Still to do: gcode header reading for stock start G-code (needs the two-stage handshake above) and the automatic speed test. Engine's beat shows in the console history (Moonraker stores API commands), hence 5 minutes.
 
 ## After that: Phase 4, Engine extras
 
