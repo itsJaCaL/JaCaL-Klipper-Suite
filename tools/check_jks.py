@@ -146,6 +146,9 @@ def crossref(macros, delayed):
             if not t or t.startswith('{'):
                 continue
             word = t.split()[0]
+            mo = re.search(r'LABEL="([^"]*)"', t)
+            if mo and "'" in re.sub(r'\{.*?\}', '', mo.group(1)):
+                err("%s button label has an apostrophe, which the popup drops: %s" % (m.name, mo.group(1)))
             if not re.match(r'^[A-Z_][A-Z0-9_]*$', word):
                 continue
             if word not in macros and word not in KNOWN and not re.match(r'^[GMT]\d+$', word):
@@ -2090,7 +2093,7 @@ def scenario_slicer(macros, delayed):
     p['print_stats']['state'] = 'standby'
     sim.step('JKS_SETUP')
     sim.step('_JKS_SETUP_NEXT FROM=park')
-    sim.require("Done, it's pasted", 'wizard slicer step button')
+    sim.require("Done, G-code pasted", 'wizard slicer step button')
     sim.out.clear()
     sim.step('_JKS_SLICER_OK NEXT=1')
     sim.require('Setup done', 'wizard moves on')
