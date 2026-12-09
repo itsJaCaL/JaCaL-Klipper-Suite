@@ -3,9 +3,10 @@
 # (localhost:7125).
 
 [engine]
-# How often Engine tells the printer it is still running (seconds). If the
-# printer hears nothing for twice this long, JKS carries on without Engine.
-beat_seconds: 300
+# Engine says hello when it starts and goodbye when it stops, and answers
+# each button within 10 s, so it needs no heartbeat. Set this (seconds) only
+# if you want one anyway: every beat is a line in the console history.
+beat_seconds: 0
 
 # One section per printer. Engine can run on the printer's own host, or on any
 # computer on the same network and look after several printers at once.

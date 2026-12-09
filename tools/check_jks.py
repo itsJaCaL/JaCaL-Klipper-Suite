@@ -894,15 +894,28 @@ def scenario_engine(macros, delayed):
     sim.step('_JKS_SPOOLMAN_SYNC')
     if not sim.saw("'action': 'spoolman_sync'"):
         err('[engine] Spoolman did not go to Engine: %s' % sim.log)
-    # watch: one beat keeps it, silence drops it
-    sim.step('_JKS_ENGINE_BEAT')
+    # no heartbeat: a button waits for Engine's ACK, silence drops it
+    if hw['engine_waiting'] is not True:
+        err('[engine] a call should wait for the ACK')
+    sim.step('_JKS_ENGINE_BEAT')                    # old Engine: harmless
+    sim.step('_JKS_ENGINE_ACK')
+    if '_JKS_ENGINE_WATCH' in sim.timers or not hw['has_engine']:
+        err('[engine] the ACK should stop the watch')
+    sim.step('_JKS_SPOOLMAN_SYNC')
+    p['idle_timeout'] = {'state': 'Printing'}       # busy: the answer waits in the queue
     sim.fire('_JKS_ENGINE_WATCH')
     if not hw['has_engine']:
-        err('[engine] watch dropped Engine after a beat')
+        err('[engine] watch dropped Engine while the printer was busy')
+    p['idle_timeout'] = {'state': 'Ready'}
     sim.fire('_JKS_ENGINE_WATCH')
     if hw['has_engine'] or hw['engine_features']:
         err('[engine] watch kept Engine after it went quiet')
-    sim.require('stopped answering', 'stop message')
+    sim.require('did not answer', 'stop message')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.2.0 FEATURES=typo,crash,spoolman')
+    sim.step('_JKS_ENGINE_BYE')
+    if hw['has_engine']:
+        err('[engine] BYE did not drop Engine')
+    sim.require('JKS Engine stopped', 'bye message')
     sim.step('_JKS_ENGINE_SAY MSG=hello')
     sim.require('JKS Engine: hello', 'say')
     # Spoolman

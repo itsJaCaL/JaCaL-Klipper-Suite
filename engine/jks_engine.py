@@ -24,6 +24,7 @@ import json
 import os
 import random
 import re
+import signal
 import socket
 import struct
 import sys
@@ -31,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.3.0'
+VERSION = '0.3.1'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -395,7 +396,7 @@ def gcode_say_text(msg):
 
 # ------------------------------------------------------------- one printer
 class PrinterSession:
-    def __init__(self, name, host, port=7125, api_key='', beat=300, data_dir=HERE, dry_run=False):
+    def __init__(self, name, host, port=7125, api_key='', beat=0, data_dir=HERE, dry_run=False):
         self.dry_run = dry_run         # log G-code instead of sending it, and register nothing
         self.name, self.host, self.port, self.api_key = name, host, int(port), api_key
         self.beat = beat
@@ -412,6 +413,7 @@ class PrinterSession:
         self.crash_note = None        # explanation waiting until Klipper is ready
         self.ready_task = None
         self.beat_task = None
+        self.ack_due = False
         self.http = 'http://%s:%d' % (host, self.port)
         self.features = list(FEATURES)
         self.spoolman = False
@@ -441,6 +443,9 @@ class PrinterSession:
             self.pending.pop(rid, None)
 
     async def gcode(self, script, timeout=60):
+        if self.ack_due:            # first thing back after a button: tell JKS we got it
+            self.ack_due = False
+            script = '_JKS_ENGINE_ACK\n' + script
         if self.dry_run:
             log(self.name, 'DRY-RUN would send: ' + script.replace('\n', ' / ')[:400])
             return True
@@ -595,8 +600,8 @@ class PrinterSession:
             self.spoolman = False      # no [spoolman] in moonraker.conf
         self.features = list(FEATURES) + (['spoolman'] if self.spoolman else [])
         if self.has_hello:
-            await self.gcode('_JKS_ENGINE_HELLO VERSION=%s FEATURES=%s BEAT=%d'
-                             % (VERSION, ','.join(self.features), self.beat))
+            await self.gcode('_JKS_ENGINE_HELLO VERSION=%s FEATURES=%s'
+                             % (VERSION, ','.join(self.features)))
         if self.spoolman:
             await self.load_active_spool(announce=False)
         try:
@@ -611,7 +616,7 @@ class PrinterSession:
             await self.say('Last time Klipper stopped: ' + note)
         if self.beat_task:
             self.beat_task.cancel()
-        if self.has_hello:
+        if self.has_hello and self.beat > 0:     # off by default: it fills the console history
             self.beat_task = asyncio.ensure_future(self.beat_loop())
 
     async def beat_loop(self):
@@ -896,6 +901,18 @@ class PrinterSession:
 
     # ---- calls from the macros
     async def on_remote(self, params):
+        self.ack_due = self.has_hello
+        try:
+            await self.do_remote(params)
+        finally:
+            if self.ack_due:        # nothing was sent back: still tell JKS we're here
+                await self.gcode('')
+
+    async def bye(self):
+        if self.state == 'ready' and self.has_hello and not self.dry_run:
+            await self.gcode('_JKS_ENGINE_BYE', timeout=3)
+
+    async def do_remote(self, params):
         action = str(params.get('action', 'ping')).lower()
         args = params.get('args') or {}
         if action == 'ping':
@@ -934,7 +951,7 @@ def load_config(path):
     if not cp.read(path, encoding='utf-8'):
         return None, []
     eng = cp['engine'] if cp.has_section('engine') else {}
-    beat = int(eng.get('beat_seconds', 300))
+    beat = int(eng.get('beat_seconds', 0))
     printers = []
     for sec in cp.sections():
         if sec.lower().startswith('printer'):
@@ -950,13 +967,14 @@ def main():
     ap.add_argument('--config', default=os.path.join(HERE, 'jks_engine.cfg'))
     ap.add_argument('--printer', action='append', default=[],
                     help='[name=]host[:port] - can be given more than once')
-    ap.add_argument('--beat', type=int, default=None, help='seconds between "still here" checks')
+    ap.add_argument('--beat', type=int, default=None,
+                    help='seconds between "still here" lines (default 0 = off; each one lands in the console history)')
     ap.add_argument('--data', default=HERE, help='folder for crash notes')
     ap.add_argument('--dry-run', action='store_true', help='watch and log, but send nothing to the printer')
     ap.add_argument('--version', action='version', version=VERSION)
     a = ap.parse_args()
     beat, printers = load_config(a.config)
-    beat = a.beat or beat or 300
+    beat = a.beat if a.beat is not None else (beat or 0)
     if a.printer:
         printers = [parse_printer(p, i) + ('', beat) for i, p in enumerate(a.printer)]
     if not printers:
@@ -966,10 +984,26 @@ def main():
         '%s (%s:%d)' % (s.name, s.host, s.port) for s in sessions)))
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    main_task = asyncio.gather(*(s.run() for s in sessions))
+
+    async def stop():
+        # say BYE so JKS stops handing buttons to an Engine that isn't there
+        try:
+            await asyncio.wait_for(asyncio.gather(*(s.bye() for s in sessions), return_exceptions=True), 4)
+        except Exception:
+            pass
+        main_task.cancel()
     try:
-        loop.run_until_complete(asyncio.gather(*(s.run() for s in sessions)))
+        loop.add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(stop()))
+    except (NotImplementedError, AttributeError, RuntimeError):
+        pass                        # Windows: Ctrl+C only
+    try:
+        loop.run_until_complete(main_task)
     except KeyboardInterrupt:
-        log('engine', 'stopped')
+        loop.run_until_complete(stop())
+    except asyncio.CancelledError:
+        pass
+    log('engine', 'stopped')
 
 
 if __name__ == '__main__':

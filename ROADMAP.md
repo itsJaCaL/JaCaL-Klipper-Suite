@@ -65,12 +65,12 @@ Design settled 2026-12-06 (Claude + Gemini brainstorm).
 
 **Built so far (engine/jks_engine.py, 0.1.0, not released):**
 - Websocket client (stdlib only, Python 3.7+), reconnect with backoff, API key, many printers from one daemon (`jks_engine.cfg`, INI rather than TOML because Python 3.7-3.10 have no TOML reader).
-- Handshake: `_JKS_ENGINE_HELLO VERSION FEATURES BEAT`, `_JKS_ENGINE_BEAT`, `[delayed_gcode _JKS_ENGINE_WATCH]` drops Engine after two missed beats, `_JKS_ENGINE_SAY`, `_JKS_ENGINE_PING`, and `_JKS_ENGINE_CALL` which hands a button to Engine only when Engine lists that feature (else the Macro teaser).
+- Handshake: `_JKS_ENGINE_HELLO VERSION FEATURES`, `_JKS_ENGINE_BYE` when Engine stops, and `_JKS_ENGINE_ACK` after each button (`[delayed_gcode _JKS_ENGINE_WATCH]` drops Engine after 10 s of silence while the printer is idle). The 5-minute heartbeat went in 0.3.1: Moonraker keeps every command in the console history, so it filled it, `_JKS_ENGINE_SAY`, `_JKS_ENGINE_PING`, and `_JKS_ENGINE_CALL` which hands a button to Engine only when Engine lists that feature (else the Macro teaser).
 - Typo catcher (proven on both printers from the PC) and crash explainer (proven on Chris's real ERCF undervoltage log), crash notes in `crashes/<printer>/`.
 - `engine/install.sh`: systemd service (crontab @reboot without systemd), moonraker.asvc, `[update_manager jks-engine]` when cloned with git (the name must match the service or Moonraker refuses it). Installed and running on Chris 2026-12-08.
 - 0.2.0: Spoolman - not-enough-filament check at print start and every 2 min (file `filament_total` minus `filament_used` against the spool's `remaining_length`), material mismatch warning, `_JKS_SPOOL_SET` picker, spool sets the loaded material (not on an MMU), `--dry-run`. Happy Hare's own `spoolman_support: push` keeps the active spool in step on tool changes.
 - 0.3.0: slicer check - on upload, at print start and on `_JKS_SLICER_CHECK`, reads the file's start (512 KB) and the slicer's settings block at the end (160 KB) over HTTP Range, and pops up when JKS won't run right. Tried on the real files on Chris and Larry 2026-12-08: old `_PRINT_START_PHASE_INIT` / `PRINT_START_SET` and a `JKS_PRINT_START` (no underscore) start caught, JKS-sliced files pass. Macro side: first-run "Is your slicer set up?" popup, and `_JKS_PRINT_START` treats missing or `[unfilled]` values as missing and falls back to the material's temperatures.
-- Still to do: the automatic speed test. Engine's beat shows in the console history (Moonraker stores API commands), hence 5 minutes.
+- Still to do: the automatic speed test.
 
 ## After that: Phase 4, Engine extras
 

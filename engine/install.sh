@@ -64,7 +64,8 @@ if [ ! -f "$CFG" ]; then
     cat > "$CFG" <<EOF
 # JKS Engine settings - see jks_engine.cfg.example for everything you can set.
 [engine]
-beat_seconds: 300
+# 0 = no heartbeat (each beat is a line in the console history)
+beat_seconds: 0
 
 [printer $(hostname)]
 host: localhost
