@@ -47,7 +47,7 @@ def main():
         block = ['', '[update_manager jks]', 'type: git_repo', 'path: ' + repo, 'origin: ' + origin,
                  'primary_branch: ' + branch] + (['managed_services: ' + ' '.join(want)] if want else [])
         new = text.rstrip('\n') + '\n' + '\n'.join(block) + '\n'
-        what = 'added [update_manager jks] (restarts %s after an update)' % (' '.join(want) or 'nothing')
+        what = 'added [update_manager jks], which restarts %s after an update' % (' '.join(want) or 'nothing')
     else:
         end = start + 1
         while end < len(lines) and not lines[end].strip().startswith('['):
@@ -71,15 +71,21 @@ def main():
         old = lines[start].strip()
         lines = lines[:start] + ['[update_manager jks]'] + body + lines[end:]
         new = '\n'.join(lines)
-        what = '%s is now [update_manager jks], restarting %s after an update' % (old, ' '.join(services) or 'nothing')
+        restarts = 'restarts %s after an update' % (' '.join(services) or 'nothing')
+        if old == '[update_manager jks]':
+            what = 'updated [update_manager jks], which now %s' % restarts
+        else:
+            what = 'renamed %s to [update_manager jks], which now %s' % (old, restarts)
         if new == text:
             print('moonraker.conf already has [update_manager jks] for %s.' % (' '.join(services) or 'JKS'))
             return 0
+    backup = ''
     if os.path.exists(conf):
         shutil.copy(conf, conf + '.jks-backup')
+        backup = ' Old copy saved as moonraker.conf.jks-backup.'
     with open(conf, 'w', encoding='utf-8') as f:
         f.write(new)
-    print('moonraker.conf: %s (backup: moonraker.conf.jks-backup). Restart Moonraker to see it.' % what)
+    print('moonraker.conf: %s.%s Restart Moonraker to see it.' % (what, backup))
     return 0
 
 
