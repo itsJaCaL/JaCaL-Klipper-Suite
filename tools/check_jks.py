@@ -655,6 +655,17 @@ def scenario_happy_hare(macros, delayed):
     sim.require('Filament loaded and purged', 'back to the pause popup')
     p['pause_resume']['is_paused'] = False
     p['print_stats']['state'] = 'standby'
+    # a JKS test loaded the gate itself, so it unloads at the end (HH's unload_tool, default on)
+    p['mmu']['filament'] = 'Loaded'
+    p['gcode_macro _JKS_CAL'] = dict(p.get('gcode_macro _JKS_CAL') or {}, test='first_layer', material='PLA', vals=[], fast=0, kind='', bval=1.0)
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_END')
+    sim.require('MMU_UNLOAD', 'HH unloads after a JKS test')
+    p['gcode_macro _MMU_SOFTWARE_VARS'] = {'unload_tool': False}
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_END')
+    if sim.saw('MMU_UNLOAD'):
+        err('[HH] unloaded after a test with unload_tool False')
 
 
 def scenario_cooldown(macros, delayed):
@@ -1620,7 +1631,9 @@ def scenario_cal_more(macros, delayed):
     printed('_JKS_CAL_IRONING GO=1', 'ironing', 1, 5, 0.5, 0.7, ['Square 5: 25%'])
     sim.step('_JKS_CAL_PICK KEY=ironing_flow VALUE=15 MATERIAL=PLA')
     p['gcode_move']['homing_origin'] = {'x': 0.0, 'y': 0.0, 'z': -0.04}
+    p['print_stats']['print_duration'] = 0.0
     printed('_JKS_CAL_FIRST_LAYER GO=1', 'first_layer', 0.5, 3, 0.15, 0.65, ['Save my babystep (-0.040 mm)', 'Looks right - mark done'])
+    sim.require('JKS: done - parked', 'a test (no file) ends without 0m 0s')
     g, x0, x1, y0, y1, z = drawn(sim)
     if x0 > 20 or x1 < 280 or y0 > 20 or y1 < 280:
         err('[Cal more] first layer patches should reach the corners: X %.1f-%.1f Y %.1f-%.1f' % (x0, x1, y0, y1))
