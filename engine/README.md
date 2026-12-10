@@ -25,7 +25,9 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   was sliced for a different material from the spool's. `_JKS_SPOOL_SET` shows
   your recently used spools to pick from (`ID=` for any other), and picking one
   sets JKS's loaded material too. Spoolman is reached through Moonraker, so
-  Engine needs no address or login for it.
+  Engine needs no address or login for it. With Happy Hare, give each gate its
+  spool (`MMU_GATE_MAP GATE=1 SPOOLID=73`) so the active spool follows the gate.
+  Engine stays quiet when Happy Hare clears the spool on an unload.
 - **Slicer check.** Each G-code file you upload, Engine reads the settings the
   slicer saved at the end of it (Orca, Prusa, SuperSlicer, Bambu Studio) and the
   start of the G-code. If JKS won't run right it pops up and says which box to
@@ -36,13 +38,14 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   console. It checks again when a print starts, with a Cancel button if that
   print isn't using JKS at all. `_JKS_SLICER_CHECK` checks your newest file
   (`FILE=` for another). `slicer_check: False` keeps it to the console.
+  JKS test files (the Calibrate tests as G-code) pass without a slicer.
 - **Calibration results in the slicer.** Some results only the slicer can
   use (bridge flow and speed, shrinkage, elephant foot, hole compensation,
   ironing flow, overhang fan, layer time, filament diameter, retraction speed).
   Engine compares each file with what your JKS tests saved for that material
   and says in the console when they differ. It also warns when the file turns
   on its own pressure advance, which would replace the one JKS sets.
-- **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine 0.1.0`).
+- **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine` and its version).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.
 

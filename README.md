@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.4.0, public beta.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.4.1 and JKS Engine 0.4.2, public beta.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -32,7 +32,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Happy Hare**: JKS works alongside it. An ERCF error gets the same pause popup, with MMU status and recover buttons, and the print stops before heating if a gate holds a different material from what the slicer expects.
 - **Filament**: load, unload with tip shaping, M600 colour change, and a guided cold pull.
 - **Nozzles**: size, material (brass, plated copper, stainless, hardened steel, tungsten carbide, ruby, diamond) and style (standard, CHT, high flow, Volcano). Add your own with `_JKS_ADD_NOZZLE`. A CHT or Volcano purges faster.
-- **Calibration wizards** (`JKS_CALIBRATE`): hardware check (live endstop and probe check, probe accuracy), PID, extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper (with an accelerometer, or a printed ringing box you measure with calipers), max speed and acceleration (does the head land back on its mark), skew, then per material: temperature tower, pressure advance lines, flow squares, retraction towers, max flow and bridging (5 bridges at different flows, then speeds, about 1.5 g). **16. More material tests:** first layer (5 patches you babystep live), retraction speed, overhangs and fan, minimum layer time, a pressure advance tower, PA smooth time, size and elephant foot, hole sizes, ironing flow and filament diameter. **17. More printer checks:** corner speed (square corner velocity), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX) and the Happy Hare calibrations in order. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
+- **Calibration wizards** (`JKS_CALIBRATE`): hardware check (live endstop and probe check, probe accuracy), PID, extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper (with an accelerometer, or a printed ringing box you measure with calipers), max speed and acceleration (does the head land back on its mark), skew, then per material: temperature tower, pressure advance lines, flow squares, retraction towers, max flow and bridging (5 bridges at different flows, then speeds, about 1.5 g). **16. More material tests:** first layer (5 patches you babystep live), retraction speed, overhangs and fan, minimum layer time, a pressure advance tower, PA smooth time, size and elephant foot, hole sizes, ironing flow and filament diameter. **17. More printer checks:** corner speed (square corner velocity), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX) and the Happy Hare calibrations in order. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. Every print test is also a G-code file you can print like any other (see Calibration notes), and a test ends with its time and filament like a print. With Happy Hare a test loads the gate at the start and unloads it at the end. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
 - **Diagnostics**: `_JKS_EXPORT_DIAGNOSTICS` prints everything JKS found and how it is set up, ready to paste into a support question.
 - **Extras**: the air filter runs during and after ABS/ASA prints, status LEDs and beeper work if fitted, and the printer can power off once it has cooled.
 - **Settings popup**: the common settings can be flipped from the menu (Settings), no config editing. Saved across restarts.
@@ -78,7 +78,7 @@ Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It u
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.4.0-macro ready - ...`.
+5. Restart Klipper. The console should say `JKS 0.4.1-macro ready - ...`.
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -127,6 +127,8 @@ The **line** primes the nozzle next to the print. The **flush** pushes a lot mor
 ### Happy Hare and Spoolman
 
 Happy Hare sends its gate list to Spoolman 2.5 seconds after Klipper starts, before Moonraker is ready, so you get a red "Error while pushing gate map to spoolman" line. JKS sends it again 12 seconds later, so Spoolman is right either way. To lose the red line, set `spoolman_support: off` in Happy Hare's `mmu.cfg` and `variable_hh_spoolman_mode: 'push'` (or `'pull'` / `'readonly'`) in your JKS settings. JKS then switches Happy Hare's Spoolman sync on once Moonraker is ready.
+
+Give each gate its Spoolman spool with `MMU_GATE_MAP GATE=1 SPOOLID=73` (gate and spool number). Happy Hare clears the active spool when it unloads and sets it again from the gate when it loads, so without this Spoolman, and the JKS Engine checks, don't know which spool is printing. Happy Hare fills in the gate's material and colour from Spoolman.
 
 ## Commands
 
