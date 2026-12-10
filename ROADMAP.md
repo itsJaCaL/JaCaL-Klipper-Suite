@@ -80,6 +80,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **Added 2026-12-10 (16. More material tests, 17. More printer checks):** first layer patches with live babystep, retraction speed towers, overhang and fan, minimum layer time, PA tower, PA smooth time, size and elephant foot, hole sizes, ironing flow, filament diameter, corner speed (SCV), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX vernier), Happy Hare calibration steps. Engine 0.3.3 checks the slicer-only results in each file. None printed on a real printer yet.
 
+**0.4.0 (2026-12-10), public beta:** purge modes `line` / `flush` / `both` / `none` (flush into a bucket at `flush_x`/`flush_y` or a pad in the bed corner away from the print); `hh_spoolman_mode` switches Happy Hare's Spoolman sync on after Moonraker is up (no boot error); top-level `install.sh` links `jks/` to the git clone and adds one `[update_manager jks]` (restarts Klipper and Engine). Chris and Larry run from the clone. Beta tester guide: docs/BETA_TESTING.md.
+
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph
@@ -91,6 +93,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 ## Later projects (after the list above)
 
+- Less common printers: CoreXZ and other kinematics, IDEX copy / mirror modes, tool changers
+- Lidar first-layer scanning (needs hardware Klipper supports first)
 - JKS on rooted Creality Nebula Pad and Sonic Pad (installer and paths for their old Moonraker / Python)
 - JKS Mainsail / Fluidd makeover
 
