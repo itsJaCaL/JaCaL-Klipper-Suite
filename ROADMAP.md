@@ -78,25 +78,7 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **In JKS now (Macro):** hardware check (motor buzz, live endstops and probe, probe accuracy), PID (nozzle and bed), extruder 100mm test, bed level (screws tilt, Z tilt / QGL) and full mesh, Z offset (paper test, save babystep), plate Z offsets, axis twist, input shaper (accelerometer, or a printed ringing box), max speed and acceleration, skew, and per material: temperature tower, pressure advance lines, flow squares, retraction towers, max flow, bridging (flow, then speed - 2026-12-10).
 
-**To add to Macro (printed tests or wizards):**
-- First layer: big thin patches you live-tune with babystep, saved per plate
-- Overhang and cooling: overhang wedges (30-70 degrees) in fan bands, saved as the material's fan for overhangs
-- Retraction speed: towers like the retraction test, speed per band
-- Square corner velocity: corner bands at rising SCV, pick the last clean one (`SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY`)
-- Minimum layer time: thin tower at falling layer times, pick where it stops slumping
-- Pressure advance tower / pattern as a second PA method (for bowden and when the lines are hard to read)
-- PA smooth time (`SMOOTH_TIME`) bands
-- Dimensional accuracy: print a known size, enter caliper readings, save XY shrinkage per material (slicer setting, Engine checks it)
-- Hole / peg clearance and elephant foot: printed set, pick the fit (slicer XY hole and elephant foot compensation)
-- Filament diameter: enter three caliper readings, saved per material or spool
-- Sensorless homing: step `driver_SGTHRS` up/down with test homes until it homes cleanly
-- Endstop phase (`ENDSTOP_PHASE_CALIBRATE`) wizard
-- Heat soak: probe Z every minute while heating, show when it stops drifting, save the soak time per material
-- Bed flatness report from the mesh (range, worst corner, which screw)
-- Fan and heater checks: fan tach RPM at 25/50/100%, heat-up time to target compared with last time (spots a dying heater or thermistor)
-- Multi-tool / IDEX nozzle offsets: printed crosshair lines, pick the aligned pair
-- MMU: wrap Happy Hare's `MMU_CALIBRATE_*` (gear, encoder, gates, bowden) in the JKS wizard
-- Ironing flow: small patches at different ironing flows (slicer setting, Engine checks it)
+**Added 2026-12-10 (16. More material tests, 17. More printer checks):** first layer patches with live babystep, retraction speed towers, overhang and fan, minimum layer time, PA tower, PA smooth time, size and elephant foot, hole sizes, ironing flow, filament diameter, corner speed (SCV), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX vernier), Happy Hare calibration steps. Engine 0.3.3 checks the slicer-only results in each file. None printed on a real printer yet.
 
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
@@ -104,7 +86,7 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 - Accelerometer shaper results in words: read the CSV, say which shaper and why
 - Max flow from the extruder or ERCF encoder: watch for slip while pushing faster, no listening needed
 - Heat-soak learning from past prints (bed/chamber/ambient against Z drift)
-- Slicer settings vs every saved result (flow ratio, max volumetric speed, temperature, retraction, shrinkage, hole compensation, fan) - bridging done
+- Slicer settings vs every saved result - bridging, shrinkage, elephant foot, holes, ironing, overhang fan, layer time, diameter, retraction speed and slicer PA done (0.3.3); flow ratio, max volumetric speed and temperature still to do
 - Per-spool results in Spoolman (flow, PA, temperature per spool, not just per material)
 
 ## Later projects (after the list above)

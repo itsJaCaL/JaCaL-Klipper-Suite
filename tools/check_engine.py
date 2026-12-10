@@ -101,5 +101,22 @@ check(E.calibration_tips({'bridge_speed': '50%'}, {'jks_cal_pla_bridge_speed': 3
 check(E.calibration_tips({'filament_type': 'PLA', 'bridge_flow_ratio': '1'},
                          {'jks_cal_pla_bridge_flow': 0.8}) != [], 'PrusaSlicer bridge_flow_ratio')
 
+cfg2 = {'filament_type': 'PLA;PLA', 'filament_shrink': '100%', 'elefant_foot_compensation': '0.1',
+        'xy_hole_compensation': '0', 'ironing_flow': '15%', 'overhang_fan_speed': '100', 'slow_down_layer_time': '8',
+        'filament_diameter': '1.75', 'enable_pressure_advance': '1', 'pressure_advance': '0.02',
+        'use_firmware_retraction': '0', 'filament_retraction_speed': 'nil', 'retraction_speed': '30'}
+sv2 = {'jks_cal_pla_shrink': 99.62, 'jks_cal_pla_elephant_foot': 0.2, 'jks_cal_pla_hole_comp': 0.1,
+       'jks_cal_pla_ironing_flow': 15.0, 'jks_cal_pla_overhang_fan': 60.0, 'jks_cal_pla_min_layer_time': 6.0,
+       'jks_cal_pla_diameter': 1.73, 'jks_cal_pla_pa': 0.035, 'jks_cal_pla_retract_speed': 40.0}
+t2 = E.calibration_tips(cfg2, sv2)
+for want in ('Shrinkage (XY) is 100%', 'Elephant foot compensation is 0.1 mm', 'X-Y hole compensation is 0 mm',
+             'Overhang fan speed is 100%', 'Layer time (slow down) is 8 s', 'Filament diameter is 1.75 mm',
+             'sets pressure advance 0.02 itself', 'Retraction speed is 30 mm/s'):
+    check(any(want in x for x in t2), 'calibration tip: ' + want)
+check(not any('Ironing' in x for x in t2), 'ironing flow matches: no tip')
+cfg2.update({'enable_pressure_advance': '0', 'use_firmware_retraction': '1'})
+t3 = E.calibration_tips(cfg2, sv2)
+check(not any('pressure advance' in x or 'Retraction' in x for x in t3), 'slicer PA off / firmware retraction: no tip')
+
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)

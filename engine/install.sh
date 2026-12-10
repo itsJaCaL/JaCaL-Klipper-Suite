@@ -48,7 +48,7 @@ uninstall() {
     if [ -f "$DATA/moonraker.asvc" ] && grep -qx "$SERVICE" "$DATA/moonraker.asvc"; then
         sed -i "/^$SERVICE\$/d" "$DATA/moonraker.asvc"
     fi
-    say "done. Your settings ($CFG) and crash notes are still there. The [update_manager $SERVICE] block in moonraker.conf (if any) can be deleted by hand."
+    say "done. Your settings ($CFG) and crash notes are still there. The [update_manager jks] block in moonraker.conf (if any) can be deleted by hand."
     exit 0
 }
 [ "${1:-}" = "--uninstall" ] && uninstall
@@ -126,26 +126,14 @@ if [ -f "$DATA/moonraker.asvc" ] && has_systemd; then
     say "Moonraker may restart $SERVICE (moonraker.asvc). Takes effect after Moonraker restarts."
 fi
 
-# ---- update manager
+# ---- update manager (one [update_manager jks] entry for the whole repo)
 MC="$DATA/config/moonraker.conf"
 if [ -d "$REPO/.git" ] && [ -f "$MC" ]; then
-    if grep -q "^\[update_manager $SERVICE\]" "$MC"; then
-        say "moonraker.conf already has [update_manager $SERVICE]."
-    else
-        cp "$MC" "$MC.jks-backup"
-        ORIGIN="$(git -C "$REPO" remote get-url origin 2>/dev/null || echo https://github.com/itsJaCaL/JaCaL-Klipper-Suite.git)"
-        BRANCH="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
-        cat >> "$MC" <<EOF
-
-[update_manager $SERVICE]
-type: git_repo
-path: $REPO
-origin: $ORIGIN
-primary_branch: $BRANCH
-managed_services: $SERVICE
-EOF
-        say "added [update_manager $SERVICE] to moonraker.conf (backup: moonraker.conf.jks-backup). Restart Moonraker to see it."
+    SERVICES="$SERVICE"
+    if [ -L "$DATA/config/jks" ] && [ "$(readlink -f "$DATA/config/jks")" = "$(readlink -f "$REPO/jks")" ]; then
+        SERVICES="klipper $SERVICE"
     fi
+    "$PY" "$REPO/tools/jks_update_entry.py" "$MC" "$REPO" $SERVICES
 else
     warn "this folder isn't a git clone, so no update manager entry. Clone the repo with git to get updates in Mainsail."
 fi

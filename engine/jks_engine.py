@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.3.2'
+VERSION = '0.4.0'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -303,6 +303,21 @@ def gcode_params(line):
     return {k.upper(): v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', line)}
 
 
+# Slicer settings that come from a JKS calibration: (saved key, slicer keys, allowed
+# difference, takes a % value, what the slicer calls it, unit)
+CAL_TIPS = [
+    ('bridge_flow', ['bridge_flow', 'bridge_flow_ratio'], 0.02, False, 'Bridge flow ratio', ''),
+    ('bridge_speed', ['bridge_speed'], 2, False, 'Bridge speed', ' mm/s'),
+    ('shrink', ['filament_shrink'], 0.1, True, 'Shrinkage (XY)', '%'),
+    ('elephant_foot', ['elefant_foot_compensation'], 0.03, False, 'Elephant foot compensation', ' mm'),
+    ('hole_comp', ['xy_hole_compensation'], 0.03, False, 'X-Y hole compensation', ' mm'),
+    ('ironing_flow', ['ironing_flow', 'ironing_flowrate'], 2, True, 'Ironing flow', '%'),
+    ('overhang_fan', ['overhang_fan_speed'], 5, False, 'Overhang fan speed', '%'),
+    ('min_layer_time', ['slow_down_layer_time', 'slowdown_below_layer_time'], 1, False, 'Layer time (slow down)', ' s'),
+    ('diameter', ['filament_diameter'], 0.01, False, 'Filament diameter', ' mm'),
+]
+
+
 def calibration_tips(cfg, saved):
     """Compare the file's slicer settings with the JKS calibration results saved for its
     material (save_variables). Only what the slicer must set itself, like bridging."""
@@ -311,22 +326,41 @@ def calibration_tips(cfg, saved):
         return []
     pre = 'jks_cal_' + mat.lower().replace('-', '_').replace(' ', '_') + '_'
 
-    def num(v):
+    def num(v, pct=False):
+        v = str(v).replace(';', ',').split(',')[0].strip()
+        if pct and v.endswith('%'):
+            v = v[:-1]
         try:
-            return float(str(v).split(',')[0].strip())
+            return float(v)
         except ValueError:
-            return None        # 150%, nil...
+            return None        # 150% where a number belongs, nil...
     tips = []
-    have = num(cfg.get('bridge_flow', cfg.get('bridge_flow_ratio')))
-    want = saved.get(pre + 'bridge_flow')
-    if have is not None and want is not None and abs(have - float(want)) > 0.02:
-        tips.append('Bridge flow ratio is %g in this file, but your JKS bridging test for %s picked %g.'
-                    % (have, mat, float(want)))
-    have = num(cfg.get('bridge_speed'))
-    want = saved.get(pre + 'bridge_speed')
-    if have is not None and want is not None and abs(have - float(want)) >= 2:
-        tips.append('Bridge speed is %g mm/s in this file, but your JKS bridging test for %s picked %g mm/s.'
-                    % (have, mat, float(want)))
+    for key, names, tol, pct, label, unit in CAL_TIPS:
+        want = saved.get(pre + key)
+        have = None
+        for n in names:
+            if n in cfg:
+                have = num(cfg[n], pct)
+                break
+        if have is None or want is None or abs(have - float(want)) <= tol + 1e-9:
+            continue
+        tips.append('%s is %g%s in this file, but your JKS test for %s picked %g%s.'
+                    % (label, have, unit, mat, float(want), unit))
+    # The slicer's own pressure advance or retraction overrides what JKS sets at print start.
+    pa = saved.get(pre + 'pa')
+    if pa is not None and str(cfg.get('enable_pressure_advance', '0')).split(',')[0].strip() == '1':
+        have = num(cfg.get('pressure_advance', ''))
+        if have is not None and abs(have - float(pa)) > 0.002:
+            tips.append('This file sets pressure advance %g itself, which replaces the %g your JKS test '
+                        'picked for %s. Turn off Enable pressure advance in the Orca filament profile, '
+                        'or set it to %g.' % (have, float(pa), mat, float(pa)))
+    rs = saved.get(pre + 'retract_speed')
+    if rs is not None and str(cfg.get('use_firmware_retraction', '0')).strip() != '1':
+        have = num(cfg.get('filament_retraction_speed', ''))
+        have = have if have is not None else num(cfg.get('retraction_speed', ''))
+        if have is not None and abs(have - float(rs)) >= 3:
+            tips.append('Retraction speed is %g mm/s in this file, but your JKS test for %s picked %g mm/s.'
+                        % (have, mat, float(rs)))
     return tips
 
 

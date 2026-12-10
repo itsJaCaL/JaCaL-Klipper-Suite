@@ -37,8 +37,11 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   print isn't using JKS at all. `_JKS_SLICER_CHECK` checks your newest file
   (`FILE=` for another). `slicer_check: False` keeps it to the console.
 - **Calibration results in the slicer.** Some results only the slicer can
-  use (bridge flow and speed). Engine compares each file with what your JKS
-  tests saved for that material and says in the console when they differ.
+  use (bridge flow and speed, shrinkage, elephant foot, hole compensation,
+  ironing flow, overhang fan, layer time, filament diameter, retraction speed).
+  Engine compares each file with what your JKS tests saved for that material
+  and says in the console when they differ. It also warns when the file turns
+  on its own pressure advance, which would replace the one JKS sets.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine 0.1.0`).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.
@@ -54,8 +57,10 @@ Over SSH, as your normal printer user:
 
 It checks Python, makes `jks_engine.cfg` for this printer, starts Engine as a
 service (systemd, or a crontab `@reboot` line on hosts without it), lets
-Moonraker restart it, and adds an `[update_manager jks-engine]` block to
+Moonraker restart it, and adds an `[update_manager jks]` block to
 moonraker.conf (with a backup) so updates show in Mainsail and Fluidd.
+If you used the main `install.sh` too, both share one `[update_manager jks]`
+entry that restarts Klipper and Engine after an update.
 Crash notes go in `printer_data/logs/crashes/`, so they show under Logs in
 Mainsail. `./install.sh --uninstall` takes the service away again.
 

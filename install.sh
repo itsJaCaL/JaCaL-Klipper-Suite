@@ -1,0 +1,65 @@
+#!/bin/bash
+# JKS Macro installer with updates - run on the printer host as your normal user:
+#
+#   cd ~ && git clone https://github.com/itsJaCaL/JaCaL-Klipper-Suite.git
+#   ~/JaCaL-Klipper-Suite/install.sh
+#
+# What it does:
+#   - links your config folder's jks/ to this git clone, so updates land straight in
+#     Klipper (an old jks/ folder you uploaded by hand is kept as jks.old-DATE)
+#   - copies jks_user/ into your config folder if you don't have one yet (it is yours:
+#     updates never touch it)
+#   - adds [update_manager jks] to moonraker.conf: Mainsail / Fluidd then show JKS in
+#     the update list, and restart Klipper after an update
+# It never edits printer.cfg. Add [include jks/jks_loader.cfg] yourself (it says so).
+set -e
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA="${PRINTER_DATA:-$HOME/printer_data}"
+CONF="$DATA/config"
+
+say()  { printf '\033[1;36mJKS:\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mJKS:\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31mJKS:\033[0m %s\n' "$*"; exit 1; }
+
+[ "$(id -u)" = "0" ] && die "run this as your normal printer user, not root or sudo."
+[ -d "$CONF" ] || die "no config folder at $CONF. Set PRINTER_DATA=/path/to/printer_data and run again."
+[ -f "$HERE/jks/jks_loader.cfg" ] || die "run this from the JaCaL-Klipper-Suite git clone."
+
+# ---- jks/ -> this clone
+if [ -L "$CONF/jks" ]; then
+    if [ "$(readlink -f "$CONF/jks")" = "$(readlink -f "$HERE/jks")" ]; then
+        say "config/jks already points at $HERE/jks."
+    else
+        ln -sfn "$HERE/jks" "$CONF/jks"
+        say "config/jks now points at $HERE/jks."
+    fi
+else
+    if [ -e "$CONF/jks" ]; then
+        OLD="$CONF/jks.old-$(date +%Y%m%d-%H%M%S)"
+        mv "$CONF/jks" "$OLD"
+        say "kept your old jks folder as $(basename "$OLD")."
+    fi
+    ln -s "$HERE/jks" "$CONF/jks"
+    say "config/jks now points at $HERE/jks."
+fi
+
+# ---- jks_user/ (yours, never overwritten)
+if [ -e "$CONF/jks_user" ]; then
+    say "config/jks_user is already there - left as it is."
+else
+    cp -r "$HERE/jks_user" "$CONF/jks_user"
+    say "copied jks_user/ into your config folder. Set up [save_variables] in jks_user/jks_user_config.cfg."
+fi
+
+# ---- update manager
+SERVICES="klipper"
+if [ -f /etc/systemd/system/jks-engine.service ] || crontab -l 2>/dev/null | grep -q jks_engine; then
+    SERVICES="klipper jks-engine"
+fi
+python3 "$HERE/tools/jks_update_entry.py" "$CONF/moonraker.conf" "$HERE" $SERVICES
+
+if ! grep -qs "jks/jks_loader.cfg" "$CONF/printer.cfg"; then
+    warn "printer.cfg has no [include jks/jks_loader.cfg] yet - add it near the top, then restart Klipper."
+fi
+say "done. Restart Moonraker (for the update entry), then Klipper. Updates: Mainsail -> Machine -> Update Manager -> jks."
