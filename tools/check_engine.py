@@ -123,6 +123,38 @@ tf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'test_f
 r = E.read_slicer(tf[:4000], tf[-4000:], CMDS, SECS, False)
 check(r['ok'] and r['slicer'] == 'JKS test' and not r['bad'], 'JKS test file passes: %r' % r)
 
+# an updated Engine restarts itself, but not during a print
+class _S:
+    def __init__(self, st):
+        self.print_state = st
+check(E.code_restart_ok([_S('standby'), _S('complete')]), 'updated Engine restarts when idle')
+check(not E.code_restart_ok([_S('standby'), _S('printing')]), 'updated Engine waits for a print')
+check(not E.code_restart_ok([_S('paused')]), 'updated Engine waits for a paused print')
+
+# [update_manager jks]: managed_services only what Moonraker allows
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+_tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jks_update_entry.py')
+
+
+def _entry(text, *services):
+    d = tempfile.mkdtemp()
+    c = os.path.join(d, 'moonraker.conf')
+    open(c, 'w', encoding='utf-8').write(text)
+    subprocess.run([sys.executable, _tool, c, d] + list(services), capture_output=True)
+    return open(c, encoding='utf-8').read()
+
+
+old = '[server]\nhost: 0.0.0.0\n\n[update_manager jks]\ntype: git_repo\npath: /x\nmanaged_services: jks-engine klipper\n'
+t = _entry(old, 'klipper')
+check('managed_services: klipper\n' in t and 'jks-engine' not in t, 'old jks-engine service dropped: %r' % t)
+t = _entry('[server]\n', 'klipper', 'jks-engine')
+check('managed_services: klipper\n' in t and 'jks-engine' not in t, 'new entry: klipper only: %r' % t)
+t = _entry('[server]\n', 'jks-engine')
+check('[update_manager jks]' in t and 'managed_services' not in t, 'Engine-only entry: no services: %r' % t)
+t = _entry(old.replace('jks-engine klipper', 'jks-engine'))
+check('managed_services' not in t, 'only jks-engine listed: line removed: %r' % t)
+
 # a cleared spool: said without an MMU, quiet when Happy Hare clears it on unload
 import asyncio  # noqa: E402
 

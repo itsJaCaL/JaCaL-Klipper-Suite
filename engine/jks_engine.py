@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.2'
+VERSION = '0.4.3'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -1035,6 +1035,11 @@ def load_config(path):
     return beat, printers
 
 
+def code_restart_ok(sessions):
+    """An updated Engine may restart now: no printer it looks after is printing or paused."""
+    return not any(s.print_state in ('printing', 'paused') for s in sessions)
+
+
 def main():
     ap = argparse.ArgumentParser(description='JKS Engine %s' % VERSION)
     ap.add_argument('--config', default=os.path.join(HERE, 'jks_engine.cfg'))
@@ -1058,6 +1063,28 @@ def main():
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     main_task = asyncio.gather(*(s.run() for s in sessions))
+    updated = []
+
+    async def watch_code():
+        # an update through Mainsail / Fluidd replaces this file. Moonraker won't restart the
+        # jks-engine service for the [update_manager jks] entry, so Engine starts itself
+        # again, but never in the middle of a print.
+        try:
+            t0 = os.path.getmtime(os.path.abspath(__file__))
+        except OSError:
+            return
+        while True:
+            await asyncio.sleep(30)
+            try:
+                changed = os.path.getmtime(os.path.abspath(__file__)) != t0
+            except OSError:
+                changed = False
+            if changed and code_restart_ok(sessions):
+                log('engine', 'my code was updated - restarting to load it')
+                updated.append(True)
+                await stop()
+                return
+    asyncio.ensure_future(watch_code(), loop=loop)
 
     async def stop():
         # say BYE so JKS stops handing buttons to an Engine that isn't there
@@ -1077,6 +1104,13 @@ def main():
     except asyncio.CancelledError:
         pass
     log('engine', 'stopped')
+    if updated:                     # start again: in place on Linux (systemd or crontab), a new process on Windows
+        args = [sys.executable, os.path.abspath(__file__)] + sys.argv[1:]
+        if os.name == 'nt':
+            import subprocess
+            subprocess.Popen(args)
+        else:
+            os.execv(sys.executable, args)
 
 
 if __name__ == '__main__':

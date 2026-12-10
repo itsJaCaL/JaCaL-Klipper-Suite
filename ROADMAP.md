@@ -82,6 +82,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.0 (2026-12-10), public beta:** purge modes `line` / `flush` / `both` / `none` (flush into a bucket at `flush_x`/`flush_y` or a pad in the bed corner away from the print); `hh_spoolman_mode` switches Happy Hare's Spoolman sync on after Moonraker is up (no boot error); top-level `install.sh` links `jks/` to the git clone and adds one `[update_manager jks]` (restarts Klipper and Engine). Chris and Larry run from the clone. Beta tester guide: docs/BETA_TESTING.md.
 
+**Engine 0.4.3:** `[update_manager jks]` restarts only Klipper (Moonraker refuses `jks-engine` there: a warning in Mainsail); Engine restarts itself when its file changes, not during a print. `jks_update_entry.py` drops services Moonraker won't take.
+
 **0.4.1 (Macro) / 0.4.2 (Engine), 2026-12-10.** **Test files:** every Calibrate print test is also a G-code file (`test_files/`, linked to `gcodes/JKS_tests`). The file starts the test with `FILE=1`, then 400 `_JKS_CAL_RUN` lines each draw the next part, so Klipper times it and counts filament, and Pause / Cancel work like any print. Happy Hare gets `MMU_START_SETUP` / `MMU_START_CHECK` / `MMU_END` in file mode. Tests from the menu time themselves and count filament from the toolhead. Engine 0.4.2 passes test files in the slicer check. Tests unload Happy Hare at the end (its `unload_tool`).
 
 **To add to Engine (needs Python):**

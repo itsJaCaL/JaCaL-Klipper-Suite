@@ -2505,7 +2505,7 @@ def scenario_slicer(macros, delayed):
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_SLICER_CHECK')
     sim.require('Slicer check - JKS Engine', 'tease without Engine')
-    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.2 FEATURES=typo,crash,slicer')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.3 FEATURES=typo,crash,slicer')
     sim.log.clear()
     sim.step('_JKS_SLICER_CHECK')
     if not sim.saw("'action': 'slicer_check'"):

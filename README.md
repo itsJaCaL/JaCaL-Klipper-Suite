@@ -59,7 +59,7 @@ Over SSH, as your normal printer user:
     git clone https://github.com/itsJaCaL/JaCaL-Klipper-Suite.git
     ~/JaCaL-Klipper-Suite/install.sh
 
-It points your config folder's `jks/` at the clone, copies `jks_user/` in if you don't have one (updates never touch it), and adds `[update_manager jks]` to moonraker.conf. Restart Moonraker, then do steps 2 to 7 below. From then on JKS shows in Mainsail's and Fluidd's Update Manager like Klipper does, and Klipper restarts itself after a JKS update.
+It points your config folder's `jks/` at the clone, copies `jks_user/` in if you don't have one (updates never touch it), and adds `[update_manager jks]` to moonraker.conf. Restart Moonraker, then do steps 2 to 7 below. From then on JKS shows in Mainsail's and Fluidd's Update Manager like Klipper does, and Klipper restarts itself after a JKS update (JKS Engine restarts itself too, once no print is running).
 
 Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It uses the same update entry.
 

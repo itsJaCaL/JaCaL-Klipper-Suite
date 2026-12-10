@@ -129,9 +129,9 @@ fi
 # ---- update manager (one [update_manager jks] entry for the whole repo)
 MC="$DATA/config/moonraker.conf"
 if [ -d "$REPO/.git" ] && [ -f "$MC" ]; then
-    SERVICES="$SERVICE"
+    SERVICES=""      # Engine restarts itself after an update (Moonraker won't restart other services here)
     if [ "$(readlink -f "$DATA/config/jks/jks_loader.cfg")" = "$(readlink -f "$REPO/jks/jks_loader.cfg")" ]; then
-        SERVICES="klipper $SERVICE"
+        SERVICES="klipper"
     fi
     "$PY" "$REPO/tools/jks_update_entry.py" "$MC" "$REPO" $SERVICES
 else

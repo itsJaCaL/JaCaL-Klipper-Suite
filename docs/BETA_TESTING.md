@@ -37,7 +37,7 @@ Then:
 5. Set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 6. Type `JKS_SETUP`. It walks you through material, nozzle, plate and park, and gives you the start G-code to paste. After that, `JKS` opens the menu.
 
-Updates then show in Mainsail and Fluidd under the Update Manager as **jks**, and Klipper restarts itself after one.
+Updates then show in Mainsail and Fluidd under the Update Manager as **jks**, and Klipper restarts itself after one. JKS Engine restarts itself too, once no print is running.
 
 ### Without SSH
 

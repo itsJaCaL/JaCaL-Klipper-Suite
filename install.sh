@@ -64,11 +64,8 @@ else
 fi
 
 # ---- update manager
-SERVICES="klipper"
-if [ -f /etc/systemd/system/jks-engine.service ] || crontab -l 2>/dev/null | grep -q jks_engine; then
-    SERVICES="klipper jks-engine"
-fi
-python3 "$HERE/tools/jks_update_entry.py" "$CONF/moonraker.conf" "$HERE" $SERVICES
+# Moonraker restarts Klipper after an update; JKS Engine restarts itself when its code changes
+python3 "$HERE/tools/jks_update_entry.py" "$CONF/moonraker.conf" "$HERE" klipper
 
 if ! grep -qs "jks/jks_loader.cfg" "$CONF/printer.cfg"; then
     warn "printer.cfg has no [include jks/jks_loader.cfg] yet - add it near the top, then restart Klipper."

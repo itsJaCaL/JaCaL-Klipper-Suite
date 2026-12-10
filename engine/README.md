@@ -63,7 +63,9 @@ service (systemd, or a crontab `@reboot` line on hosts without it), lets
 Moonraker restart it, and adds an `[update_manager jks]` block to
 moonraker.conf (with a backup) so updates show in Mainsail and Fluidd.
 If you used the main `install.sh` too, both share one `[update_manager jks]`
-entry that restarts Klipper and Engine after an update.
+entry, which restarts Klipper after an update. Moonraker won't restart other
+services from that entry, so Engine notices its own code changed and starts
+itself again within a minute, never during a print.
 Crash notes go in `printer_data/logs/crashes/`, so they show under Logs in
 Mainsail. `./install.sh --uninstall` takes the service away again.
 
