@@ -1293,6 +1293,52 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_MF_SAVE VALUE=4')
     if sv.get('jks_cal_pla_max_flow') != 4.0:
         err('[Calibrate] max flow not saved: %s' % sv)
+    # bridging: flow first, then speed with the picked flow
+    sim.step('_JKS_CAL_BRIDGE')
+    sim.require('15. Bridging (PLA)', 'bridging menu')
+    sim.log.clear()
+    sim.out.clear()
+    sim.step('_JKS_CAL_BRIDGE GO=1 KIND=flow START=0.7 STEP=0.1')
+    sim.require('drawing the bridge test', 'print start hands over to the bridge test')
+    sim.require('Bridge 5: 110% flow', 'bridge flow pick popup')
+    sim.require('M106 S255', 'full fan on the bridges')
+    e_total, xs, ys, zmax, zc = 0.0, [], [], 0.0, 0.0
+    for l in sim.log:
+        mo = re.match(r'G1 (.*)', l)
+        if not mo:
+            continue
+        a = dict((t[0], float(t[1:])) for t in mo.group(1).split() if t[0] in 'XYZE')
+        zc = a.get('Z', zc)
+        if a.get('E', 0) > 0 and ('X' in a or 'Y' in a):
+            e_total += a['E']
+            xs.append(a.get('X', xs[-1] if xs else 0))
+            ys.append(a.get('Y', ys[-1] if ys else 0))
+            zmax = max(zmax, zc)
+    grams = e_total * 3.14159 * 0.875 ** 2 / 1000 * 1.24
+    if not 0.5 < grams < 3.0:
+        err('[Calibrate] bridge test should use about 1.5 g, drew %.2f g' % grams)
+    if xs and (min(xs) < 100 or max(xs) > 200 or min(ys) < 120 or max(ys) > 180):
+        err('[Calibrate] bridge test drawn outside its box: X %.1f-%.1f Y %.1f-%.1f' % (min(xs), max(xs), min(ys), max(ys)))
+    if not 3.0 < zmax < 4.0:
+        err('[Calibrate] bridge test should top out just over 3mm: %.2f' % zmax)
+    if os.environ.get('JKS_DUMP_BRIDGE'):
+        open(os.environ['JKS_DUMP_BRIDGE'], 'w').write('\n'.join(sim.log))
+    print('  bridge test: %.2f g, X %.1f-%.1f, Y %.1f-%.1f, top %.2f mm' % (grams, min(xs), max(xs), min(ys), max(ys), zmax))
+    if sv.get('jks_cal_pending', {}).get('kind') != 'flow':
+        err('[Calibrate] bridge pending result lost its kind: %s' % sv.get('jks_cal_pending'))
+    sim.step('_JKS_CAL_PICK KEY=bridge_flow VALUE=0.9 MATERIAL=PLA')
+    if sv.get('jks_cal_pla_bridge_flow') != 0.9 or 'bridge' not in sv.get('jks_cal_done', []):
+        err('[Calibrate] bridge flow not saved or not ticked: %s' % sv)
+    sim.require('Bridge flow ratio', 'tells you where it goes in the slicer')
+    sim.out.clear()
+    sim.step('_JKS_CAL_BRIDGE GO=1 KIND=speed START=10 STEP=10')
+    sim.require('Bridge 5: 50 mm/s', 'bridge speed pick popup')
+    sim.require('90% bridge flow', 'speed test uses the picked flow')
+    sim.step('_JKS_CAL_PICK KEY=bridge_speed VALUE=30 MATERIAL=PLA')
+    if sv.get('jks_cal_pla_bridge_speed') != 30.0:
+        err('[Calibrate] bridge speed not saved: %s' % sv)
+    sim.step('_JKS_CAL_BRIDGE')
+    sim.require('Saved for PLA: flow 90%, speed 30 mm/s', 'bridging menu shows the saved values')
     # speed test: mark, run, result
     p['print_stats']['state'] = 'standby'
     sim.out.clear(); sim.log.clear()

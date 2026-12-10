@@ -36,6 +36,9 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   console. It checks again when a print starts, with a Cancel button if that
   print isn't using JKS at all. `_JKS_SLICER_CHECK` checks your newest file
   (`FILE=` for another). `slicer_check: False` keeps it to the console.
+- **Calibration results in the slicer.** Some results only the slicer can
+  use (bridge flow and speed). Engine compares each file with what your JKS
+  tests saved for that material and says in the console when they differ.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine 0.1.0`).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.

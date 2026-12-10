@@ -72,6 +72,46 @@ Design settled 2026-12-06 (Claude + Gemini brainstorm).
 - 0.3.0: slicer check - on upload, at print start and on `_JKS_SLICER_CHECK`, reads the file's start (512 KB) and the slicer's settings block at the end (160 KB) over HTTP Range, and pops up when JKS won't run right. Tried on the real files on Chris and Larry 2026-12-08: old `_PRINT_START_PHASE_INIT` / `PRINT_START_SET` and a `JKS_PRINT_START` (no underscore) start caught, JKS-sliced files pass. Macro side: first-run "Is your slicer set up?" popup, and `_JKS_PRINT_START` treats missing or `[unfilled]` values as missing and falls back to the material's temperatures.
 - Still to do: the automatic speed test.
 
+## Calibration and tuning: the full list
+
+Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro if a macro can do it (draw the test, ask for the pick, save it); Engine only for what needs Python (reading sensor data, files, logs). Results the slicer has to carry are checked by Engine in each file (`calibration_tips`).
+
+**In JKS now (Macro):** hardware check (motor buzz, live endstops and probe, probe accuracy), PID (nozzle and bed), extruder 100mm test, bed level (screws tilt, Z tilt / QGL) and full mesh, Z offset (paper test, save babystep), plate Z offsets, axis twist, input shaper (accelerometer, or a printed ringing box), max speed and acceleration, skew, and per material: temperature tower, pressure advance lines, flow squares, retraction towers, max flow, bridging (flow, then speed - 2026-12-10).
+
+**To add to Macro (printed tests or wizards):**
+- First layer: big thin patches you live-tune with babystep, saved per plate
+- Overhang and cooling: overhang wedges (30-70 degrees) in fan bands, saved as the material's fan for overhangs
+- Retraction speed: towers like the retraction test, speed per band
+- Square corner velocity: corner bands at rising SCV, pick the last clean one (`SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY`)
+- Minimum layer time: thin tower at falling layer times, pick where it stops slumping
+- Pressure advance tower / pattern as a second PA method (for bowden and when the lines are hard to read)
+- PA smooth time (`SMOOTH_TIME`) bands
+- Dimensional accuracy: print a known size, enter caliper readings, save XY shrinkage per material (slicer setting, Engine checks it)
+- Hole / peg clearance and elephant foot: printed set, pick the fit (slicer XY hole and elephant foot compensation)
+- Filament diameter: enter three caliper readings, saved per material or spool
+- Sensorless homing: step `driver_SGTHRS` up/down with test homes until it homes cleanly
+- Endstop phase (`ENDSTOP_PHASE_CALIBRATE`) wizard
+- Heat soak: probe Z every minute while heating, show when it stops drifting, save the soak time per material
+- Bed flatness report from the mesh (range, worst corner, which screw)
+- Fan and heater checks: fan tach RPM at 25/50/100%, heat-up time to target compared with last time (spots a dying heater or thermistor)
+- Multi-tool / IDEX nozzle offsets: printed crosshair lines, pick the aligned pair
+- MMU: wrap Happy Hare's `MMU_CALIBRATE_*` (gear, encoder, gates, bowden) in the JKS wizard
+- Ironing flow: small patches at different ironing flows (slicer setting, Engine checks it)
+
+**To add to Engine (needs Python):**
+- Automatic speed test (motor step counts, no mark to read by eye) - already planned above
+- Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph
+- Accelerometer shaper results in words: read the CSV, say which shaper and why
+- Max flow from the extruder or ERCF encoder: watch for slip while pushing faster, no listening needed
+- Heat-soak learning from past prints (bed/chamber/ambient against Z drift)
+- Slicer settings vs every saved result (flow ratio, max volumetric speed, temperature, retraction, shrinkage, hole compensation, fan) - bridging done
+- Per-spool results in Spoolman (flow, PA, temperature per spool, not just per material)
+
+## Later projects (after the list above)
+
+- JKS on rooted Creality Nebula Pad and Sonic Pad (installer and paths for their old Moonraker / Python)
+- JKS Mainsail / Fluidd makeover
+
 ## After that: Phase 4, Engine extras
 
 - Read calibration results automatically (ERCF encoder or extruder load for max flow), save per spool in Spoolman

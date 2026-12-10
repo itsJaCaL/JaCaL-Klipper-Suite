@@ -91,5 +91,15 @@ check(r['ok'] and r['slicer'] == 'PrusaSlicer', 'Prusa file: %r' % r)
 cmds = list(E.box_commands('{if layer_num == 2}M106 S255{endif}\\nG92 E0\\n;comment\\nT[next_extruder]\\nMY_MACRO X=1'))
 check(cmds == ['MY_MACRO'], 'box_commands: %r' % cmds)
 
+# calibration results the slicer has to carry (bridging)
+cfg = {'filament_type': 'PLA;PLA', 'bridge_flow': '0.95', 'bridge_speed': '25'}
+t = E.calibration_tips(cfg, {'jks_cal_pla_bridge_flow': 0.85, 'jks_cal_pla_bridge_speed': 30.0})
+check(len(t) == 2 and '0.95' in t[0] and '0.85' in t[0] and '30 mm/s' in t[1], 'bridge tips: %r' % t)
+check(E.calibration_tips(cfg, {'jks_cal_pla_bridge_flow': 0.94}) == [], 'close enough: no tip')
+check(E.calibration_tips(cfg, {'jks_cal_petg_bridge_flow': 0.7}) == [], 'other material: no tip')
+check(E.calibration_tips({'bridge_speed': '50%'}, {'jks_cal_pla_bridge_speed': 30.0}) == [], 'no material: no tip')
+check(E.calibration_tips({'filament_type': 'PLA', 'bridge_flow_ratio': '1'},
+                         {'jks_cal_pla_bridge_flow': 0.8}) != [], 'PrusaSlicer bridge_flow_ratio')
+
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)

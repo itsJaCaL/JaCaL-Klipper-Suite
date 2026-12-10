@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.3.1'
+VERSION = '0.3.2'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -301,6 +301,33 @@ def box_commands(text):
 
 def gcode_params(line):
     return {k.upper(): v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', line)}
+
+
+def calibration_tips(cfg, saved):
+    """Compare the file's slicer settings with the JKS calibration results saved for its
+    material (save_variables). Only what the slicer must set itself, like bridging."""
+    mat = (cfg.get('filament_type') or '').split(';')[0].split(',')[0].strip().upper()
+    if not mat:
+        return []
+    pre = 'jks_cal_' + mat.lower().replace('-', '_').replace(' ', '_') + '_'
+
+    def num(v):
+        try:
+            return float(str(v).split(',')[0].strip())
+        except ValueError:
+            return None        # 150%, nil...
+    tips = []
+    have = num(cfg.get('bridge_flow', cfg.get('bridge_flow_ratio')))
+    want = saved.get(pre + 'bridge_flow')
+    if have is not None and want is not None and abs(have - float(want)) > 0.02:
+        tips.append('Bridge flow ratio is %g in this file, but your JKS bridging test for %s picked %g.'
+                    % (have, mat, float(want)))
+    have = num(cfg.get('bridge_speed'))
+    want = saved.get(pre + 'bridge_speed')
+    if have is not None and want is not None and abs(have - float(want)) >= 2:
+        tips.append('Bridge speed is %g mm/s in this file, but your JKS bridging test for %s picked %g mm/s.'
+                    % (have, mat, float(want)))
+    return tips
 
 
 def read_slicer(head, tail, commands, sections, aliases):
@@ -814,6 +841,12 @@ class PrinterSession:
                 await self.say('could not read %s.' % path)
             return
         res = read_slicer(head, tail, set(c.upper() for c in self.commands), self.sections, self.aliases)
+        try:
+            q = await self.call('printer.objects.query', {'objects': {'save_variables': ['variables']}})
+            saved = q['status']['save_variables']['variables'] or {}
+        except Exception:
+            saved = {}          # no [save_variables]
+        res['tips'] += calibration_tips(slicer_settings(tail), saved)
         printing = self.print_state in ('printing', 'paused')
         # a popup only when it helps: not over someone else's print, and not twice for one file
         popup = bool(res['bad']) and (when != 'upload' or not printing)
