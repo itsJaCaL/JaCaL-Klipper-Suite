@@ -1630,6 +1630,62 @@ def scenario_cal_more(macros, delayed):
     sim.step('_JKS_CAL_PICK KEY=overhang_fan VALUE=60 MATERIAL=PLA')
     printed('_JKS_CAL_MIN_LAYER GO=1', 'min_layer', 0.3, 4, 27, 29, ['Band 7: 3 s'])
     sim.step('_JKS_CAL_PICK KEY=min_layer_time VALUE=6 MATERIAL=PLA')
+
+    # minimum layer time: what each layer really takes, with corners, Z and retraction
+    def layer_times():
+        c, acc = p['gcode_macro _JKS_CAL'], p['toolhead']['max_accel']
+        cv = p['toolhead'].get('square_corner_velocity', 5.0)
+        zs = p['gcode_macro _JKS_SETTINGS']['z_speed']
+        ln = 8 * (c['size'] - 2 * c['w'])
+        return [ln / v + 8 * (v - cv) ** 2 / (v * acc) + c['h'] / zs + zs / acc + 0.6 * 2 / 35 + 0.03 for v in c['spds']]
+
+    def has(text):
+        return any(text in l for l in sim.out + sim.log)
+    if has('Never slow down'):
+        err('[Cal more] normal layer time test should not offer 0')
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 3, 29, ['Band 1: 5 s', 'Band 4: 2.5 s'])
+    c = p['gcode_macro _JKS_CAL']
+    print('  fast cooling: %s at %s mm/s, top speed %s' % (c['vals'], c['spds'], c['fast']))
+    for v, t in zip(c['vals'], layer_times()):
+        if abs(v - t) > 0.05:
+            err('[Cal more] %s s band would take %.2f s' % (v, t))
+    if max(c['spds']) > c['fast']:
+        err('[Cal more] layer time band faster than the material allows')
+    acc0 = p['toolhead']['max_accel']
+    p['toolhead']['max_accel'] = 1500.0
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 3, 27, ['Band 1: 5 s'])
+    sim.require('JKS: left out', 'says which bands a slow printer cannot reach')
+    if 1 in p['gcode_macro _JKS_CAL']['vals']:
+        err('[Cal more] slow printer should not get the 1 s band')
+    p['toolhead']['max_accel'] = 25000.0
+    vmax0 = p['toolhead'].get('max_velocity')
+    p['toolhead']['max_velocity'] = 40.0
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 3, 27, ['Band 1: 5 s'])
+    if max(p['gcode_macro _JKS_CAL']['spds']) > 40 or p['gcode_macro _JKS_CAL']['fast'] > 40:
+        err('[Cal more] layer time test faster than max_velocity')
+    p['toolhead']['max_velocity'] = vmax0 or 500.0
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 27, 29, ['Band 7: 1 s'])
+    c = p['gcode_macro _JKS_CAL']
+    for v, t in zip(c['vals'], layer_times()):
+        if abs(v - t) > 0.05:
+            err('[Cal more] fast printer: %s s band would take %.2f s' % (v, t))
+    sim.require('Never slow down (0)', 'clean at the quickest band: offer 0')
+    p['toolhead']['max_accel'] = acc0
+    sim.step('_JKS_CAL_PICK KEY=min_layer_time VALUE=0 MATERIAL=PLA')
+    if sv.get('jks_cal_pla_min_layer_time') != 0.0:
+        err('[Cal more] never slow down not saved as 0: %s' % sv.get('jks_cal_pla_min_layer_time'))
+    sim.require('untick Slow printing down', 'says how to turn it off in Orca')
+    printed('_JKS_CAL_MIN_LAYER GO=1 START=2 STEP=-0.5', 'min_layer', 0.05, 4, 3, 29, ['Band 1: 2 s'])
+    if any(v <= 0 for v in p['gcode_macro _JKS_CAL']['vals']):
+        err('[Cal more] zero or negative layer time printed')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_MIN_LAYER GO=1 START=0 STEP=0')
+    sim.require('can not print a layer that fast', '0 seconds refused, not a crash')
+    printed('_JKS_CAL_PA_SMOOTH GO=1 START=0.02 STEP=0.005', 'pa_smooth', 2, 10, 23, 25, ['Band 2: 0.025 s'])
+    printed('_JKS_CAL_SCV GO=1 START=4 STEP=1.5', 'scv', 2, 10, 27, 29, ['Band 2: 5.5 mm/s'])
+    printed('_JKS_CAL_OVERHANG GO=1 START=50 STEP=-10', 'overhang', 0.5, 6, 23, 25, ['Band 6: 0% fan', 'Band 1: 50% fan'])
+    printed('_JKS_CAL_IRONING GO=1 START=8 STEP=2', 'ironing', 1, 5, 0.5, 0.7, ['Square 5: 16%'])
+    sim.step('_JKS_CAL_FORGET')
     printed('_JKS_CAL_SIZE GO=1', 'size', 3, 15, 9.5, 10.5, ['_JKS_CAL_SIZE X=39.86'])
     sim.step('_JKS_CAL_SIZE X=39.8 Y=39.9 BOTTOM=40.2')
     if abs(sv.get('jks_cal_pla_shrink', 0) - 99.62) > 0.01 or abs(sv.get('jks_cal_pla_elephant_foot', 0) - 0.2) > 0.001:

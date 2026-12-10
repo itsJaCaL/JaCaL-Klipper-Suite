@@ -86,6 +86,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.1 (Macro) / 0.4.2 (Engine), 2026-12-10.** **Test files:** every Calibrate print test is also a G-code file (`test_files/`, linked to `gcodes/JKS_tests`). The file starts the test with `FILE=1`, then 400 `_JKS_CAL_RUN` lines each draw the next part, so Klipper times it and counts filament, and Pause / Cancel work like any print. Happy Hare gets `MMU_START_SETUP` / `MMU_START_CHECK` / `MMU_END` in file mode. Tests from the menu time themselves and count filament from the toolhead. Engine 0.4.2 passes test files in the slicer check. Tests unload Happy Hare at the end (its `unload_tool`).
 
+**0.4.2 (Macro) / 0.4.4 (Engine), 2026-12-11.** `START` / `STEP` for minimum layer time, overhang fan, PA smooth time, corner speed and ironing. Minimum layer time: `KIND=fast` (5 to 1 s, new test file), speeds now count corners, the Z move and retraction, that test and corner speed use `max_velocity` and the hotend's flow limit instead of a fixed 120 mm/s, bands the printer can't reach are left out, and "Never slow down (0)" is offered when the quickest band is 1.5 s or less. Engine: layer time tips know when slowing down is switched off in Orca, and warn from 0.5 s difference.
+
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph

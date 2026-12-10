@@ -33,6 +33,7 @@ TESTS = [
     ('JKS_bridge_speed', 'Bridging - speed', '_JKS_CAL_BRIDGE GO=1 KIND=speed START=10 STEP=10'),
     ('JKS_overhang_fan', 'Overhangs and fan', '_JKS_CAL_OVERHANG GO=1'),
     ('JKS_min_layer_time', 'Minimum layer time', '_JKS_CAL_MIN_LAYER GO=1'),
+    ('JKS_min_layer_time_fast', 'Minimum layer time, strong cooling (5 to 1 s)', '_JKS_CAL_MIN_LAYER GO=1 KIND=fast'),
     ('JKS_corner_speed', 'Corner speed (square corner velocity)', '_JKS_CAL_SCV GO=1'),
     ('JKS_size', 'Size and elephant foot', '_JKS_CAL_SIZE GO=1'),
     ('JKS_holes', 'Hole sizes', '_JKS_CAL_HOLES GO=1'),

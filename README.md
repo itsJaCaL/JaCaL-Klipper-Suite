@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.4.1 and JKS Engine 0.4.2, public beta.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.4.2 and JKS Engine 0.4.4, public beta.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -78,7 +78,7 @@ Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It u
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.4.1-macro ready - ...`.
+5. Restart Klipper. The console should say `JKS 0.4.2-macro ready - ...`.
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -148,6 +148,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |
 | `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
 | `_JKS_CAL_TEMP` / `_JKS_CAL_PA` / `_JKS_CAL_FLOW` / `_JKS_CAL_RETRACT` / `_JKS_CAL_MAX_FLOW` | Material tests. Finer passes: `_JKS_CAL_PA GO=1 START=0.02 STEP=0.002`, `_JKS_CAL_FLOW GO=1 CENTER=0.95 STEP=0.02` |
+| `_JKS_CAL_MIN_LAYER` / `_JKS_CAL_OVERHANG` / `_JKS_CAL_PA_SMOOTH` / `_JKS_CAL_SCV` / `_JKS_CAL_IRONING` | More tests, with your own numbers if you like: `GO=1 START=4 STEP=-0.5`. Overhang fan and ironing are in %. `_JKS_CAL_MIN_LAYER GO=1 KIND=fast` goes from 5 seconds a layer down to 1, for strong cooling |
 | `_JKS_CAL_EXTRUDER LEFT=20` / `_JKS_CAL_SKEW AC= BD= AD=` | Type your measurements in after those tests |
 | `_JKS_SAVE_CALIBRATION KEY=pa VALUE=0.04` | Saved per material (`pa`, `flow`, `temp`, `retract`, `max_flow`, `bridge_flow`, `bridge_speed`, `retract_speed`, `pa_smooth`, `overhang_fan`, `min_layer_time`, `shrink`, `elephant_foot`, `hole_comp`, `ironing_flow`, `diameter`, `soak`). PA, smooth time, flow and soak are applied at every print start, retraction length and speed too with `[firmware_retraction]` |
 | `JKS_PARK` / `_JKS_PARK_MENU` / `_JKS_CLEAN_NOZZLE` / `_JKS_EXERCISE_AXES` | Motion helpers. `_JKS_PARK_MENU` changes where it parks |

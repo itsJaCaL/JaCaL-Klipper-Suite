@@ -118,6 +118,12 @@ cfg2.update({'enable_pressure_advance': '0', 'use_firmware_retraction': '1'})
 t3 = E.calibration_tips(cfg2, sv2)
 check(not any('pressure advance' in x or 'Retraction' in x for x in t3), 'slicer PA off / firmware retraction: no tip')
 
+# layer time 0 = never slow down
+lt = {'filament_type': 'PLA', 'slow_down_layer_time': '8', 'slow_down_for_layer_cooling': '0'}
+check(E.calibration_tips(lt, {'jks_cal_pla_min_layer_time': 0.0}) == [], 'slowing down off, test picked 0: no tip')
+check(E.calibration_tips(dict(lt, slow_down_for_layer_cooling='1'), {'jks_cal_pla_min_layer_time': 0.0}) != [], 'slowing down on, test picked 0: tip')
+check(E.calibration_tips(lt, {'jks_cal_pla_min_layer_time': 6.0}) != [], 'slowing down off, test picked 6: tip')
+
 # a JKS test file: no slicer, JKS draws it
 tf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'test_files', 'JKS_first_layer.gcode'), encoding='utf-8').read()
 r = E.read_slicer(tf[:4000], tf[-4000:], CMDS, SECS, False)

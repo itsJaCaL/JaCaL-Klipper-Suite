@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.3'
+VERSION = '0.4.4'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -313,7 +313,7 @@ CAL_TIPS = [
     ('hole_comp', ['xy_hole_compensation'], 0.03, False, 'X-Y hole compensation', ' mm'),
     ('ironing_flow', ['ironing_flow', 'ironing_flowrate'], 2, True, 'Ironing flow', '%'),
     ('overhang_fan', ['overhang_fan_speed'], 5, False, 'Overhang fan speed', '%'),
-    ('min_layer_time', ['slow_down_layer_time', 'slowdown_below_layer_time'], 1, False, 'Layer time (slow down)', ' s'),
+    ('min_layer_time', ['slow_down_layer_time', 'slowdown_below_layer_time'], 0.5, False, 'Layer time (slow down)', ' s'),
     ('diameter', ['filament_diameter'], 0.01, False, 'Filament diameter', ' mm'),
 ]
 
@@ -342,6 +342,8 @@ def calibration_tips(cfg, saved):
             if n in cfg:
                 have = num(cfg[n], pct)
                 break
+        if key == 'min_layer_time' and str(cfg.get('slow_down_for_layer_cooling', '1')).split(',')[0].strip() == '0':
+            have = 0.0         # slowing down is switched off
         if have is None or want is None or abs(have - float(want)) <= tol + 1e-9:
             continue
         tips.append('%s is %g%s in this file, but your JKS test for %s picked %g%s.'
