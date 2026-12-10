@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -478,6 +478,7 @@ class PrinterSession:
         self.http = 'http://%s:%d' % (host, self.port)
         self.features = list(FEATURES)
         self.spoolman = False
+        self.has_mmu = False
         self.spool = None              # the active spool, as Spoolman gives it
         self.print_state = ''
         self.filename = ''
@@ -643,6 +644,7 @@ class PrinterSession:
         low = [o.lower() for o in objs]
         self.has_jks = 'gcode_macro _jks_hw' in low
         self.has_hello = 'gcode_macro _jks_engine_hello' in low   # JKS 0.3+
+        self.has_mmu = 'mmu' in low      # Happy Hare sets and clears the spool on every gate change
         try:   # [respond] has no status object, so look in the config
             q = await self.call('printer.objects.query', {'objects': {'configfile': ['config']}})
             self.sections = set(k.lower() for k in q['status']['configfile']['config'])
@@ -919,7 +921,7 @@ class PrinterSession:
         sp = self.spool
         if not sp:
             await self.gcode('_JKS_ENGINE_SPOOL ID=0')
-            if announce:
+            if announce and not self.has_mmu:   # an MMU unload clears it, nothing to report
                 await self.say('no Spoolman spool is set as active.')
             return
         f = sp.get('filament') or {}

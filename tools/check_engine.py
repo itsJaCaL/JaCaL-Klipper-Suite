@@ -118,5 +118,32 @@ cfg2.update({'enable_pressure_advance': '0', 'use_firmware_retraction': '1'})
 t3 = E.calibration_tips(cfg2, sv2)
 check(not any('pressure advance' in x or 'Retraction' in x for x in t3), 'slicer PA off / firmware retraction: no tip')
 
+# a cleared spool: said without an MMU, quiet when Happy Hare clears it on unload
+import asyncio  # noqa: E402
+
+
+def spool_cleared(has_mmu):
+    ps = E.PrinterSession('t', 'localhost')
+    ps.has_hello, ps.has_mmu, said, sent = True, has_mmu, [], []
+
+    async def call(method, params=None, timeout=30):
+        return {'spool_id': None}
+
+    async def say(msg):
+        said.append(msg)
+
+    async def gcode(script, timeout=60):
+        sent.append(script)
+    ps.call, ps.say, ps.gcode = call, say, gcode
+    asyncio.run(ps.load_active_spool(announce=True))
+    return said, sent
+
+
+said, sent = spool_cleared(False)
+check(any('no Spoolman spool' in m for m in said), 'cleared spool, no MMU: says so (%r)' % said)
+said, sent = spool_cleared(True)
+check(not said, 'cleared spool by an MMU unload: quiet (%r)' % said)
+check(sent == ['_JKS_ENGINE_SPOOL ID=0'], 'cleared spool by an MMU unload: JKS still told (%r)' % sent)
+
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)
