@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.1'
+VERSION = '0.4.2'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -369,6 +369,10 @@ def read_slicer(head, tail, commands, sections, aliases):
     commands: G-code commands the printer knows (upper case). sections: printer.cfg section
     names (lower case). aliases: the JKS print aliases (START_PRINT, PRINT_END...) are on.
     Returns {'slicer', 'start', 'bad': [...], 'tips': [...], 'ok'}."""
+    for cmd, line in gcode_lines(head):     # a JKS test file: JKS draws it, no slicer involved
+        if cmd.startswith('_JKS_CAL_') and re.search(r'\bFILE=1\b', line, re.I):
+            return {'slicer': 'JKS test', 'start': line, 'bad': [], 'tips': [], 'ok': True}
+        break
     cfg = slicer_settings(tail)
     boxes = {}
     for key, label, names in SLICER_BOXES:

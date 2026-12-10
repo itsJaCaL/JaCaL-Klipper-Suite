@@ -118,6 +118,11 @@ cfg2.update({'enable_pressure_advance': '0', 'use_firmware_retraction': '1'})
 t3 = E.calibration_tips(cfg2, sv2)
 check(not any('pressure advance' in x or 'Retraction' in x for x in t3), 'slicer PA off / firmware retraction: no tip')
 
+# a JKS test file: no slicer, JKS draws it
+tf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'test_files', 'JKS_first_layer.gcode'), encoding='utf-8').read()
+r = E.read_slicer(tf[:4000], tf[-4000:], CMDS, SECS, False)
+check(r['ok'] and r['slicer'] == 'JKS test' and not r['bad'], 'JKS test file passes: %r' % r)
+
 # a cleared spool: said without an MMU, quiet when Happy Hare clears it on unload
 import asyncio  # noqa: E402
 

@@ -7,6 +7,7 @@
 # What it does:
 #   - fills your config folder's jks/ with links to this git clone, so updates land
 #     straight in Klipper (an old jks/ folder you uploaded by hand is kept as jks.old-DATE)
+#   - links gcodes/JKS_tests to the clone's test_files (every Calibrate test as a G-code file)
 #   - copies jks_user/ into your config folder if you don't have one yet (it is yours:
 #     updates never touch it)
 #   - adds [update_manager jks] to moonraker.conf: Mainsail / Fluidd then show JKS in
@@ -43,6 +44,16 @@ for item in "$HERE/jks"/*; do
     ln -sfn "$item" "$CONF/jks/$(basename "$item")"
 done
 say "config/jks now links to $HERE/jks (run this again if an update adds a new folder there)."
+
+# ---- test files: gcodes/JKS_tests -> this clone's test_files (each Calibrate test as a G-code file)
+if [ -d "$DATA/gcodes" ]; then
+    if [ -e "$DATA/gcodes/JKS_tests" ] && [ ! -L "$DATA/gcodes/JKS_tests" ]; then
+        warn "gcodes/JKS_tests is a real folder - left it alone, so the test files are not linked."
+    else
+        ln -sfn "$HERE/test_files" "$DATA/gcodes/JKS_tests"
+        say "the Calibrate tests are also G-code files now, in the JKS_tests folder of your G-code files."
+    fi
+fi
 
 # ---- jks_user/ (yours, never overwritten)
 if [ -e "$CONF/jks_user" ]; then

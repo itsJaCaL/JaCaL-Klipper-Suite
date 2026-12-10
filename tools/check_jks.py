@@ -131,7 +131,7 @@ _JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CA
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
-MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
+MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
 MMU_CALIBRATE_GATES MMU_CALIBRATE_TOOLHEAD MMU_TEST_CONFIG
@@ -363,7 +363,7 @@ def printer_base(settings, size=(300, 300, 300), delta=False):
     p = {
         'configfile': {'settings': settings},
         'toolhead': {'axis_minimum': amin, 'axis_maximum': amax, 'homed_axes': '', 'max_velocity': 300.0, 'max_accel': 3000.0,
-                     'extruder': 'extruder', 'position': {'x': 0, 'y': 0, 'z': 0}},
+                     'extruder': 'extruder', 'position': {'x': 0, 'y': 0, 'z': 0, 'e': 0.0}, 'estimated_print_time': 1000.0},
         'gcode_move': {'speed_factor': 1.0, 'gcode_position': {'x': 10, 'y': 10, 'z': 0.6}, 'homing_origin': {'x': 0.0, 'y': 0.0, 'z': 0.0}},
         'extruder': {'temperature': 24.0, 'target': 0.0, 'can_extrude': False},
         'heater_bed': {'temperature': 24.0, 'target': 0.0},
@@ -666,6 +666,19 @@ def scenario_happy_hare(macros, delayed):
     sim.step('_JKS_CAL_END')
     if sim.saw('MMU_UNLOAD'):
         err('[HH] unloaded after a test with unload_tool False')
+    # a test run from its file: Happy Hare's own print start and end, like a sliced print
+    p['gcode_macro _JKS_CAL']['file'] = True
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_END')
+    sim.require('MMU_END', 'HH print end after a test file')
+    if sim.saw('MMU_UNLOAD'):
+        err('[HH] a test file should leave the unload to MMU_END')
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_FIRST_LAYER GO=1 FILE=1')
+    sim.require('MMU_START_SETUP INITIAL_TOOL=', 'HH print setup from a test file')
+    sim.require('MMU_START_CHECK', 'HH gate check from a test file')
+    p['print_stats']['state'] = 'standby'
 
 
 def scenario_cooldown(macros, delayed):
@@ -1582,7 +1595,7 @@ def scenario_cal_more(macros, delayed):
         sim.step(cmd)
         sim.require('drawing the %s test' % test, '%s goes through print start' % test)
         g, x0, x1, y0, y1, z = drawn(sim)
-        print('  %s: %.2f g, X %.1f-%.1f, Y %.1f-%.1f, top %.2f mm' % (test, g, x0, x1, y0, y1, z))
+        print('  %s: %.2f g, X %.1f-%.1f, Y %.1f-%.1f, top %.2f mm, %d steps' % (test, g, x0, x1, y0, y1, z, p['gcode_macro _JKS_CAL']['steps']))
         if not g_lo <= g <= g_hi:
             err('[Cal more] %s used %.2f g, expected %s-%s' % (test, g, g_lo, g_hi))
         if not z_lo <= z <= z_hi:
@@ -1633,10 +1646,36 @@ def scenario_cal_more(macros, delayed):
     p['gcode_move']['homing_origin'] = {'x': 0.0, 'y': 0.0, 'z': -0.04}
     p['print_stats']['print_duration'] = 0.0
     printed('_JKS_CAL_FIRST_LAYER GO=1', 'first_layer', 0.5, 3, 0.15, 0.65, ['Save my babystep (-0.040 mm)', 'Looks right - mark done'])
-    sim.require('JKS: done - parked', 'a test (no file) ends without 0m 0s')
+    sim.require('JKS: test done in 0m 1s', 'a test (no file) times itself')
     g, x0, x1, y0, y1, z = drawn(sim)
     if x0 > 20 or x1 < 280 or y0 > 20 or y1 < 280:
         err('[Cal more] first layer patches should reach the corners: X %.1f-%.1f Y %.1f-%.1f' % (x0, x1, y0, y1))
+    # the same test from its file: one part per line, Klipper times it, no background tick
+    def file_run(name):
+        p['print_stats']['state'], p['print_stats']['print_duration'] = 'printing', 0.0
+        sim.out.clear(); sim.log.clear()
+        for raw in open(os.path.join(ROOT, 'test_files', name + '.gcode'), encoding='utf-8'):
+            line = raw.split(';', 1)[0].strip()
+            if line.startswith('_JKS_CAL_FILE_END'):
+                p['print_stats']['print_duration'], p['print_stats']['filament_used'] = 600.0, 1200.0
+            if line:
+                sim.step(line)
+        p['print_stats']['state'] = 'standby'
+        return drawn(sim)
+    g_macro = drawn(sim)[0]
+    g_file = file_run('JKS_first_layer')[0]
+    if abs(g_file - g_macro) > 0.01:
+        err('[Cal more] first layer from its file drew %.2f g, from the menu %.2f g' % (g_file, g_macro))
+    sim.require('drawing the test from its file', 'file test says so')
+    if any('_JKS_CAL_TICK DURATION=0.1' in l for l in sim.log):
+        err('[Cal more] a test file started the background tick too')
+    sim.require('JKS: print done in 10m 0s, 1.20 m of filament', 'file test ends with the file time and filament')
+    sim.require('Looks right - mark done', 'file test still asks for the result')
+    if p['gcode_macro _JKS_CAL']['file']:
+        err('[Cal more] file mode left on after the test')
+    g_file = file_run('JKS_pressure_advance_tower_direct')[0]
+    if not 2 <= g_file <= 12:
+        err('[Cal more] PA tower from its file drew %.2f g' % g_file)
     sim.step('_JKS_CAL_PICK KEY=first_layer VALUE=1 MATERIAL=PLA')
     printed('_JKS_CAL_TOOLS GO=1', 'tools', 0.05, 1, 0.15, 0.65, ['Which pair lines up? (X)', 'Line 11'])
     sim.require('SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=', 'T1 heats while T0 prints')
@@ -2053,7 +2092,7 @@ def scenario_extras(macros, delayed):
     if sim.saw('LABEL="Here'):
         err('[Extras] Here offered before homing')
     p['toolhead']['homed_axes'] = 'xyz'
-    p['toolhead']['position'] = {'x': 12.0, 'y': 200.0, 'z': 30.0}
+    p['toolhead']['position'] = {'x': 12.0, 'y': 200.0, 'z': 30.0, 'e': 0.0}
     sim.step('_JKS_PARK_SET FOR=end POS=here')
     if sv.get('jks_end_park') != 'saved' or sv.get('jks_end_park_xy') != [12.0, 200.0]:
         err('[Extras] end park not saved: %s' % sv)
@@ -2466,7 +2505,7 @@ def scenario_slicer(macros, delayed):
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_SLICER_CHECK')
     sim.require('Slicer check - JKS Engine', 'tease without Engine')
-    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.1 FEATURES=typo,crash,slicer')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.2 FEATURES=typo,crash,slicer')
     sim.log.clear()
     sim.step('_JKS_SLICER_CHECK')
     if not sim.saw("'action': 'slicer_check'"):
@@ -2539,6 +2578,9 @@ def main():
     m2, d2 = build(load(user))
     crossref(m2, d2)
     print('Loaded %d macros, %d delayed_gcode.' % (len(macros), len(delayed)))
+    import subprocess
+    if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
+        err('test_files/ is out of date')
     for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:

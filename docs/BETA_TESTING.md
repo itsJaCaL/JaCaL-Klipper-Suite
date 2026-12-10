@@ -61,6 +61,7 @@ Anything you'd normally do. The things I most want real-world reports on:
 - the setup wizard (`JKS_SETUP`)
 - pause, filament change and resume
 - the calibrations in **JKS → Calibrate**, especially 16 and 17 (new in 0.4.0)
+- the same tests as G-code files, from the `JKS_tests` folder in your G-code files
 - purge modes: `purge_mode: 'line'`, `'flush'` or `'both'`
 - Engine: Spoolman checks, the slicer check, a crash explanation if Klipper ever stops
 
