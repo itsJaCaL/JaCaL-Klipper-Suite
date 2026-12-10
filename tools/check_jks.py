@@ -476,8 +476,11 @@ def scenario_chris(macros, delayed):
     if p['pause_resume']['is_paused']:
         err('[Chris] still paused after resume')
     sim.step('_JKS_AUTO_POWER_OFF')
+    p['print_stats']['print_duration'] = 591.4
+    p['print_stats']['filament_used'] = 1096.8
     sim.step('_JKS_PRINT_END')
     sim.require('UPDATE_DELAYED_GCODE ID=_JKS_SCRUB_OFF DURATION=600', 'post-print scrub')
+    sim.require('JKS: print done in 9m 51s, 1.10 m of filament - parked', 'print done line')
     p['print_stats']['state'] = 'complete'
     sim.fire('_JKS_POWER_WATCH')     # still scrubbing -> reschedules
     sim.fire('_JKS_SCRUB_OFF')
