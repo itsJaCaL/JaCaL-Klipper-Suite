@@ -5,8 +5,8 @@
 #   ~/JaCaL-Klipper-Suite/install.sh
 #
 # What it does:
-#   - links your config folder's jks/ to this git clone, so updates land straight in
-#     Klipper (an old jks/ folder you uploaded by hand is kept as jks.old-DATE)
+#   - fills your config folder's jks/ with links to this git clone, so updates land
+#     straight in Klipper (an old jks/ folder you uploaded by hand is kept as jks.old-DATE)
 #   - copies jks_user/ into your config folder if you don't have one yet (it is yours:
 #     updates never touch it)
 #   - adds [update_manager jks] to moonraker.conf: Mainsail / Fluidd then show JKS in
@@ -27,22 +27,22 @@ die()  { printf '\033[1;31mJKS:\033[0m %s\n' "$*"; exit 1; }
 [ -f "$HERE/jks/jks_loader.cfg" ] || die "run this from the JaCaL-Klipper-Suite git clone."
 
 # ---- jks/ -> this clone
+# config/jks is a real folder holding one link per item in the clone's jks/.
+# (A single link for the whole folder would make the loader's
+# [include ../jks_user/...] land in the clone instead of your config folder.)
 if [ -L "$CONF/jks" ]; then
-    if [ "$(readlink -f "$CONF/jks")" = "$(readlink -f "$HERE/jks")" ]; then
-        say "config/jks already points at $HERE/jks."
-    else
-        ln -sfn "$HERE/jks" "$CONF/jks"
-        say "config/jks now points at $HERE/jks."
-    fi
-else
-    if [ -e "$CONF/jks" ]; then
-        OLD="$CONF/jks.old-$(date +%Y%m%d-%H%M%S)"
-        mv "$CONF/jks" "$OLD"
-        say "kept your old jks folder as $(basename "$OLD")."
-    fi
-    ln -s "$HERE/jks" "$CONF/jks"
-    say "config/jks now points at $HERE/jks."
+    rm "$CONF/jks"
+elif [ -d "$CONF/jks" ] && [ -n "$(find "$CONF/jks" -mindepth 1 -maxdepth 1 ! -type l)" ]; then
+    OLD="$CONF/jks.old-$(date +%Y%m%d-%H%M%S)"
+    mv "$CONF/jks" "$OLD"
+    say "kept your old jks folder as $(basename "$OLD")."
 fi
+mkdir -p "$CONF/jks"
+find "$CONF/jks" -mindepth 1 -maxdepth 1 -type l ! -exec test -e {} \; -delete
+for item in "$HERE/jks"/*; do
+    ln -sfn "$item" "$CONF/jks/$(basename "$item")"
+done
+say "config/jks now links to $HERE/jks (run this again if an update adds a new folder there)."
 
 # ---- jks_user/ (yours, never overwritten)
 if [ -e "$CONF/jks_user" ]; then

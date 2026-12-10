@@ -130,7 +130,7 @@ fi
 MC="$DATA/config/moonraker.conf"
 if [ -d "$REPO/.git" ] && [ -f "$MC" ]; then
     SERVICES="$SERVICE"
-    if [ -L "$DATA/config/jks" ] && [ "$(readlink -f "$DATA/config/jks")" = "$(readlink -f "$REPO/jks")" ]; then
+    if [ "$(readlink -f "$DATA/config/jks/jks_loader.cfg")" = "$(readlink -f "$REPO/jks/jks_loader.cfg")" ]; then
         SERVICES="klipper $SERVICE"
     fi
     "$PY" "$REPO/tools/jks_update_entry.py" "$MC" "$REPO" $SERVICES
