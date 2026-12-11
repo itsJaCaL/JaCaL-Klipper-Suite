@@ -2154,6 +2154,114 @@ def scenario_swaps(macros, delayed):
         err('[swaps] no probe: %s' % sv['jks_swap']['todo'])
 
 
+def scenario_flow_guard(macros, delayed):
+    """Flow guard: off by default, right speed, and the limit is given back however the print ends."""
+    p = printer_base({'printer': {'kinematics': 'cartesian', 'max_velocity': 300.0}, 'extruder': {'nozzle_diameter': 0.4},
+                      'save_variables': {}, 'pause_resume': {}})
+    sim = Sim(macros, delayed, p, 'Flow guard')
+    sv, cfg, ps = p['save_variables']['variables'], p['gcode_macro _JKS_SETTINGS'], p['print_stats']
+    lim = p['gcode_macro _JKS_FLOW_LIMIT']
+    sv.clear()
+    sim.step('_JKS_DETECT')
+    start = '_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 LAYER_HEIGHT=0.2 LINE_WIDTH=0.45'
+
+    def run(line=start):
+        ps['state'] = 'printing'
+        sim.log.clear()
+        sim.out.clear()
+        sim.step(line)
+    sv['jks_cal_pla_max_flow'] = 12.0
+    run()
+    if sim.saw('SET_VELOCITY_LIMIT VELOCITY') or lim['on']:
+        err('[flow guard] limits speed while it is off')
+    cfg['flow_guard'] = True
+    run()                                       # 12 / (0.2 * (0.45 - 0.04292)) = 147.4
+    if not sim.saw('SET_VELOCITY_LIMIT VELOCITY=147') or not lim['on']:
+        err('[flow guard] wrong limit: %s' % [x for x in sim.log if 'VELOCITY' in x])
+    sim.log.clear()
+    sim.step('_JKS_PRINT_END')
+    if not sim.saw('SET_VELOCITY_LIMIT VELOCITY=300.0') or lim['on']:
+        err('[flow guard] print end did not give the limit back')
+    sv['jks_nozzle_max_flow'] = 8.0             # the lower of the two
+    run()
+    if not sim.saw('SET_VELOCITY_LIMIT VELOCITY=98'):
+        err('[flow guard] the lower nozzle limit was not used')
+    ps['state'] = 'cancelled'                   # cancelled without JKS
+    sim.log.clear()
+    sim.fire('_JKS_WEAR_TICK')
+    if lim['on'] or not sim.saw('SET_VELOCITY_LIMIT VELOCITY=300.0'):
+        err('[flow guard] a cancel outside JKS left the limit on')
+    run()
+    sim.step('JKS_CANCEL_PRINT')
+    if lim['on']:
+        err('[flow guard] cancel left the limit on')
+    run(start.replace(' LAYER_HEIGHT=0.2', ''))
+    sim.require('no usable LAYER_HEIGHT', 'no layer height: no limit')
+    sv.pop('jks_cal_pla_max_flow')
+    sv['jks_nozzle_max_flow'] = 0
+    run()
+    sim.require('no max flow saved for PLA', 'nothing saved: says so')
+    if lim['on']:
+        err('[flow guard] limited without a number')
+    ps['state'] = 'standby'
+    sim.step('_JKS_FLOW_GUARD')
+    sim.require('Flow guard: on', 'popup')
+
+
+# Bed temperature and heater power every 10 s, from the moment M190 would let
+# go (real soak tests, 11 Dec 2026). Z had settled 107 s in on Chris, 45 s on Larry.
+SOAK_CHRIS = [(60.81, 0.134), (60.64, 0.203), (60.58, 0.14), (60.44, 0.16), (60.32, 0.246), (60.23, 0.246), (60.14, 0.193), (60.1, 0.282), (60.06, 0.216), (60.02, 0.242), (59.99, 0.192), (59.99, 0.221), (59.98, 0.188), (59.98, 0.166), (59.98, 0.204), (59.98, 0.251), (59.99, 0.231), (60.0, 0.256), (60.01, 0.187), (60.02, 0.196), (60.05, 0.18), (60.05, 0.155), (60.06, 0.183), (60.06, 0.151), (60.06, 0.213), (60.06, 0.109), (60.05, 0.194), (60.05, 0.176), (60.03, 0.134)]
+SOAK_LARRY = [(60.86, 0.0), (60.74, 0.129), (60.63, 0.039), (60.54, 0.111), (60.46, 0.146), (60.42, 0.127), (60.34, 0.101), (60.29, 0.145), (60.23, 0.183), (60.17, 0.253), (60.14, 0.214), (60.12, 0.095), (60.1, 0.014), (60.06, 0.17), (60.07, 0.096), (60.05, 0.048), (60.02, 0.041), (60.03, 0.109), (60.02, 0.164), (60.01, 0.14), (60.0, 0.085), (60.0, 0.107), (60.0, 0.038)]
+
+
+def scenario_smart_soak(macros, delayed):
+    """Smart soak against real bed power, plus when it must not run or must give up."""
+    def begin(control='pid', smart=True, extra='', **sv):
+        p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
+                          'heater_bed': {'control': control}, 'save_variables': {}, 'pause_resume': {}})
+        sim = Sim(macros, delayed, p, 'Smart soak')
+        p['print_stats']['state'] = 'standby'
+        p['save_variables']['variables'].clear()
+        p['save_variables']['variables'].update(sv)
+        sim.step('_JKS_DETECT')
+        p['gcode_macro _JKS_SETTINGS']['smart_soak'] = smart
+        p['print_stats']['state'] = 'printing'
+        sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4' + extra)
+        return p, sim, p['gcode_macro _JKS_STATE']
+
+    def feed(p, sim, st, data):
+        for i, (t, pw) in enumerate(data):
+            p['heater_bed'].update({'temperature': t, 'power': pw, 'target': 60.0})
+            sim.fire('_JKS_SOAK_TICK')
+            if st['stage'] != 'soak':
+                return (i + 1) * 10
+        return None
+    for name, data, z in (('Chris', SOAK_CHRIS, 107), ('Larry', SOAK_LARRY, 45)):
+        p, sim, st = begin(jks_cal_pla_soak=25.0)      # the measured time is not added on top
+        if st['stage'] != 'soak':
+            err('[smart soak] did not hold: %s' % st['stage'])
+        took = feed(p, sim, st, data)
+        if took is None or took < max(z, 180):
+            err('[smart soak] %s finished at %s s' % (name, took))
+        sim.require('bed power levelled off', name)
+    # your own time is still the least
+    p, sim, st = begin(extra=' SOAK=5')
+    if feed(p, sim, st, [(60.0, 0.15)] * 60) != 300:
+        err('[smart soak] SOAK=5 was cut short')
+    # power that keeps falling, then giving up
+    p, sim, st = begin()
+    took = feed(p, sim, st, [(60.0, max(0.0, 1.0 - 0.005 * i)) for i in range(200)])
+    if took != 1800:
+        err('[smart soak] should give up after 30 min: %s' % took)
+    sim.require('never levelled off', 'gave up')
+    # off, SOAK=0, or a bed that only switches on and off: the old way
+    for kw, want in (({'smart': False}, False), ({'extra': ' SOAK=0'}, False), ({'control': 'watermark'}, False),
+                     ({'control': 'watermark', 'jks_cal_pla_soak': 2.0}, True)):
+        p, sim, st = begin(**kw)
+        if st['job']['smart'] or (st['stage'] == 'soak') != want:
+            err('[smart soak] %s: smart %s, stage %s' % (kw, st['job']['smart'], st['stage']))
+
+
 def scenario_larry(macros, delayed):
     """Sonic Pad Ender 3 S1 Pro: cartesian, BLTouch, no pause_resume, no save_variables."""
     s = {
@@ -2868,7 +2976,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

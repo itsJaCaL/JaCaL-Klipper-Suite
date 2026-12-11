@@ -146,6 +146,8 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `JKS_COLD_PULL` | Guided nozzle cleaning |
 | `_JKS_SET_MATERIAL` / `_JKS_SET_NOZZLE` | Tell JKS what's loaded. `_JKS_SET_NOZZLE DIAMETER=0.4 TYPE=hardened_steel STYLE=cht` (optional `MAX_FLOW=25`) |
 | `_JKS_SWAP` | I changed something: pick the part (nozzle, hotend, extruder, probe, bed, surface, MMU, toolhead, belts, mainboard) and JKS lists what to test again, in order. `_JKS_SWAP_LIST` carries on |
+| Smart soak (Settings) | Waits at print start until the bed heater power levels off, instead of a fixed time (off by default, needs a PID bed) |
+| `_JKS_FLOW_GUARD` | Hold prints to the speed your max flow test allows (off by default, slows travel too) |
 | `_JKS_NOZZLE_WEAR` | Filament and hours on each nozzle. `RESET=1` when you fit a new one |
 | `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |
 | `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
@@ -176,7 +178,7 @@ jks/                     <- replaced by updates
   hardware/              <- auto-detection
   ui/                    <- popup builder, menu, settings, setup wizard, LEDs, Engine previews
   calibrations/          <- calibration wizards and test prints
-  maintenance/           <- build plates, diagnostics, nozzle wear, swaps
+  maintenance/           <- build plates, diagnostics, nozzle wear, swaps, flow guard
   profiles/              <- built-in materials
   aliases/               <- opt-in START_PRINT / PAUSE / LOAD_FILAMENT names, slicer G-codes, scaling
 test_files/              <- each Calibrate test as a G-code file (linked to gcodes/JKS_tests)

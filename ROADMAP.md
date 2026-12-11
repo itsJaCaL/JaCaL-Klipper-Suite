@@ -98,6 +98,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.6, I changed something (Macro):** `jks/maintenance/swaps.cfg`. Pick the swapped part: the steps it affects are taken out of `jks_cal_done` and kept in `jks_swap`, so a step is done as soon as its normal test ticks it. Plate Z offsets and soak times that no longer fit are put aside (Undo brings them back) and saved meshes are ignored until the mesh step is done. Print start stops only while a Z offset step is left. Engine marks the swap in the soak history.
 
+**0.4.7, flow guard and smart soak (Macro, both off by default):** `flow_guard` caps the speed for a print at max flow / line area and gives it back on end, cancel or the next start. `smart_soak` compares the bed power of the last 90 s with the 90 s before and starts when they are within 0.03. Checked against real Z readings on Chris (350 mm bed) and Larry at 60C; hotter beds still need a test.
+
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph

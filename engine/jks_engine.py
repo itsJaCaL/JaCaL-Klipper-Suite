@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.6'
+VERSION = '0.4.7'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak')   # their 'running' says a test is on
