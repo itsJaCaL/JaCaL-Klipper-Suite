@@ -1653,8 +1653,32 @@ def scenario_cal_more(macros, delayed):
     p['toolhead']['max_accel'] = acc0
     printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25, ['Band 6: 0.06 s'])
     sim.step('_JKS_CAL_PICK KEY=pa_smooth VALUE=0.03 MATERIAL=PLA')
-    printed('_JKS_CAL_SCV GO=1', 'scv', 2, 10, 27, 29, ['Band 7: 20 mm/s'])
-    sim.require('SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=20', 'top corner speed band')
+    printed('_JKS_CAL_SCV GO=1', 'scv', 5, 12, 34.9, 35.3, ['Dent 1 (5mm): 1 mm/s', 'Dent 3 (15mm): 5 mm/s', 'Dent 7 (35mm): 20 mm/s'])
+    sim.require('SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=20.00', 'top corner speed')
+    cm = p['gcode_macro _JKS_CAL']
+    pos, turns, scvs, retr = [0.0, 0.0, 0.0], [], [], 0
+    for l in sim.log:
+        if l.startswith('SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY='):
+            scvs.append(float(l.split('=')[1])); turns.append([])
+        elif l.startswith('G1 ') and turns:
+            b = dict((t[0], float(t[1:])) for t in l[3:].split() if t[0] in 'XYZEF')
+            new = [b.get('X', pos[0]), b.get('Y', pos[1]), b.get('Z', pos[2])]
+            turns[-1].append((pos, new, b.get('E', 0), b.get('F', 0)))
+            pos = new
+    turns = turns[:cm['steps']]
+    if len(turns) != 175 or any(y < x for x, y in zip(scvs, scvs[1:])) or max(y - x for x, y in zip(scvs, scvs[1:])) > 0.2:
+        err('[Cal more] corner speed should rise a little every turn: %d turns' % len(turns))
+    area = cm['w'] * cm['h'] / (3.14159 * 0.875 ** 2)
+    for i, t in enumerate(turns[2:-1], 2):
+        ln = [sum((q - r) ** 2 for q, r in zip(m[1], m[0])) ** 0.5 for m in t]
+        if any(m[2] <= 0 for m in t) or t[0][0] != turns[i - 1][-1][1]:
+            err('[Cal more] corner tower has a seam or a travel in turn %d' % i); break
+        if abs(t[-1][1][2] - cm['h'] * (i + 1)) > 0.001:
+            err('[Cal more] corner tower turn %d ends at Z %s' % (i, t[-1][1][2])); break
+        if abs(sum(m[2] for m in t) - sum(ln) * area) > 0.02:
+            err('[Cal more] corner tower turn %d pushes the wrong amount' % i); break
+        if sum(ln) / (t[0][3] / 60) < 3.99:
+            err('[Cal more] corner tower turn %d is under 4 s' % i); break
     sim.step('_JKS_CAL_PICK KEY=scv VALUE=8 MATERIAL=PLA')
     if sv.get('jks_scv') != 8.0:
         err('[Cal more] corner speed not saved: %s' % sv.get('jks_scv'))
@@ -1716,7 +1740,7 @@ def scenario_cal_more(macros, delayed):
     sim.step('_JKS_CAL_MIN_LAYER GO=1 START=0 STEP=0')
     sim.require('can not print a layer that fast', '0 seconds refused, not a crash')
     printed('_JKS_CAL_PA_SMOOTH GO=1 START=0.02 STEP=0.005', 'pa_smooth', 2, 10, 23, 25, ['Band 2: 0.025 s'])
-    printed('_JKS_CAL_SCV GO=1 START=4 STEP=1.5', 'scv', 2, 10, 27, 29, ['Band 2: 5.5 mm/s'])
+    printed('_JKS_CAL_SCV GO=1 START=4 STEP=1.5', 'scv', 5, 12, 34.9, 35.3, ['Dent 2 (10mm): 5.5 mm/s'])
     printed('_JKS_CAL_OVERHANG GO=1 START=50 STEP=-10', 'overhang', 0.5, 6, 23, 25, ['Band 6: 0% fan', 'Band 1: 50% fan'])
     printed('_JKS_CAL_IRONING GO=1 START=8 STEP=2', 'ironing', 1, 5, 0.5, 0.7, ['Square 5: 16%'])
     sim.step('_JKS_CAL_FORGET')

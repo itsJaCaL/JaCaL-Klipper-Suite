@@ -90,6 +90,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.3 (Macro), 2026-12-11.** The groove that marks each band on the test boxes is now only in the middle third of each side. It used to go right round, and the corners just above it curled, so band 1 always looked best. Pressure advance lines and smooth time run at `cal_accel` (5000 mm/s2, in the settings file) instead of `max_accel`: at 25000 the corners were over before pressure advance could act, and every value looked the same.
 
+**0.4.4 (Macro), 2026-12-11.** New corner speed test, using the method of OrcaSlicer's cornering test (credited in the README): an 80mm box with one spiral wall and 5 pointed teeth, corner speed rising every layer, a small dent in the side walls every 5mm to read the height. The old 30mm box printed a layer in 1.8 s and got worse going up even with the same corner speed in every band. Each turn now takes 4 s or more, at `cal_accel`. A check print with a 3 s pause after every layer confirmed it was heat. The smooth time box is now 50mm for the same reason.
+
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph
