@@ -41,13 +41,22 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   JKS test files (the Calibrate tests as G-code) pass without a slicer.
 - **Calibration results in the slicer.** Some results only the slicer can
   use (bridge flow and speed, shrinkage, elephant foot, hole compensation,
-  ironing flow, overhang fan, layer time, filament diameter, retraction speed).
+  ironing flow, overhang fan, layer time, filament diameter, retraction speed,
+  flow ratio, max volumetric speed, nozzle temperature).
   Engine compares each file with what your JKS tests saved for that material
   and says in the console when they differ. It also warns when the file turns
-  on its own pressure advance, which would replace the one JKS sets.
+  on its own pressure advance, which would replace the one JKS sets. Flow is
+  the odd one out: JKS applies your flow result itself, so the slicer's flow
+  ratio should stay at 1, and Engine says when the two would add up. Files that
+  Dynamic Flow Temp has edited skip the temperature check.
+- **Diagnostics file.** The Diagnostics button (`_JKS_EXPORT_DIAGNOSTICS`) also
+  saves a file in `diagnostics/` next to the crash notes: the JKS report,
+  versions, the last console lines and the end of klippy.log. Addresses, home
+  folder names, keys and passwords are taken out. The newest 10 are kept.
 - **Soak history.** For each print, Engine notes the bed and sensor temperatures,
   bed heater power, Z offset, mesh and how long each print start stage took, and
-  it keeps all the readings of the heat soak test. Nothing uses it yet: it is
+  it keeps all the readings of the heat soak test. Parts you swap (I changed
+  something, in the JKS menu) are marked, so old and new beds don't get mixed. Nothing uses it yet: it is
   what Engine will learn heat soak times from. It stays on the machine Engine
   runs on, in `soak/<printer>.jsonl` next to the crash notes, about 2 MB at most.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine` and its version).

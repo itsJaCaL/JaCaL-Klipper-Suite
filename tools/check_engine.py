@@ -124,6 +124,30 @@ check(E.calibration_tips(lt, {'jks_cal_pla_min_layer_time': 0.0}) == [], 'slowin
 check(E.calibration_tips(dict(lt, slow_down_for_layer_cooling='1'), {'jks_cal_pla_min_layer_time': 0.0}) != [], 'slowing down on, test picked 0: tip')
 check(E.calibration_tips(lt, {'jks_cal_pla_min_layer_time': 6.0}) != [], 'slowing down off, test picked 6: tip')
 
+# flow ratio, max flow, temperature
+fc = {'filament_type': 'PLA;PETG', 'filament_flow_ratio': '0.95,1', 'print_flow_ratio': '1',
+      'filament_max_volumetric_speed': '20,8', 'nozzle_temperature': '220,240'}
+fs = {'jks_cal_pla_flow': 0.9, 'jks_cal_pla_max_flow': 14.0, 'jks_cal_pla_temp': 210.0,
+      'jks_cal_petg_flow': 0.97, 'jks_cal_petg_max_flow': 10.0, 'jks_cal_petg_temp': 238.0}
+t = E.calibration_tips(fc, fs)
+check(len(t) == 3 and '85.5%' in t[0] and 'about 12' in t[1] and '220C' in t[2], 'flow, max flow, temperature tips: %r' % t)
+check(E.calibration_tips(fc, fs, tool=1) == [], 'second tool matches: no tips')
+check(len(E.calibration_tips(fc, fs, check_temp=False)) == 2, 'no temperature tip when told not to')
+check(E.calibration_tips(fc, {}) == [], 'nothing saved: no tips')
+t = E.calibration_tips(dict(fc, filament_max_volumetric_speed='0'), {'jks_nozzle_max_flow': 12.0, 'jks_cal_pla_max_flow': 14.0})
+check(len(t) == 1 and 'is off' in t[0] and 'nozzle is 12' in t[0], 'no limit in the slicer, nozzle limit lower: %r' % t)
+check(len(E.calibration_tips({'filament_type': 'PLA', 'extrusion_multiplier': '0.95', 'temperature': '220'}, fs)) == 2, 'PrusaSlicer names')
+check(E.first_tool(HEAD_OK.replace('BED_TEMP=60', 'INITIAL_TOOL=3 BED_TEMP=60')) == 3 and E.first_tool(HEAD_OK) == 0, 'first tool')
+
+# diagnostics file
+secret = ('host 192.168.1.20 at aa:bb:cc:dd:ee:ff, /home/fred/klipper, me@example.com\n'
+          'api_key: abc123\n{"token": "xyz789"}\nKlipper v0.13.0-827 on 127.0.0.1, extruder: 210.5')
+r = E.redact(secret)
+check(not any(x in r for x in ('192.168', 'aa:bb', 'fred', 'me@example', 'abc123', 'xyz789')), 'private details taken out: %r' % r)
+check('v0.13.0-827' in r and '127.0.0.1' in r and '210.5' in r and '/klipper' in r, 'the rest stays: %r' % r)
+check(E.last_macro_report(['// ==== JKS diagnostics - a\n// x = 1\n// ==== end of JKS diagnostics ====', 'other'])
+      == '==== JKS diagnostics - a\nx = 1\n==== end of JKS diagnostics ====', 'macro report found')
+
 # a JKS test file: no slicer, JKS draws it
 tf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'test_files', 'JKS_first_layer.gcode'), encoding='utf-8').read()
 r = E.read_slicer(tf[:4000], tf[-4000:], CMDS, SECS, False)
@@ -263,6 +287,10 @@ async def soak_print():
     check(a['cols'][-1] == 'temperature_sensor Chamber' and a['rows'][0][1:] == [60.012, 60.0, 0.25, -0.02, 31.5],
           'print readings: %r' % a['rows'])
     check(b['kind'] == 'soak_test' and b['zs'] == [0.0, 0.01], 'heat soak test record: %r' % b)
+    await ps.do_remote({'action': 'swap', 'args': {'what': 'bed'}})
+    await ps.do_remote({'action': 'swap', 'args': {'what': 'bed', 'undone': '1'}})
+    recs = [json.loads(x) for x in open(path, encoding='utf-8')]
+    check([(x['kind'], x.get('what')) for x in recs[2:]] == [('swap', 'bed'), ('swap_undone', 'bed')], 'swap marks: %r' % recs[2:])
     # Klipper crashes in a print: the record is kept, and nothing is left "busy"
     ps.on_crash = quiet
     await note({'print_stats': {'state': 'printing', 'filename': 'b.gcode'}, 'gcode_macro _JKS_CAL': {'running': True}})
@@ -276,6 +304,33 @@ async def soak_print():
     if ps.job_task:
         ps.job_task.cancel()
 asyncio.run(soak_print())
+
+
+async def diag_file():
+    d = tempfile.mkdtemp()
+    ps = E.PrinterSession('t', 'localhost', data_dir=d)
+    said = []
+
+    async def call(method, params=None, timeout=30):
+        if method == 'server.gcode_store':
+            return {'gcode_store': [{'message': '// ==== JKS diagnostics\n// ==== end of JKS diagnostics ===='}, {'message': 'G28'}]}
+        raise RuntimeError('gone')
+
+    async def say(msg):
+        said.append(msg)
+
+    async def tail(size=0):
+        return 'Start printer at now\nError: bad thing at /home/fred/x\n'
+    ps.call, ps.say, ps.log_tail = call, say, tail
+    path = await ps.diagnostics()
+    text = open(path, encoding='utf-8').read()
+    check('==== JKS diagnostics' in text and 'G28' in text and 'Error: bad thing at /home/(user)/x' in text, 'diagnostics file: %r' % text)
+    check('saved t-' in said[0], 'says where the file is: %r' % said)
+    for i in range(12):
+        open(os.path.join(d, 'diagnostics', 'a%02d.txt' % i), 'w').close()
+    E.keep_newest(os.path.join(d, 'diagnostics'))
+    check(len(os.listdir(os.path.join(d, 'diagnostics'))) == 10, 'keeps 10 files')
+asyncio.run(diag_file())
 
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)

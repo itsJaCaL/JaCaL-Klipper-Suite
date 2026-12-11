@@ -94,13 +94,17 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.5 (Macro and Engine), 2026-12-11.** Groundwork for the rest of the Engine list. Calibration results are always saved by Macro first, and Engine only gets a copy (before, an Engine with the `calibration` feature would have replaced Macro's save). An updated Engine waits for JKS tests and for anything else Klipper is running, not just prints, before it restarts itself. Soak history: one line per print (temperatures, bed power, Z offset, mesh, stage times) and per heat soak test in `soak/<printer>.jsonl`. A normal print doesn't probe twice, so it has no real Z drift: only the heat soak test measures that.
 
+**0.4.6 (Macro and Engine), 2026-12-11.** File checks for flow ratio (warns when the slicer's ratio and JKS's saved flow would multiply), max volumetric speed and nozzle temperature (not on Dynamic Flow Temp files, and not at print start, where Macro says it). On a multi-tool file the first tool's filament is checked. `_JKS_EXPORT_DIAGNOSTICS` also saves a file through Engine. Nozzle wear is a Macro feature now: metres and hours per nozzle, saved when a print ends however it ended, with a reset for a new nozzle.
+
+**0.4.6, I changed something (Macro):** `jks/maintenance/swaps.cfg`. Pick the swapped part: the steps it affects are taken out of `jks_cal_done` and kept in `jks_swap`, so a step is done as soon as its normal test ticks it. Plate Z offsets and soak times that no longer fit are put aside (Undo brings them back) and saved meshes are ignored until the mesh step is done. Print start stops only while a Z offset step is left. Engine marks the swap in the soak history.
+
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph
 - Accelerometer shaper results in words: read the CSV, say which shaper and why
 - Max flow from the extruder or ERCF encoder: watch for slip while pushing faster, no listening needed
 - Heat-soak learning from past prints (bed/chamber/ambient against Z drift)
-- Slicer settings vs every saved result - bridging, shrinkage, elephant foot, holes, ironing, overhang fan, layer time, diameter, retraction speed and slicer PA done (0.3.3); flow ratio, max volumetric speed and temperature still to do
+- Slicer settings vs every saved result - bridging, shrinkage, elephant foot, holes, ironing, overhang fan, layer time, diameter, retraction speed and slicer PA done (0.3.3), flow ratio, max volumetric speed and temperature done (0.4.6)
 - Per-spool results in Spoolman (flow, PA, temperature per spool, not just per material)
 
 ## Later projects (after the list above)
@@ -113,7 +117,6 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 ## After that: Phase 4, Engine extras
 
 - Read calibration results automatically (ERCF encoder or extruder load for max flow), save per spool in Spoolman
-- Diagnostics written to a file you can download, with klippy.log excerpts
 
 ## Known limits (Macro)
 

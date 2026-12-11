@@ -32,8 +32,8 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.5'
-FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.4.6'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak')   # their 'running' says a test is on
 
@@ -319,16 +319,32 @@ CAL_TIPS = [
 ]
 
 
-def calibration_tips(cfg, saved):
+def for_tool(value, tool):
+    """One filament's value from a slicer list (1.2,1.3 or PLA;PETG). A single value is for all."""
+    vals = str(value).replace(';', ',').split(',')
+    return vals[tool if tool < len(vals) else 0].strip()
+
+
+def first_tool(head):
+    """INITIAL_TOOL from the start line: whose filament settings count."""
+    for cmd, line in gcode_lines(head):
+        if 'PRINT_START' in cmd or cmd == 'START_PRINT':
+            t = gcode_params(line).get('INITIAL_TOOL', '')
+            return int(t) if t.isdigit() else 0
+    return 0
+
+
+def calibration_tips(cfg, saved, tool=0, check_temp=True):
     """Compare the file's slicer settings with the JKS calibration results saved for its
-    material (save_variables). Only what the slicer must set itself, like bridging."""
-    mat = (cfg.get('filament_type') or '').split(';')[0].split(',')[0].strip().upper()
+    material (save_variables). tool: the first filament the print uses. check_temp: off when
+    Dynamic Flow Temp wrote the temperatures, or Macro says it itself at print start."""
+    mat = for_tool(cfg.get('filament_type') or '', tool).upper()
     if not mat:
         return []
     pre = 'jks_cal_' + mat.lower().replace('-', '_').replace(' ', '_') + '_'
 
     def num(v, pct=False):
-        v = str(v).replace(';', ',').split(',')[0].strip()
+        v = for_tool(v, tool)
         if pct and v.endswith('%'):
             v = v[:-1]
         try:
@@ -357,6 +373,35 @@ def calibration_tips(cfg, saved):
             tips.append('This file sets pressure advance %g itself, which replaces the %g your JKS test '
                         'picked for %s. Turn off Enable pressure advance in the Orca filament profile, '
                         'or set it to %g.' % (have, float(pa), mat, float(pa)))
+    # JKS multiplies the file's flow by the saved one at print start (M221), so they add up.
+    flow = saved.get(pre + 'flow')
+    ratios = [num(cfg[k]) for k in ('filament_flow_ratio', 'print_flow_ratio', 'extrusion_multiplier') if k in cfg]
+    if flow is not None and ratios and None not in ratios:
+        have = 1.0
+        for r in ratios:
+            have *= r
+        if abs(have - 1) > 0.005:
+            tips.append('%s: this file has a flow ratio of %g, and JKS sets %g%% for %s at print '
+                        'start, so it prints at %.1f%%. Set the flow ratio to 1 in the slicer to get what your JKS test picked.'
+                        % ('Flow is corrected twice' if abs(float(flow) - 1) > 0.005 else 'Flow is not what your test picked',
+                           round(have, 4), round(float(flow) * 100, 1), mat, have * float(flow) * 100))
+    # The most the hotend can melt: the material's own test, or the limit set for the nozzle.
+    limits = [(float(saved[k]), what) for k, what in ((pre + 'max_flow', 'your JKS max flow test for ' + mat),
+                                                      ('jks_nozzle_max_flow', 'the max flow set for your nozzle'))
+              if float(saved.get(k) or 0) > 0]
+    speed = num(cfg.get('filament_max_volumetric_speed', ''))
+    if limits and speed is not None:
+        most, what = min(limits)
+        if speed <= 0 or speed > most + 0.05:
+            tips.append('Max volumetric speed is %s in this file, but %s is %g mm3/s. Set it to about %.0f in the '
+                        'filament profile, or fast parts can come out thin.'
+                        % ('%g mm3/s' % speed if speed > 0 else 'off', what, most, most * 0.85))
+    temp = saved.get(pre + 'temp')
+    if check_temp and temp is not None:
+        have = num(cfg.get('nozzle_temperature', cfg.get('temperature', '')))
+        if have is not None and abs(have - float(temp)) >= 5:
+            tips.append('Nozzle temperature is %gC in this file, but your JKS temperature tower for %s picked %gC.'
+                        % (have, mat, float(temp)))
     rs = saved.get(pre + 'retract_speed')
     if rs is not None and str(cfg.get('use_firmware_retraction', '0')).strip() != '1':
         have = num(cfg.get('filament_retraction_speed', ''))
@@ -463,6 +508,30 @@ def gcode_say_text(msg):
 
 
 # ------------------------------------------------------------- one printer
+# ------------------------------------------------------------- diagnostics file
+def redact(text):
+    """Take out what nobody needs for support: addresses, home folder names, keys and passwords."""
+    text = re.sub(r'(?i)((?:api[_-]?key|token|password|passwd|secret|authorization)["\']?\s*[:=]\s*)("[^"]*"|\'[^\']*\'|[^\s,]+)', r'\1(hidden)', text)
+    text = re.sub(r'(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b', '(mac address)', text)
+    text = re.sub(r'(?<![\d.])(?!127\.0\.0\.1|0\.0\.0\.0)(?:\d{1,3}\.){3}\d{1,3}(?![\d.])', '(ip address)', text)
+    text = re.sub(r'\b[\w.+-]+@[\w-]+\.[\w.]+\b', '(email)', text)
+    return re.sub(r'/home/[^/\s"\']+', '/home/(user)', text)
+
+
+def last_macro_report(messages):
+    """The newest _JKS_EXPORT_DIAGNOSTICS report in the console history, without Klipper's '// '."""
+    for m in reversed(messages):
+        if '==== JKS diagnostics' in m and '==== end of JKS diagnostics' in m:
+            return re.sub(r'^// ?', '', m, flags=re.M)
+    return ''
+
+
+def keep_newest(folder, keep=10):
+    files = sorted(f for f in os.listdir(folder) if f.endswith('.txt'))
+    for f in files[:-keep]:
+        os.remove(os.path.join(folder, f))
+
+
 # ------------------------------------------------------------- soak history
 # One line of JSON per print and per heat soak test, in soak/<printer>.jsonl next to the crash
 # notes. Nothing reads it yet: it is the history Engine will learn heat soak times from.
@@ -1012,6 +1081,53 @@ class PrinterSession:
             return await self.gcode('_JKS_ENGINE_WARN TITLE="%s" MSG="%s"' % (clean(title), clean(msg)))
         return await self.say(title + ': ' + msg)
 
+    # ---- diagnostics in a file to download
+    async def diagnostics(self):
+        async def ask(method, params=None):
+            try:
+                return await self.call(method, params) or {}
+            except Exception as e:
+                return {'error': str(e) or type(e).__name__}
+        server, host, kl = await ask('server.info'), await ask('machine.system_info'), await ask('printer.info')
+        store = (await ask('server.gcode_store', {'count': 300})).get('gcode_store') or []
+        report = last_macro_report([m.get('message', '') for m in store])
+        console = [m.get('message', '') for m in store if '==== JKS diagnostics' not in m.get('message', '')][-80:]
+        tail = await self.log_tail(400000)
+        si = host.get('system_info') or {}
+        cpu, dist = si.get('cpu_info') or {}, si.get('distribution') or {}
+        out = ['JKS diagnostics file, %s' % datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
+               'Addresses, home folder names, keys and passwords are taken out. Have a quick look before you post it anyway.', '',
+               '==== Versions and host ====',
+               'JKS Engine %s on Python %s, features: %s' % (VERSION, sys.version.split()[0], ', '.join(self.features)),
+               'Klipper %s, state %s' % (kl.get('software_version', '?'), self.state),
+               'Moonraker %s' % server.get('moonraker_version', '?'),
+               'Host: %s, %s, %s MB RAM' % (cpu.get('model') or cpu.get('cpu_desc') or cpu.get('processor', '?'),
+                                            dist.get('name', '?'), (cpu.get('total_memory') or 0) // 1024)]
+        if server.get('failed_components'):
+            out.append('Moonraker parts that failed to load: ' + ', '.join(server['failed_components']))
+        out += ['Moonraker warning: ' + re.sub(r'\s+', ' ', str(w)) for w in server.get('warnings') or []]
+        out += ['', '==== printer.cfg sections (names only) ====', ', '.join(sorted(self.sections)) or '?', '',
+                report or '(no JKS Macro report found in the console)', '',
+                '==== Error lines in klippy.log since Klipper started ===='] + (self.recent_error_lines(tail) or ['none'])
+        out += ['', '==== Last console lines ===='] + console
+        out += ['', '==== End of klippy.log ===='] + tail.splitlines()[-300:]
+        d = os.path.join(self.data_dir, 'diagnostics')
+        name = '%s-%s.txt' % (re.sub(r'[^\w.-]', '_', self.name), datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+        try:
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+                f.write(redact('\n'.join(out)) + '\n')
+            keep_newest(d)
+        except OSError as e:
+            await self.say('could not save the diagnostics file: %s' % e)
+            return None
+        if self.host in ('localhost', '127.0.0.1') and os.path.basename(os.path.normpath(self.data_dir)) == 'logs':
+            where = 'In Mainsail open Machine, choose Logs, then the diagnostics folder. In Fluidd it is with the other logs.'
+        else:
+            where = 'It is in the diagnostics folder on the computer Engine runs on (%s).' % socket.gethostname()
+        await self.say('saved %s. %s' % (name, where))
+        return os.path.join(d, name)
+
     # ---- slicer settings in a G-code file
     async def slicer_check(self, path, when, force=False):
         """when: 'upload' (a new file), 'print' (it just started) or 'ask' (_JKS_SLICER_CHECK)."""
@@ -1039,7 +1155,9 @@ class PrinterSession:
             saved = q['status']['save_variables']['variables'] or {}
         except Exception:
             saved = {}          # no [save_variables]
-        res['tips'] += calibration_tips(slicer_settings(tail), saved)
+        # At print start Macro compares the temperature itself. Dynamic Flow Temp changes it on purpose.
+        res['tips'] += calibration_tips(slicer_settings(tail), saved, first_tool(head),
+                                        check_temp=when != 'print' and '; FlowTemp:' not in head + tail)
         printing = self.print_state in ('printing', 'paused')
         # a popup only when it helps: not over someone else's print, and not twice for one file
         popup = bool(res['bad']) and (when != 'upload' or not printing)
@@ -1148,6 +1266,11 @@ class PrinterSession:
             await self.say("Moonraker on this printer isn't connected to Spoolman. Add a [spoolman] section to moonraker.conf.")
         elif action == 'spool_set':
             await self.spool_set(args.get('id'))
+        elif action == 'swap':      # old soak history no longer fits a new bed, probe...
+            self.soak_save({'kind': 'swap_undone' if str(args.get('undone', '0')) == '1' else 'swap',
+                            't': int(time.time()), 'what': str(args.get('what', '')), 'engine': VERSION})
+        elif action == 'diagnostics':
+            await self.diagnostics()
         elif action == 'slicer_check':
             path = str(args.get('file') or '').strip()
             if not path:

@@ -985,6 +985,11 @@ def scenario_engine(macros, delayed):
         err('[engine] Macro must save a calibration itself when Engine is there')
     if not sim.saw("'action': 'save_calibration', 'args': {'key': 'pa', 'value': '0.031', 'material': 'PLA SILK'}"):
         err('[engine] Engine did not get a copy of the calibration: %s' % sim.log)
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.6 FEATURES=diagnostics')
+    sim.log.clear()
+    sim.step('_JKS_EXPORT_DIAGNOSTICS')
+    if not sim.saw("'action': 'diagnostics'"):
+        err('[engine] the diagnostics button did not reach Engine: %s' % sim.log)
     sim.step('_JKS_ENGINE_HELLO VERSION=0.2.0 FEATURES=typo,crash')
     sim.log.clear()
     sim.step('_JKS_SAVE_CALIBRATION KEY=pa VALUE=0.04 MATERIAL=PLA')
@@ -1922,7 +1927,7 @@ def scenario_cal_more(macros, delayed):
         p['probe']['last_z_result'] = z
         p['heater_bed']['temperature'] = t
         sim.fire('_JKS_CAL_SOAK_TICK')
-    sim.require('Soak: 3 min', 'soak time found')
+    sim.require('Soak done: 3 min', 'soak time found')
     if sv.get('jks_cal_pla_soak') != 3.0:
         err('[Cal more] soak not saved: %s' % sv.get('jks_cal_pla_soak'))
     # Happy Hare steps run HH's own commands
@@ -1992,6 +1997,161 @@ def scenario_purge(macros, delayed):
     sim.step('_JKS_SETTINGS_CHECK')
     sim.require('purge_mode is', 'bad purge mode reported')
     cfg['purge_mode'] = 'line'
+
+
+def scenario_wear(macros, delayed):
+    """Nozzle wear: counted during a print, saved when it ends, one count per nozzle."""
+    p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
+                      'save_variables': {}, 'pause_resume': {}})
+    sim = Sim(macros, delayed, p, 'Wear')
+    sv = p['save_variables']['variables']
+    sv.update({'jks_nozzle': 0.4, 'jks_nozzle_type': 'brass', 'jks_nozzle_style': 'cht'})
+    sim.step('_JKS_DETECT')
+    ps = p['print_stats']
+    w = p['gcode_macro _JKS_WEAR']
+
+    def run(used, secs, end):
+        ps.update({'state': 'printing', 'filament_used': 0.0, 'print_duration': 0.0})
+        sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4')
+        if not w['on']:
+            err('[wear] a print did not start the count')
+        ps.update({'filament_used': used / 2, 'print_duration': secs / 2})
+        sim.fire('_JKS_WEAR_TICK')
+        if '_JKS_WEAR_TICK' not in sim.timers:
+            err('[wear] the count stopped during the print')
+        ps.update({'state': end, 'filament_used': used, 'print_duration': secs})
+    run(3000.0, 600.0, 'complete')
+    if 'jks_wear' in sv:
+        err('[wear] saved during the print')
+    sim.fire('_JKS_WEAR_TICK')
+    if sv.get('jks_wear', {}).get('0.4 brass cht') != {'mm': 3000, 'abr': 0, 'secs': 600, 'warned': False}:
+        err('[wear] first print: %s' % sv.get('jks_wear'))
+    run(2000.0, 300.0, 'cancelled')
+    sim.fire('_JKS_WEAR_TICK')
+    if sv['jks_wear']['0.4 brass cht']['mm'] != 5000 or w['on']:
+        err('[wear] a cancelled print should count: %s' % sv['jks_wear'])
+    run(4000.0, 300.0, 'complete')                  # next print starts before the tick saw the end
+    sim.fire('_JKS_WEAR_TICK')
+    run(1000.0, 100.0, 'complete')
+    sim.fire('_JKS_WEAR_TICK')
+    if sv['jks_wear']['0.4 brass cht']['mm'] != 10000:
+        err('[wear] back to back prints: %s' % sv['jks_wear'])
+    # CF counts 20 times on brass, and the warning comes once
+    sv['jks_wear']['0.4 brass cht'].update({'abr': 0})
+    for i in range(2):
+        sim.out.clear()
+        w.update({'on': True, 'key': '0.4 brass cht', 'abrasive': True, 'mm': 300000.0, 'secs': 10.0})
+        sim.step('_JKS_WEAR_SAVE')
+        said = any('Check your nozzle' in o for o in sim.out)
+        if said != (i == 0):
+            err('[wear] warning on save %d: %s' % (i, said))
+    sv['jks_nozzle_type'] = 'hardened_steel'
+    sim.out.clear()
+    sim.step('_JKS_NOZZLE_WEAR')
+    sim.require('0.4 hardened steel cht - 0 m', 'another nozzle starts at 0')
+    sim.require('0.4 brass cht: 610 m', 'the old nozzle is listed')
+    sv['jks_nozzle_type'] = 'brass'
+    sim.step('_JKS_NOZZLE_WEAR RESET=1')
+    if sv['jks_wear']['0.4 brass cht']['mm'] != 0:
+        err('[wear] reset: %s' % sv['jks_wear'])
+
+
+def scenario_swaps(macros, delayed):
+    """I changed something: what gets unticked, put aside, stopped and undone."""
+    def fresh(probe='bltouch'):
+        s = {'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75},
+             'save_variables': {}, 'pause_resume': {},
+             'bed_mesh': {'mesh_min': (30.0, 30.0), 'mesh_max': (190.0, 190.0), 'probe_count': (5, 5)}}
+        if probe:
+            s[probe] = {}
+        p = printer_base(s)
+        p['print_stats']['state'] = 'standby'
+        p['bed_mesh'] = {'profiles': {'default': {}}, 'profile_name': '', 'probed_matrix': []}
+        sim = Sim(macros, delayed, p, 'Swaps')
+        sv = p['save_variables']['variables']
+        sv.clear()
+        sv.update({'jks_cal_done': ['pid', 'z_offset', 'level', 'pa', 'first_layer', 'shaper'], 'jks_plate': 'smooth_pei',
+                   'jks_plate_offsets': {'smooth_pei': -0.05, 'textured_pei': 0.02}, 'jks_cal_pla_soak': 12.0, 'jks_cal_pla_pa': 0.04})
+        sim.step('_JKS_DETECT')
+        return p, sim, sv
+    p, sim, sv = fresh()
+    d = p['gcode_macro _JKS_SWAPS']
+    if set(d['step_order']) != set(d['steps']) or set(d['order']) != set(d['swaps']):
+        err('[swaps] the order lists and the tables differ')
+    for k, w in d['swaps'].items():             # every swap: its page, then every step in it opens
+        for x in w[1] + w[2]:
+            if x not in d['steps']:
+                err('[swaps] %s has an unknown step %s' % (k, x))
+        p, sim, sv = fresh()
+        sim.step('_JKS_SWAP WHAT=%s' % k)
+        sim.require(w[0], 'swap page ' + k)
+        sim.step('_JKS_SWAP_GO WHAT=%s ALL=1' % k)
+        for x in list(sv['jks_swap']['todo']):
+            sim.step('_JKS_SWAP_STEP KEY=%s' % x)
+    # a new bed
+    p, sim, sv = fresh()
+    sim.step('_JKS_SWAP WHAT=bed')
+    sim.step('_JKS_SWAP_GO WHAT=bed')
+    if sv['jks_swap']['todo'] != ['pid', 'level', 'z_offset', 'mesh', 'soak', 'first_layer']:
+        err('[swaps] bed list: %s' % sv['jks_swap']['todo'])
+    if sv['jks_cal_done'] != ['pa', 'shaper'] or sv['jks_plate_offsets'] or sv['jks_cal_pla_soak'] or sv['jks_cal_pla_pa'] != 0.04:
+        err('[swaps] bed: wrong things put aside: %s' % sv)
+    sim.step('JKS')
+    sim.require('Carry on after your swap (6 left)', 'JKS menu')
+    start = '_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 MESH_MIN=50,50 MESH_MAX=90,90'
+    st = p['gcode_macro _JKS_STATE']
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear()
+    sim.step(start)
+    sim.require('drive the nozzle into the bed', 'print start stops for the Z offset')
+    if st['stage'] != 'preflight':
+        err('[swaps] print start went on without the Z offset: %s' % st['stage'])
+    if any('I changed it - update the printer' in o for o in sim.out):
+        err('[swaps] the Z offset stop is not a material mismatch')
+    sim.step('_JKS_PS_RESOLVE ACTION=force')
+    if st['stage'] == 'preflight':
+        err('[swaps] print anyway did not go on')
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_CAL_MARK NAME=z_offset')
+    p['gcode_macro _JKS_SETTINGS']['mesh_mode'] = 'load'
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear()
+    sim.log.clear()
+    sim.step(start)
+    sim.require('still to test after your swap', 'reminder only once Z is done')
+    if sim.saw('BED_MESH_PROFILE LOAD') or not sim.saw('BED_MESH_CALIBRATE'):
+        err('[swaps] the old saved mesh was used')
+    p['print_stats']['state'] = 'standby'
+    # undo keeps what was tested since
+    sv['jks_plate_offsets'] = {'smooth_pei': 0.01}
+    sim.step('_JKS_SWAP_UNDO')
+    if (sorted(sv['jks_cal_done']) != ['first_layer', 'level', 'pa', 'pid', 'shaper', 'z_offset'] or sv['jks_cal_pla_soak'] != 12.0
+            or sv['jks_plate_offsets'] != {'smooth_pei': 0.01, 'textured_pei': 0.02} or sv['jks_swap']):
+        err('[swaps] undo: %s' % sv)
+    # two swaps, undo goes back to before both
+    sim.step('_JKS_SWAP_GO WHAT=hotend')
+    sim.step('_JKS_SWAP_GO WHAT=bed')
+    if sv['jks_swap']['names'] != ['hotend', 'bed'] or 'max_flow' not in sv['jks_swap']['todo'] or 'soak' not in sv['jks_swap']['todo']:
+        err('[swaps] second swap did not add to the first: %s' % sv['jks_swap'])
+    sim.step('_JKS_SWAP_UNDO')
+    if sv['jks_cal_pla_soak'] != 12.0 or 'smooth_pei' not in sv['jks_plate_offsets'] or 'pid' not in sv['jks_cal_done']:
+        err('[swaps] undo of two swaps: %s' % sv)
+    # only the surface: the other plate keeps its offset, and saving the plate ticks the step
+    sim.step('_JKS_SWAP_GO WHAT=surface')
+    if sv['jks_plate_offsets'] != {'textured_pei': 0.02} or sv['jks_swap']['todo'] != ['plate_z', 'first_layer']:
+        err('[swaps] surface: %s' % sv)
+    sim.step('_JKS_PLATE_SAVE')
+    if 'plate_z' not in sv['jks_cal_done']:
+        err('[swaps] saving the plate should tick plate_z')
+    sim.out.clear()
+    sim.step('_JKS_SWAP_LIST SKIP=first_layer')
+    sim.require('All done', 'last step skipped')
+    # no probe: no probe steps
+    p, sim, sv = fresh(None)
+    sim.step('_JKS_SWAP WHAT=bed')
+    sim.step('_JKS_SWAP_GO WHAT=bed')
+    if {'eddy', 'soak'} & set(sv['jks_swap']['todo']):
+        err('[swaps] no probe: %s' % sv['jks_swap']['todo'])
 
 
 def scenario_larry(macros, delayed):
@@ -2708,7 +2868,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)
