@@ -32,9 +32,10 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.4'
+VERSION = '0.4.5'
 FEATURES = ['typo', 'crash', 'slicer']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
+TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak')   # their 'running' says a test is on
 
 
 def log(name, msg):
@@ -462,6 +463,39 @@ def gcode_say_text(msg):
 
 
 # ------------------------------------------------------------- one printer
+# ------------------------------------------------------------- soak history
+# One line of JSON per print and per heat soak test, in soak/<printer>.jsonl next to the crash
+# notes. Nothing reads it yet: it is the history Engine will learn heat soak times from.
+SOAK_EVERY = 30              # seconds between readings until the first layers are down
+SOAK_SLOW = 300              # and after that
+SOAK_FIRST = 30 * 60         # how long after print start finishes to keep reading every 30 s
+SOAK_MAX_BYTES = 2000000     # then the older half of the history goes
+
+
+def mesh_summary(mesh):
+    """Middle, mean, lowest and highest of the bed mesh in use, or None."""
+    rows = [r for r in (mesh or {}).get('probed_matrix') or [] if r]
+    pts = [float(z) for r in rows for z in r]
+    if not pts:
+        return None
+    mid = rows[len(rows) // 2]
+    return {'mid': round(mid[len(mid) // 2], 4), 'mean': round(sum(pts) / len(pts), 4),
+            'min': round(min(pts), 4), 'max': round(max(pts), 4)}
+
+
+def add_history(path, rec, max_bytes=SOAK_MAX_BYTES):
+    """Add one record to the history file, dropping the older half when it gets big."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path) and os.path.getsize(path) > max_bytes:
+        with open(path, encoding='utf-8') as f:
+            lines = f.readlines()
+        with open(path + '.new', 'w', encoding='utf-8') as f:
+            f.writelines(lines[len(lines) // 2:])
+        os.replace(path + '.new', path)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(rec, separators=(',', ':')) + '\n')
+
+
 class PrinterSession:
     def __init__(self, name, host, port=7125, api_key='', beat=0, data_dir=HERE, dry_run=False):
         self.dry_run = dry_run         # log G-code instead of sending it, and register nothing
@@ -493,6 +527,12 @@ class PrinterSession:
         self.job_task = None
         self.sections = set()          # printer.cfg section names, lower case
         self.aliases = False           # JKS print aliases (START_PRINT, PRINT_END...) are on
+        self.tests = set()             # JKS tests running now (TEST_MACROS)
+        self.klipper_busy = False      # Klipper is running G-code, print or not
+        self.sensors = []              # temperature_sensor objects, for the soak history
+        self.state_macro = ''          # _JKS_STATE as Klipper spells it
+        self.soak = None               # the soak history record of this print
+        self.soak_task = None
         self.slicer_seen = {}          # path -> {'t': time, 'res': read_slicer(), 'shown': bool}
 
     # ---- JSON-RPC
@@ -613,6 +653,7 @@ class PrinterSession:
                     await self.on_state(wh['state'], wh.get('state_message', ''))
                 if st.get('print_stats'):
                     await self.on_print_stats(st['print_stats'])
+                await self.on_macro_status(st)
             elif method == 'notify_filelist_changed':
                 for ch in params or []:
                     item = ch.get('item') or {}
@@ -632,6 +673,10 @@ class PrinterSession:
             return
         old, self.state = self.state, state
         log(self.name, 'Klipper %s' % state)
+        if state != 'ready':            # whatever was running has stopped
+            self.tests.clear()
+            self.klipper_busy = False
+            self.soak_finish('klipper ' + state)
         if state == 'ready':
             if self.ready_task:
                 self.ready_task.cancel()
@@ -643,10 +688,19 @@ class PrinterSession:
 
     async def on_ready(self):
         await asyncio.sleep(3)          # let JKS boot (_JKS_BOOT runs at 1 s)
-        await self.call('printer.objects.subscribe',
-                        {'objects': {'webhooks': ['state', 'state_message'],
-                                     'print_stats': ['state', 'filename', 'filament_used']}})
         objs = (await self.call('printer.objects.list')).get('objects', [])
+        want = {'webhooks': ['state', 'state_message'], 'print_stats': ['state', 'filename', 'filament_used'],
+                'idle_timeout': ['state']}
+        for o in objs:
+            if o.lower() in TEST_MACROS:
+                want[o] = ['running']
+            elif o.lower() == 'gcode_macro _jks_state':
+                want[o] = ['phase', 'stage']
+                self.state_macro = o
+        self.sensors = sorted(o for o in objs if o.startswith('temperature_sensor '))
+        sub = await self.call('printer.objects.subscribe', {'objects': want})
+        self.tests.clear()
+        await self.on_macro_status((sub or {}).get('status') or {})
         low = [o.lower() for o in objs]
         self.has_jks = 'gcode_macro _jks_hw' in low
         self.has_hello = 'gcode_macro _jks_engine_hello' in low   # JKS 0.3+
@@ -693,6 +747,100 @@ class PrinterSession:
             await asyncio.sleep(self.beat)
             if self.state == 'ready':
                 await self.gcode('_JKS_ENGINE_BEAT')
+
+    # ---- what the JKS macros are doing (and whether Klipper is busy)
+    async def on_macro_status(self, st):
+        if 'idle_timeout' in st:
+            self.klipper_busy = st['idle_timeout'].get('state') == 'Printing'
+        for obj, vals in st.items():
+            name = obj.lower()
+            if name in TEST_MACROS and vals.get('running') is not None:
+                was = name in self.tests
+                (self.tests.add if vals['running'] else self.tests.discard)(name)
+                if was and not vals['running'] and name == 'gcode_macro _jks_cal_soak':
+                    await self.soak_test_done(obj)
+            elif name == 'gcode_macro _jks_state' and self.soak:
+                rec = self.soak
+                if vals.get('stage'):
+                    rec['stages'].append([vals['stage'], int(time.time() - rec['t'])])
+                if vals.get('phase') == 'printing' and rec['ready'] is None:
+                    rec['ready'] = int(time.time() - rec['t'])
+                    await self.soak_print_ready(rec)
+
+    def busy(self):
+        """Not a moment to restart Engine: a print, a JKS test, or Klipper running something."""
+        return self.print_state in ('printing', 'paused') or bool(self.tests) or self.klipper_busy
+
+    # ---- soak history: temperatures and Z of each print, for learning soak times later
+    async def query(self, objects):
+        q = await self.call('printer.objects.query', {'objects': objects})
+        return q.get('status') or {}
+
+    def soak_start(self):
+        self.soak_finish('replaced')
+        self.soak = {'kind': 'print', 't': int(time.time()), 'file': self.filename, 'engine': VERSION,
+                     'stages': [], 'ready': None, 'cols': ['s', 'bed', 'target', 'power', 'z_offset'] + self.sensors,
+                     'rows': []}
+        self.soak_task = asyncio.ensure_future(self.soak_loop(self.soak))
+
+    async def soak_loop(self, rec):
+        while self.soak is rec:
+            try:
+                if self.state == 'ready':
+                    await self.soak_read(rec)
+            except Exception as e:          # a lost connection: try again at the next reading
+                log(self.name, 'soak history: no reading (%s)' % (e or type(e).__name__))
+            age = time.time() - rec['t']
+            await asyncio.sleep(SOAK_EVERY if rec['ready'] is None or age - rec['ready'] < SOAK_FIRST else SOAK_SLOW)
+
+    async def soak_read(self, rec):
+        want = {'heater_bed': None, 'gcode_move': ['homing_origin']}
+        want.update({s: ['temperature'] for s in self.sensors})
+        st = await self.query(want)
+        bed = st.get('heater_bed') or {}
+        row = [int(time.time() - rec['t']), bed.get('temperature'), bed.get('target'), bed.get('power'),
+               ((st.get('gcode_move') or {}).get('homing_origin') or [None] * 3)[2]]
+        row += [(st.get(s) or {}).get('temperature') for s in self.sensors]
+        if self.soak is rec:
+            rec['rows'].append([round(v, 3) if isinstance(v, float) else v for v in row])
+
+    async def soak_print_ready(self, rec):
+        """Print start is done: note the job, the mesh and the last probe result."""
+        try:
+            st = await self.query({self.state_macro: ['job', 'plate_z'], 'bed_mesh': ['probed_matrix'],
+                                   'probe': ['last_z_result']})
+        except Exception as e:
+            log(self.name, 'soak history: no print start details (%s)' % (e or type(e).__name__))
+            return
+        js = st.get(self.state_macro) or {}
+        job = js.get('job') or {}
+        rec['job'] = {k: job.get(k) for k in ('material', 'bed', 'chamber', 'soak', 'plate', 'cal') if job.get(k) is not None}
+        rec['plate_z'] = js.get('plate_z')
+        rec['mesh'] = mesh_summary(st.get('bed_mesh'))
+        rec['probe_z'] = (st.get('probe') or {}).get('last_z_result')
+
+    def soak_finish(self, result):
+        rec, self.soak = self.soak, None
+        if self.soak_task:
+            self.soak_task.cancel()
+            self.soak_task = None
+        if rec and rec['rows']:
+            rec['result'] = result
+            rec['secs'] = int(time.time() - rec['t'])
+            self.soak_save(rec)
+
+    async def soak_test_done(self, obj):
+        """The heat soak test (JKS_CALIBRATE, More printer checks) has finished: keep all its readings."""
+        st = (await self.query({obj: ['zs', 'temps', 'hot', 'target', 'material']})).get(obj) or {}
+        if st.get('zs'):
+            self.soak_save(dict(st, kind='soak_test', t=int(time.time()), engine=VERSION))
+
+    def soak_save(self, rec):
+        path = os.path.join(self.data_dir, 'soak', re.sub(r'[^\w.-]', '_', self.name) + '.jsonl')
+        try:
+            add_history(path, rec)
+        except (OSError, ValueError) as e:
+            log(self.name, 'could not save the soak history: %s' % e)
 
     # ---- typo catcher
     async def on_gcode_response(self, line):
@@ -807,10 +955,13 @@ class PrinterSession:
                     self.job_task.cancel()
                 self.job_task = asyncio.ensure_future(self.job_loop())
                 asyncio.ensure_future(self.slicer_check(self.filename, 'print'))
+                if self.has_jks and self.job['started']:     # not one that was already going
+                    self.soak_start()
         elif self.print_state in ('standby', 'complete', 'cancelled', 'error'):
             if self.job_task:
                 self.job_task.cancel()
             self.job = None
+            self.soak_finish(self.print_state)
 
     async def job_loop(self):
         try:
@@ -1038,8 +1189,8 @@ def load_config(path):
 
 
 def code_restart_ok(sessions):
-    """An updated Engine may restart now: no printer it looks after is printing or paused."""
-    return not any(s.print_state in ('printing', 'paused') for s in sessions)
+    """An updated Engine may restart now: no printer it looks after is printing or in a test."""
+    return not any(s.busy() for s in sessions)
 
 
 def main():
@@ -1070,7 +1221,7 @@ def main():
     async def watch_code():
         # an update through Mainsail / Fluidd replaces this file. Moonraker won't restart the
         # jks-engine service for the [update_manager jks] entry, so Engine starts itself
-        # again, but never in the middle of a print.
+        # again, but never in the middle of a print or a test.
         try:
             t0 = os.path.getmtime(os.path.abspath(__file__))
         except OSError:

@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.4.4 and JKS Engine 0.4.4, public beta.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.4.5 and JKS Engine 0.4.5, public beta.** Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -78,7 +78,7 @@ Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It u
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.4.4-macro ready - ...`.
+5. Restart Klipper. The console should say `JKS 0.4.5-macro ready - ...`.
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 

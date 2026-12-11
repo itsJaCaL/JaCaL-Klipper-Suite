@@ -977,6 +977,19 @@ def scenario_engine(macros, delayed):
     sim.step('_JKS_ENGINE_SPOOL ID=0')
     if hw['spool']:
         err('[engine] ID=0 did not clear the spool')
+    # a calibration result: Macro saves it itself, Engine gets a copy after that
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.5.0 FEATURES=calibration')
+    sim.log.clear()
+    sim.step('_JKS_SAVE_CALIBRATION KEY=pa VALUE=0.031 MATERIAL="PLA Silk"')
+    if p['save_variables']['variables'].get('jks_cal_pla_silk_pa') != 0.031:
+        err('[engine] Macro must save a calibration itself when Engine is there')
+    if not sim.saw("'action': 'save_calibration', 'args': {'key': 'pa', 'value': '0.031', 'material': 'PLA SILK'}"):
+        err('[engine] Engine did not get a copy of the calibration: %s' % sim.log)
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.2.0 FEATURES=typo,crash')
+    sim.log.clear()
+    sim.step('_JKS_SAVE_CALIBRATION KEY=pa VALUE=0.04 MATERIAL=PLA')
+    if sim.saw('REMOTE') or p['save_variables']['variables'].get('jks_cal_pla_pa') != 0.04:
+        err('[engine] an Engine without the calibration feature should not be asked: %s' % sim.log)
     p['print_stats']['state'] = 'printing'
     sim.out.clear()
     sim.step('_JKS_ENGINE_WARN TITLE="Not enough filament" MSG="about 13 g short"')

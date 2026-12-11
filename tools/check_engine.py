@@ -130,12 +130,17 @@ r = E.read_slicer(tf[:4000], tf[-4000:], CMDS, SECS, False)
 check(r['ok'] and r['slicer'] == 'JKS test' and not r['bad'], 'JKS test file passes: %r' % r)
 
 # an updated Engine restarts itself, but not during a print
-class _S:
-    def __init__(self, st):
-        self.print_state = st
+def _S(st, tests=(), busy=False):
+    s = E.PrinterSession('t', 'localhost')
+    s.print_state, s.tests, s.klipper_busy = st, set(tests), busy
+    return s
+
+
 check(E.code_restart_ok([_S('standby'), _S('complete')]), 'updated Engine restarts when idle')
 check(not E.code_restart_ok([_S('standby'), _S('printing')]), 'updated Engine waits for a print')
 check(not E.code_restart_ok([_S('paused')]), 'updated Engine waits for a paused print')
+check(not E.code_restart_ok([_S('standby', tests=['gcode_macro _jks_cal'])]), 'updated Engine waits for a JKS test')
+check(not E.code_restart_ok([_S('standby', busy=True)]), 'updated Engine waits while Klipper is busy')
 
 # [update_manager jks]: managed_services only what Moonraker allows
 import subprocess  # noqa: E402
@@ -187,6 +192,90 @@ check(any('no Spoolman spool' in m for m in said), 'cleared spool, no MMU: says 
 said, sent = spool_cleared(True)
 check(not said, 'cleared spool by an MMU unload: quiet (%r)' % said)
 check(sent == ['_JKS_ENGINE_SPOOL ID=0'], 'cleared spool by an MMU unload: JKS still told (%r)' % sent)
+
+
+# soak history: a whole print and a heat soak test through a pretend Moonraker
+import json  # noqa: E402
+check(E.mesh_summary({'probed_matrix': [[0, 0.1, 0], [0.1, 0.2, 0.1], [0, 0.1, -0.1]]})
+      == {'mid': 0.2, 'mean': 0.0556, 'min': -0.1, 'max': 0.2}, 'mesh summary')
+check(E.mesh_summary({'probed_matrix': [[]]}) is None and E.mesh_summary(None) is None, 'no mesh: no summary')
+
+
+async def soak_print():
+    d = tempfile.mkdtemp()
+    ps = E.PrinterSession('t/1', 'localhost', data_dir=d)
+    objs = ['webhooks', 'print_stats', 'heater_bed', 'temperature_sensor Chamber', 'gcode_macro _JKS_HW',
+            'gcode_macro _JKS_STATE', 'gcode_macro _JKS_CAL', 'gcode_macro _JKS_CAL_SOAK']
+    state = {'heater_bed': {'temperature': 60.0123, 'target': 60.0, 'power': 0.25},
+             'gcode_move': {'homing_origin': [0, 0, -0.02, 0]}, 'temperature_sensor Chamber': {'temperature': 31.5},
+             'gcode_macro _JKS_STATE': {'job': {'material': 'PLA', 'bed': 60, 'soak': 5.0}, 'plate_z': None},
+             'bed_mesh': {'probed_matrix': [[0.1]]}, 'probe': {'last_z_result': 0.01},
+             'gcode_macro _JKS_CAL_SOAK': {'zs': [0.0, 0.01], 'temps': [25, 60], 'hot': 1, 'target': 60, 'material': 'PLA'},
+             'idle_timeout': {'state': 'Idle'}}
+    subs = []
+
+    async def call(method, params=None, timeout=30):
+        if method == 'printer.objects.list':
+            return {'objects': objs}
+        if method == 'printer.objects.subscribe':
+            subs.append(params['objects'])
+            return {'status': {'idle_timeout': {'state': 'Idle'}, 'gcode_macro _JKS_CAL': {'running': False}}}
+        if method == 'printer.objects.query':
+            if 'print_stats' in params['objects']:
+                return {'status': {'print_stats': {'state': 'standby', 'filename': ''}}}
+            return {'status': {k: state[k] for k in params['objects'] if k in state}}
+        raise RuntimeError('not in this test: ' + method)
+
+    async def quiet(*a, **k):
+        return None
+    ps.call, ps.slicer_check, ps.state = call, quiet, 'ready'
+    real_sleep = asyncio.sleep
+    E.asyncio.sleep = lambda s: real_sleep(0.001 if s == 3 else s)      # on_ready's wait for JKS
+    try:
+        await ps.on_ready()
+    finally:
+        E.asyncio.sleep = real_sleep
+    check(subs[0].get('gcode_macro _JKS_CAL') == ['running'] and 'idle_timeout' in subs[0], 'subscribes to tests: %r' % subs)
+
+    async def note(st):
+        await ps.on_notify('notify_status_update', [st, 0])
+        await real_sleep(0.02)
+    await note({'print_stats': {'state': 'printing', 'filename': 'a.gcode'}, 'idle_timeout': {'state': 'Printing'}})
+    check(ps.busy(), 'busy during a print')
+    await note({'gcode_macro _JKS_STATE': {'phase': 'starting', 'stage': 'soak'}})
+    await note({'gcode_macro _JKS_STATE': {'phase': 'printing', 'stage': 'printing'}})
+    await note({'print_stats': {'state': 'paused'}})
+    await note({'print_stats': {'state': 'printing'}})
+    check(ps.soak is not None and not os.path.exists(os.path.join(d, 'soak')), 'pause and resume keep one record')
+    await note({'print_stats': {'state': 'complete'}, 'idle_timeout': {'state': 'Ready'}})
+    check(not ps.busy() and ps.soak is None and ps.soak_task is None, 'print over: not busy, record closed')
+    await note({'gcode_macro _JKS_CAL_SOAK': {'running': True}})
+    check(ps.busy(), 'busy between the readings of a heat soak test')
+    await note({'gcode_macro _JKS_CAL_SOAK': {'running': False}})
+    check(not ps.busy(), 'not busy after the heat soak test')
+    path = os.path.join(d, 'soak', 't_1.jsonl')
+    recs = [json.loads(x) for x in open(path, encoding='utf-8')]
+    check(len(recs) == 2, 'one record for the print and one for the test: %r' % recs)
+    a, b = recs
+    check(a['result'] == 'complete' and a['job'] == {'material': 'PLA', 'bed': 60, 'soak': 5.0}
+          and [s[0] for s in a['stages']] == ['soak', 'printing'] and a['mesh']['mid'] == 0.1 and a['probe_z'] == 0.01,
+          'print record: %r' % a)
+    check(a['cols'][-1] == 'temperature_sensor Chamber' and a['rows'][0][1:] == [60.012, 60.0, 0.25, -0.02, 31.5],
+          'print readings: %r' % a['rows'])
+    check(b['kind'] == 'soak_test' and b['zs'] == [0.0, 0.01], 'heat soak test record: %r' % b)
+    # Klipper crashes in a print: the record is kept, and nothing is left "busy"
+    ps.on_crash = quiet
+    await note({'print_stats': {'state': 'printing', 'filename': 'b.gcode'}, 'gcode_macro _JKS_CAL': {'running': True}})
+    await ps.on_state('shutdown', 'x')
+    recs = [json.loads(x) for x in open(path, encoding='utf-8')]
+    check(recs[-1]['result'] == 'klipper shutdown' and not ps.tests and not ps.klipper_busy, 'crash closes the record: %r' % recs[-1])
+    for i in range(6):
+        E.add_history(path, {'i': i}, max_bytes=10)
+    check(json.loads(open(path, encoding='utf-8').readlines()[-1]) == {'i': 5}
+          and len(open(path, encoding='utf-8').readlines()) < 6, 'old history is dropped')
+    if ps.job_task:
+        ps.job_task.cancel()
+asyncio.run(soak_print())
 
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)
