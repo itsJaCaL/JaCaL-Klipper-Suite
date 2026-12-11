@@ -88,6 +88,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.2 (Macro) / 0.4.4 (Engine), 2026-12-11.** `START` / `STEP` for minimum layer time, overhang fan, PA smooth time, corner speed and ironing. Minimum layer time: `KIND=fast` (5 to 1 s, new test file), speeds now count corners, the Z move and retraction, that test and corner speed use `max_velocity` and the hotend's flow limit instead of a fixed 120 mm/s, bands the printer can't reach are left out, and "Never slow down (0)" is offered when the quickest band is 1.5 s or less. Engine: layer time tips know when slowing down is switched off in Orca, and warn from 0.5 s difference.
 
+**0.4.3 (Macro), 2026-12-11.** The groove that marks each band on the test boxes is now only in the middle third of each side. It used to go right round, and the corners just above it curled, so band 1 always looked best. Pressure advance lines and smooth time run at `cal_accel` (5000 mm/s2, in the settings file) instead of `max_accel`: at 25000 the corners were over before pressure advance could act, and every value looked the same.
+
 **To add to Engine (needs Python):**
 - Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph

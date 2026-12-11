@@ -1618,6 +1618,40 @@ def scenario_cal_more(macros, delayed):
         err('[Cal more] PA tower pick not saved as pa: %s' % sv.get('jks_cal_pla_pa'))
     printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25, ['Band 6: 0.06 s'])
     sim.require('SET_PRESSURE_ADVANCE ADVANCE=0.035 SMOOTH_TIME=0.06', 'smooth time bands use the saved PA')
+    # The groove that marks a band stays in the middle third of each side, so it can not spoil a corner
+    zc, rows = 0.0, {}
+    for l in sim.log:
+        if l.startswith('G1 '):
+            b = dict((t[0], float(t[1:])) for t in l[3:].split() if t[0] in 'XYZE')
+            zc = b.get('Z', zc)
+            if zc > 1 and b.get('E', 0) > 0 and 'X' in b and 'Y' in b:  # above the purge line
+                rows.setdefault(round(zc, 2), []).append((b['X'], b['Y'], b['E']))
+    if sorted(rows) != [4.2, 8.2, 12.2, 16.2, 20.2]:
+        err('[Cal more] band grooves at %s' % sorted(rows))
+    cm = p['gcode_macro _JKS_CAL']
+    for z, pts in rows.items():
+        out = pts[-20:]
+        lo, hi = cm['x0'] + cm['w'] / 2, cm['x0'] + cm['size'] - cm['w'] / 2
+        near = [q for q in out if min(abs(q[0] - lo), abs(q[0] - hi)) < 8 and min(abs(q[1] - cm['y0'] - cm['w'] / 2), abs(q[1] - cm['y0'] - cm['size'] + cm['w'] / 2)) < 8]
+        if len(out) != 20 or len(near) != 4:
+            err('[Cal more] groove at %s is not clear of the corners: %s' % (z, near))
+        if abs(min(q[0] for q in out) - lo) > 0.01 or abs(max(q[0] for q in out) - hi) > 0.01:
+            err('[Cal more] groove layer at %s does not reach the corners' % z)
+        want = 4 * (cm['size'] - cm['w']) * cm['w'] * cm['h'] / (3.14159 * 0.875 ** 2)
+        if not want < sum(q[2] for q in out) < want * 1.02:
+            err('[Cal more] groove layer at %s pushes the wrong amount' % z)
+    if any(l.startswith('SET_VELOCITY_LIMIT ACCEL=') for l in sim.log):
+        err('[Cal more] smooth time changed the acceleration on a 5000 printer')
+    acc0 = p['toolhead']['max_accel']
+    for cmd, test, g_lo, g_hi, z_lo, z_hi in (('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25), ('_JKS_CAL_PA GO=1', 'pa', 0.1, 3, 0.1, 0.7)):
+        p['toolhead']['max_accel'] = 25000.0
+        printed(cmd, test, g_lo, g_hi, z_lo, z_hi, [])
+        i1 = [i for i, l in enumerate(sim.log) if l.startswith('SET_VELOCITY_LIMIT ACCEL=5000')]
+        i2 = [i for i, l in enumerate(sim.log) if l.startswith('SET_VELOCITY_LIMIT VELOCITY=')]
+        if not i1 or not i2 or i2[-1] < i1[0]:
+            err('[Cal more] %s: cal_accel not set, or the limits not put back' % test)
+    p['toolhead']['max_accel'] = acc0
+    printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25, ['Band 6: 0.06 s'])
     sim.step('_JKS_CAL_PICK KEY=pa_smooth VALUE=0.03 MATERIAL=PLA')
     printed('_JKS_CAL_SCV GO=1', 'scv', 2, 10, 27, 29, ['Band 7: 20 mm/s'])
     sim.require('SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=20', 'top corner speed band')

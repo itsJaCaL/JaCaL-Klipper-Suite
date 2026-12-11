@@ -33,7 +33,7 @@ Then:
 1. Add `[include jks/jks_loader.cfg]` near the top of `printer.cfg`.
 2. Make sure `printer.cfg` has `[pause_resume]`, `[exclude_object]` and `[respond]`.
 3. Set up `[save_variables]` in `jks_user/jks_user_config.cfg` (instructions are in the file).
-4. Restart Moonraker, then Klipper. The console should say `JKS 0.4.2-macro ready`.
+4. Restart Moonraker, then Klipper. The console should say `JKS 0.4.3-macro ready`.
 5. Set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 6. Type `JKS_SETUP`. It walks you through material, nozzle, plate and park, and gives you the start G-code to paste. After that, `JKS` opens the menu.
 
