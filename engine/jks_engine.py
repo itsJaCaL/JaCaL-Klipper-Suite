@@ -32,10 +32,10 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.7'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.4.8'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
-TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak')   # their 'running' says a test is on
+TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
 
 def log(name, msg):
@@ -507,6 +507,145 @@ def gcode_say_text(msg):
     return re.sub(r'[#;*]', '', msg).strip()
 
 
+# ------------------------------------------------------------- automatic speed test
+def step_counts(line):
+    """{'stepper_x': 1234, ...} from the mcu line of GET_POSITION, or {}."""
+    mo = re.search(r'(?:^|\n)\W*mcu:([^\n]*)', line)
+    return dict((k, int(v)) for k, v in re.findall(r'(stepper_[xy]):(-?\d+)', mo.group(1))) if mo else {}
+
+
+def speed_steps(low, high, ratio=1.2):
+    """Tries from low to high, each about 20% more, always ending on high."""
+    out = []
+    while low < high * 0.95:
+        out.append(int(round(low)))
+        low *= ratio
+    return out + [int(high)]
+
+
+class SpeedTestOver(Exception):
+    """Stopped by the user, or it can't go on. The text is for the user ('' = nothing to say)."""
+
+
+class SpeedTest:
+    """Works out the next try. Macro (_JKS_SPEED_AUTO_RUN) makes the moves, homes and shows the counts."""
+    def __init__(self, ps, cfg, var):
+        pr = cfg['printer']
+        self.ps = ps
+        self.v_cfg, self.a_cfg = float(pr['max_velocity']), float(pr['max_accel'])
+        self.top, self.lengths = float(var['top']), var['lengths']
+        self.paths = ['x', 'y'] if pr['kinematics'] == 'cartesian' else ['a', 'b']
+        self.names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B'}
+        self.step = {}                  # stepper -> (counts in a full step, mm of a full step)
+        for k in ('stepper_x', 'stepper_y'):
+            s = cfg[k]
+            gear = 1.0
+            for g in s.get('gear_ratio') or []:
+                gear *= float(g[0]) / float(g[1])
+            full = float(s.get('full_steps_per_rotation', 200)) * gear
+            self.step[k] = (float(s['microsteps']), float(s['rotation_distance']) / full)
+        self.last = None
+        self.limit = 1.0                # full steps that count as lost
+        self.slipped = 0.0              # the biggest loss, in mm
+
+    async def counts(self, path, v=0, a=0, again=False):
+        got = await self.ps.speed_run('_JKS_SPEED_AUTO_RUN PATH=%s V=%d A=%d AGAIN=%d' % (path, v, a, again))
+        if not got:
+            raise SpeedTestOver('')
+        if set(got) != set(self.step):
+            raise SpeedTestOver('Klipper did not give the step counts of both motors, so the test ended.')
+        return got
+
+    def moved(self, now):
+        """Biggest change since the last homing, in full steps."""
+        was, self.last = self.last, now
+        return max(abs(now[k] - was[k]) / self.step[k][0] for k in now)
+
+    async def homing(self):
+        """How well homing repeats with nothing fast in between."""
+        self.last = await self.counts('home')
+        seen = [self.last]
+        for _ in range(3):
+            seen.append(await self.counts('home'))
+        self.last = seen[-1]
+        spread = max((max(s[k] for s in seen) - min(s[k] for s in seen)) / self.step[k][0] for k in self.step)
+        # A motor that skips jumps 4 full steps or more, so anything under 3 can't hide one
+        if spread > 1.5:
+            raise SpeedTestOver('Homing lands in a different place each time (%.1f full motor steps apart), so lost '
+                                'steps could not be told from homing. Check the endstops, or tune sensorless homing, then try again.' % spread)
+        self.limit = min(3.0, max(1.0, 2 * spread))
+        return spread
+
+    async def lost(self, path, v, a, again=False):
+        now = await self.counts(path, v, a, again)
+        was = self.last
+        steps = self.moved(now)
+        if steps <= self.limit:
+            return False
+        mm = max(abs(now[k] - was[k]) / self.step[k][0] * self.step[k][1] for k in now)
+        self.slipped = max(self.slipped, mm)
+        log(self.ps.name, 'speed test: %s %d mm/s %d mm/s2 lost %.1f full steps (%.1f mm)' % (path, v, a, steps, mm))
+        return True
+
+    async def climb(self, path, tries):
+        """The fastest clean (v, a) before two losses in a row. None if even the first one fails."""
+        best = None
+        for v, a in tries:
+            if await self.lost(path, v, a):
+                if await self.lost(path, v, a, again=True):
+                    return best, True
+                continue                # a one-off: go on, but don't count this one as clean
+            best = (v, a)
+        return best, False
+
+    async def run(self):
+        """{'v', 'a', 'msg', 'title'}"""
+        await self.homing()
+        res, notes = {}, []
+        for p in self.paths:
+            room = 0.8 * float(self.lengths[p])          # mm to speed up and slow down in
+            a_tries = speed_steps(self.a_cfg * 0.5, self.a_cfg * self.top)
+            v_mid = int(min(self.v_cfg * 0.6, (room * a_tries[0]) ** 0.5))
+            best, hit_a = await self.climb(p, [(v_mid, a) for a in a_tries])
+            if not best:
+                return self.failed(p, v_mid, a_tries[0])
+            a_ok = best[1]
+            a_use = int(a_ok * 0.85)
+            v_want = self.v_cfg * self.top
+            v_top = min(v_want, 1000, (room * a_use) ** 0.5)
+            best, hit_v = await self.climb(p, [(v, a_use) for v in speed_steps(min(self.v_cfg * 0.5, v_top), v_top)])
+            if not best:
+                return self.failed(p, int(min(self.v_cfg * 0.5, v_top)), a_use)
+            res[p] = (best[0], a_ok)
+            notes.append('%s: %d mm/s%s, %d mm/s2%s' % (self.names[p], best[0], '' if hit_v else ' or more',
+                                                       a_ok, '' if hit_a else ' or more'))
+            if not hit_v and v_top < v_want - 1:
+                notes[-1] += ' (no room to go faster)'
+        v = int(min(r[0] for r in res.values()) * 0.85 / 5) * 5
+        a = int(min(r[1] for r in res.values()) * 0.85 / 100) * 100
+        for _ in range(3):               # both motors together, twice
+            if not await self.lost('all', v, a) and not await self.lost('all', v, a, again=True):
+                break
+            v, a = int(v * 0.85 / 5) * 5, int(a * 0.85 / 100) * 100
+        else:
+            return {'v': 0, 'a': 0, 'title': 'No safe speed found',
+                    'msg': 'Each motor was fine alone (%s), but they lost steps together even when slowed down.%s'
+                           % (', '.join(notes), self.why())}
+        return {'v': v, 'a': a, 'title': 'Speed test done',
+                'msg': 'No lost steps at %d mm/s and %d mm/s2, which leaves some room for warm motors. '
+                       'Fastest clean run for each - %s.%s' % (v, a, ', '.join(notes), self.why() if self.slipped > 10 else '')}
+
+    def why(self):
+        if self.slipped > 10:
+            return (' The biggest loss was %d mm, which is more like a slipping pulley or a belt jumping teeth '
+                    'than a weak motor: check the grub screws and belt tension.' % self.slipped)
+        return ' Check belts, pulley grub screws, motor current and that both axes slide freely.'
+
+    def failed(self, p, v, a):
+        return {'v': 0, 'a': 0, 'title': 'Lost steps at the slowest try',
+                'msg': 'The %s lost steps at only %d mm/s and %d mm/s2.%s' % (self.names[p], v, a, self.why())}
+
+
 # ------------------------------------------------------------- one printer
 # ------------------------------------------------------------- diagnostics file
 def redact(text):
@@ -602,6 +741,8 @@ class PrinterSession:
         self.state_macro = ''          # _JKS_STATE as Klipper spells it
         self.soak = None               # the soak history record of this print
         self.soak_task = None
+        self.speed_steps = None        # step counts of the last speed test try
+        self.speed_task = None
         self.slicer_seen = {}          # path -> {'t': time, 'res': read_slicer(), 'shown': bool}
 
     # ---- JSON-RPC
@@ -653,7 +794,7 @@ class PrinterSession:
                 log(self.name, 'not connected (%s) - trying again in %ds' % (e or type(e).__name__, delay))
             except Exception as e:
                 log(self.name, 'error: %r - trying again in %ds' % (e, delay))
-            for t in (self.ready_task, self.beat_task):
+            for t in (self.ready_task, self.beat_task, self.speed_task):
                 if t:
                     t.cancel()
             for fut in self.pending.values():
@@ -746,6 +887,8 @@ class PrinterSession:
             self.tests.clear()
             self.klipper_busy = False
             self.soak_finish('klipper ' + state)
+            if self.speed_task:
+                self.speed_task.cancel()
         if state == 'ready':
             if self.ready_task:
                 self.ready_task.cancel()
@@ -912,7 +1055,46 @@ class PrinterSession:
             log(self.name, 'could not save the soak history: %s' % e)
 
     # ---- typo catcher
+    # ---- automatic speed test
+    async def speed_run(self, script):
+        """One try. The step counts after homing, or None if the test was stopped."""
+        self.speed_steps = None
+        if not await self.gcode(script, timeout=300):
+            raise SpeedTestOver('Klipper refused a move, so the test ended. The reason is in the console just above.')
+        for _ in range(30):             # the counts come as console text, just before or after the answer
+            if self.speed_steps:
+                break
+            if not await self.speed_on():
+                return None
+            await asyncio.sleep(0.1)
+        return self.speed_steps if await self.speed_on() else None
+
+    async def speed_on(self):
+        st = await self.query({'gcode_macro _JKS_SPEED_AUTO': ['running']})
+        return bool((st.get('gcode_macro _JKS_SPEED_AUTO') or {}).get('running'))
+
+    async def speed_test(self):
+        try:
+            st = await self.query({'configfile': ['settings'], 'gcode_macro _JKS_SPEED_AUTO': None})
+            r = await SpeedTest(self, st['configfile']['settings'], st['gcode_macro _JKS_SPEED_AUTO']).run()
+        except SpeedTestOver as e:
+            if not str(e):              # stopped from the popup: Macro has already said so
+                return
+            r = {'v': 0, 'a': 0, 'title': 'Speed test ended', 'msg': str(e)}
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log(self.name, 'speed test: %r' % e)
+            r = {'v': 0, 'a': 0, 'title': 'Speed test ended', 'msg': 'Engine hit a problem and ended the test (%s).' % (str(e) or type(e).__name__)}
+        log(self.name, 'speed test: ' + r['msg'])
+        await self.gcode('_JKS_SPEED_AUTO_DONE V=%d A=%d TITLE="%s" MSG="%s"'
+                         % (r['v'], r['a'], r['title'], gcode_say_text(r['msg'])))
+
     async def on_gcode_response(self, line):
+        counts = step_counts(line)
+        if counts:
+            self.speed_steps = counts
+            return
         mo = re.search(r'Unknown command:\s*"([^"]+)"', line, re.I)
         if not mo:
             return
@@ -1269,6 +1451,12 @@ class PrinterSession:
         elif action == 'swap':      # old soak history no longer fits a new bed, probe...
             self.soak_save({'kind': 'swap_undone' if str(args.get('undone', '0')) == '1' else 'swap',
                             't': int(time.time()), 'what': str(args.get('what', '')), 'engine': VERSION})
+        elif action == 'speed_test':
+            if self.speed_task and not self.speed_task.done():
+                await self.say('the last speed test is still finishing. Try again in a moment.')
+                await self.gcode('_JKS_SPEED_AUTO_STOP')
+            else:
+                self.speed_task = asyncio.ensure_future(self.speed_test())
         elif action == 'diagnostics':
             await self.diagnostics()
         elif action == 'slicer_check':

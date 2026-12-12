@@ -147,6 +147,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_SET_MATERIAL` / `_JKS_SET_NOZZLE` | Tell JKS what's loaded. `_JKS_SET_NOZZLE DIAMETER=0.4 TYPE=hardened_steel STYLE=cht` (optional `MAX_FLOW=25`) |
 | `_JKS_SWAP` | I changed something: pick the part (nozzle, hotend, extruder, probe, bed, surface, MMU, toolhead, belts, mainboard) and JKS lists what to test again, in order. `_JKS_SWAP_LIST` carries on |
 | Smart soak (Settings) | Waits at print start until the bed heater power levels off, instead of a fixed time (off by default, needs a PID bed) |
+| `_JKS_SPEED_AUTO` | Automatic speed test (JKS Engine): finds the fastest speed and acceleration that loses no steps, with no mark to check |
 | `_JKS_FLOW_GUARD` | Hold prints to the speed your max flow test allows (off by default, slows travel too) |
 | `_JKS_NOZZLE_WEAR` | Filament and hours on each nozzle. `RESET=1` when you fit a new one |
 | `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |

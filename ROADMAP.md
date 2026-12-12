@@ -70,7 +70,7 @@ Design settled 2026-12-06 (Claude + Gemini brainstorm).
 - `engine/install.sh`: systemd service (crontab @reboot without systemd), moonraker.asvc, `[update_manager jks-engine]` when cloned with git (the name must match the service or Moonraker refuses it). Installed and running on Chris 2026-12-08.
 - 0.2.0: Spoolman - not-enough-filament check at print start and every 2 min (file `filament_total` minus `filament_used` against the spool's `remaining_length`), material mismatch warning, `_JKS_SPOOL_SET` picker, spool sets the loaded material (not on an MMU), `--dry-run`. Happy Hare's own `spoolman_support: push` keeps the active spool in step on tool changes.
 - 0.3.0: slicer check - on upload, at print start and on `_JKS_SLICER_CHECK`, reads the file's start (512 KB) and the slicer's settings block at the end (160 KB) over HTTP Range, and pops up when JKS won't run right. Tried on the real files on Chris and Larry 2026-12-08: old `_PRINT_START_PHASE_INIT` / `PRINT_START_SET` and a `JKS_PRINT_START` (no underscore) start caught, JKS-sliced files pass. Macro side: first-run "Is your slicer set up?" popup, and `_JKS_PRINT_START` treats missing or `[unfilled]` values as missing and falls back to the material's temperatures.
-- Still to do: the automatic speed test.
+- Automatic speed test: built in 0.4.8, needs its first real run.
 
 ## Calibration and tuning: the full list
 
@@ -100,8 +100,9 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.4.7, flow guard and smart soak (Macro, both off by default):** `flow_guard` caps the speed for a print at max flow / line area and gives it back on end, cancel or the next start. `smart_soak` compares the bed power of the last 90 s with the 90 s before and starts when they are within 0.03. Checked against real Z readings on Chris (350 mm bed) and Larry at 60C; hotter beds still need a test.
 
+**0.4.8, automatic speed test (Macro and Engine):** `jks/calibrations/speed_auto.cfg` makes every move and puts the limits back; Engine's `SpeedTest` reads the counts from `GET_POSITION` and picks the next try. Homes 4 times first to see how well homing repeats. Acceleration first, then speed, one motor at a time, two losses in a row end a climb, 85% of the best, then both motors together twice. Cartesian and CoreXY only. Not yet run on a real printer.
+
 **To add to Engine (needs Python):**
-- Automatic speed test (motor step counts, no mark to read by eye) - already planned above
 - Belt tension compare for CoreXY: run `TEST_RESONANCES` on the A and B belt paths and compare the peaks in numbers, no graph
 - Accelerometer shaper results in words: read the CSV, say which shaper and why
 - Max flow from the extruder or ERCF encoder: watch for slip while pushing faster, no listening needed

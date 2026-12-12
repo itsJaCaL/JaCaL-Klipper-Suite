@@ -131,7 +131,7 @@ _JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CA
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
-MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
+MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE GET_POSITION SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
 MMU_CALIBRATE_GATES MMU_CALIBRATE_TOOLHEAD MMU_TEST_CONFIG
@@ -2208,6 +2208,89 @@ def scenario_flow_guard(macros, delayed):
     sim.require('Flow guard: on', 'popup')
 
 
+def scenario_speed_auto(macros, delayed):
+    """Automatic speed test, the Macro half: refusals, room at the ends, height, limits back, stop, watchdog."""
+    def fresh(kin='cartesian', feats=('speed_test',), **extra):
+        s = {'printer': {'kinematics': kin, 'max_velocity': 300.0, 'max_accel': 3000.0}, 'extruder': {'nozzle_diameter': 0.4},
+             'save_variables': {}, 'pause_resume': {}}
+        s.update(extra)
+        p = printer_base(s)
+        p['print_stats']['state'] = 'standby'
+        p['save_variables']['variables'].clear()
+        sim = Sim(macros, delayed, p, 'Speed auto')
+        sim.step('_JKS_DETECT')
+        sim.step('_JKS_ENGINE_HELLO VERSION=0.4.8 FEATURES=' + ','.join(feats))
+        return p, sim, p['gcode_macro _JKS_SPEED_AUTO']
+    for kw, why in (({'feats': ()}, 'needs JKS Engine'), ({'kin': 'delta'}, 'ordinary Cartesian'), ({'dual_carriage': {}}, 'ordinary Cartesian')):
+        p, sim, me = fresh(**kw)
+        sim.step('_JKS_SPEED_AUTO')
+        sim.require(why, 'refused: %s' % why)
+    p, sim, me = fresh()
+    sim.step('_JKS_CAL_SPEED')
+    sim.require('Find the limit by itself', 'offered in the speed menu')
+    p['print_stats']['state'] = 'printing'
+    sim.step('_JKS_SPEED_AUTO_START')
+    if me['running']:
+        err('[Speed auto] started during a print')
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_SPEED_AUTO_START TOP=9')
+    sim.require("REMOTE jks_engine {'action': 'speed_test'", 'handed to Engine')
+    if not me['running'] or me['top'] != 1.5:
+        err('[Speed auto] start: %s' % me)
+    sim.log.clear()
+    sim.step('_JKS_SPEED_AUTO_RUN PATH=home')
+    sim.require('GET_POSITION', 'shows the counts')
+    for kin, paths in (('cartesian', 'xy'), ('corexy', 'ab')):
+        for path in list(paths) + ['all']:
+            p, sim, me = fresh(kin)
+            sim.step('_JKS_SPEED_AUTO_START')
+            p['toolhead']['homed_axes'] = 'xyz'
+            p['toolhead']['position']['z'] = 0.2
+            sim.log.clear()
+            sim.step('_JKS_SPEED_AUTO_RUN PATH=%s V=400 A=4000' % path)
+            log = list(sim.log)
+            first = [i for i, x in enumerate(log) if x.startswith('G1 X')][0]
+            if not any(x.startswith('G1 Z20') for x in log[:first]):
+                err('[Speed auto] raced without lifting the nozzle')
+            up = log.index('SET_VELOCITY_LIMIT VELOCITY=400.0 ACCEL=4000.0 ACCEL_TO_DECEL=4000.0 MINIMUM_CRUISE_RATIO=0')
+            down = [i for i, x in enumerate(log) if x.startswith('SET_VELOCITY_LIMIT VELOCITY=300')][0]
+            home = [i for i, x in enumerate(log) if x.startswith('G28')][0]
+            if not up < down < home < log.index('GET_POSITION') or 'M400' not in log[up:down]:
+                err('[Speed auto] %s: limits not back before homing' % path)
+            for x in log:
+                mo = re.match(r'G1 X([-\d.]+) Y([-\d.]+)', x)
+                if mo and not all(45 <= float(g) <= 255 for g in mo.groups()):
+                    err('[Speed auto] %s goes too close to the end: %s' % (path, x))
+    # not homed any more: no fast move
+    p['toolhead']['homed_axes'] = ''
+    sim.log.clear()
+    sim.step('_JKS_SPEED_AUTO_RUN PATH=a V=400 A=4000')
+    if sim.saw('G1 X') or me['running']:
+        err('[Speed auto] moved, or kept going, without being homed')
+    # stop, then a late try from Engine
+    sim.step('_JKS_SPEED_AUTO_START')
+    sim.step('_JKS_SPEED_AUTO_STOP')
+    p['toolhead']['homed_axes'] = 'xyz'
+    sim.log.clear()
+    sim.step('_JKS_SPEED_AUTO_RUN PATH=a V=400 A=4000')
+    if any(x.startswith('G1') for x in sim.log) or me['running']:
+        err('[Speed auto] moved after Stop')
+    # Engine went away
+    sim.step('_JKS_SPEED_AUTO_START')
+    p['idle_timeout'] = {'state': 'Ready'}
+    sim.fire('_JKS_SPEED_AUTO_WATCH')
+    if me['running']:
+        err('[Speed auto] the watchdog did not end the test')
+    sv = p['save_variables']['variables']
+    sim.step('_JKS_SPEED_AUTO_DONE V=0 A=0 TITLE="Lost steps" MSG="x"')
+    if 'jks_speed_ok' in sv:
+        err('[Speed auto] saved a failed test')
+    sim.step('_JKS_SPEED_AUTO_DONE V=340 A=4200 TITLE="Speed test done" MSG="fine"')
+    if sv.get('jks_speed_ok') != {'v': 340, 'a': 4200} or 'speed' not in sv.get('jks_cal_done', []):
+        err('[Speed auto] result not saved: %s' % sv)
+    sim.require('max_velocity: 340 and max_accel: 4200', 'says what to set')
+
+
 # Bed temperature and heater power every 10 s, from the moment M190 would let
 # go (real soak tests, 11 Dec 2026). Z had settled 107 s in on Chris, 45 s on Larry.
 SOAK_CHRIS = [(60.81, 0.134), (60.64, 0.203), (60.58, 0.14), (60.44, 0.16), (60.32, 0.246), (60.23, 0.246), (60.14, 0.193), (60.1, 0.282), (60.06, 0.216), (60.02, 0.242), (59.99, 0.192), (59.99, 0.221), (59.98, 0.188), (59.98, 0.166), (59.98, 0.204), (59.98, 0.251), (59.99, 0.231), (60.0, 0.256), (60.01, 0.187), (60.02, 0.196), (60.05, 0.18), (60.05, 0.155), (60.06, 0.183), (60.06, 0.151), (60.06, 0.213), (60.06, 0.109), (60.05, 0.194), (60.05, 0.176), (60.03, 0.134)]
@@ -2976,7 +3059,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

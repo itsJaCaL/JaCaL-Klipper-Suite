@@ -332,5 +332,91 @@ async def diag_file():
     check(len(os.listdir(os.path.join(d, 'diagnostics'))) == 10, 'keeps 10 files')
 asyncio.run(diag_file())
 
+
+# automatic speed test, against a pretend printer whose motors skip over their limit
+class FakeMotors:
+    def __init__(self, kin, v_max, a_max, noise=0, jump=4, stop_at=None, oneoff=None):
+        self.kin, self.v_max, self.a_max, self.noise, self.jump = kin, v_max, a_max, noise, jump
+        self.stop_at, self.oneoff = stop_at, oneoff
+        self.pos, self.n, self.tries, self.name = {'stepper_x': 1000, 'stepper_y': -500}, 0, [], 't/1'
+
+    async def speed_run(self, script):
+        g = dict(x.split('=') for x in script.split()[1:])
+        path, v, a = g['PATH'], int(g['V']), int(g['A'])
+        self.n += 1
+        if self.stop_at and self.n >= self.stop_at:
+            return None
+        if path != 'home':
+            self.tries.append((path, v, a))
+            for p, st in (('x', 'stepper_x'), ('a', 'stepper_x'), ('y', 'stepper_y'), ('b', 'stepper_y')):
+                if path in (p, 'all') and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p]):
+                    self.pos[st] += 16 * self.jump
+            if self.oneoff == len(self.tries):
+                self.pos['stepper_x'] += 64
+        return dict((k, x + (self.noise if self.n % 2 else 0)) for k, x in self.pos.items())
+
+
+def speed(kin, v_max, a_max, v=350.0, a=4500.0, lengths=None, top=1.5, **kw):
+    st = {'microsteps': 16, 'rotation_distance': 40.0, 'full_steps_per_rotation': 200}
+    cfg = {'printer': {'kinematics': kin, 'max_velocity': v, 'max_accel': a}, 'stepper_x': st, 'stepper_y': st}
+    fake = FakeMotors(kin, v_max, a_max, **kw)
+    t = E.SpeedTest(fake, cfg, {'top': top, 'lengths': lengths or {'x': 175.0, 'y': 165.2, 'a': 233.6, 'b': 233.6}})
+    try:
+        return fake, asyncio.run(t.run())
+    except E.SpeedTestOver as e:
+        return fake, str(e)
+
+
+GP = '// mcu: stepper_x:-3200 stepper_x1:-3200 stepper_y:15 stepper_z:9\n// stepper: stepper_x:1.000000 stepper_y:2.000000'
+check(E.step_counts(GP) == {'stepper_x': -3200, 'stepper_y': 15}, 'GET_POSITION line: %r' % E.step_counts(GP))
+check(E.step_counts('// JKS: hello') == {}, 'not a GET_POSITION line')
+check(E.speed_steps(100, 150) == [100, 120, 150], 'tries: %r' % E.speed_steps(100, 150))
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000})
+check(r['v'] and r['v'] <= 400 and r['a'] <= 4000 and r['a'] > 2500, 'Larry-like: %r' % (r,))
+check(max(t[2] for t in f.tries if t[0] == 'y') <= 4000 * 1.2, 'stops climbing after two losses: %r' % f.tries)
+check(f.tries[-1] == ('all', r['v'], r['a']) and f.tries[-2] == f.tries[-1], 'ends with the final check twice')
+f, r = speed('corexy', {'a': 9999, 'b': 9999}, {'a': 99999, 'b': 99999}, v=600.0, a=25000.0, lengths={'a': 384.0, 'b': 384.0})
+check(r['v'] and 'or more' in r['msg'] and set(t[0] for t in f.tries) == {'a', 'b', 'all'}, 'no limit found: %r' % (r,))
+check(max(t[1] for t in f.tries) <= 900 and max(t[2] for t in f.tries) <= 37500, 'never over 1.5x: %r' % f.tries)
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, top=1.0)
+check(max(t[1] for t in f.tries) <= 350 and max(t[2] for t in f.tries) <= 4500, 'never over printer.cfg: %r' % f.tries)
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=900.0, a=2000.0, lengths={'x': 80.0, 'y': 80.0})
+check('no room to go faster' in r['msg'] and max(t[1] for t in f.tries) ** 2 <= 0.8 * 80 * 3000, 'short bed: %r' % (r,))
+f, r = speed('cartesian', {'x': 50, 'y': 400}, {'x': 6000, 'y': 4000})
+check(r['v'] == 0 and 'X motor lost steps at only' in r['msg'], 'fails at the start: %r' % (r,))
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, jump=100)
+check('grub screws' in r['msg'], 'a 20 mm loss is a slipping belt: %r' % (r,))
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, oneoff=2)
+check(r['v'] and f.tries[1] == f.tries[2], 'a one-off loss is tried again: %r' % f.tries[:4])
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, noise=20)
+check(isinstance(r, dict) and r['v'] and r['a'] <= 4000, 'a little homing noise is fine: %r' % (r,))
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, noise=40)
+check('Homing lands' in r and not f.tries, 'bad homing: nothing fast is tried: %r' % (r,))
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, stop_at=8)
+check(r == '' and f.n == 8, 'stopped: quiet, and no more moves: %r' % (r,))
+
+
+async def speed_session():
+    ps = E.PrinterSession('t/1', 'nowhere')
+    ps.has_hello, ps.state = True, 'ready'
+    sent, on = [], [True]
+
+    async def call(method, params=None, timeout=30):
+        sent.append((params or {}).get('script', ''))
+        if method == 'printer.gcode.script':
+            if 'SPEED_AUTO_RUN' in sent[-1]:
+                await ps.on_gcode_response(GP)
+            return 'ok'
+        return {'status': {'gcode_macro _JKS_SPEED_AUTO': {'running': on[0]}}}
+    ps.call = call
+    check(await ps.speed_run('_JKS_SPEED_AUTO_RUN PATH=home') == {'stepper_x': -3200, 'stepper_y': 15}, 'counts come back')
+    on[0] = False
+    check(await ps.speed_run('_JKS_SPEED_AUTO_RUN PATH=home') is None, 'stopped in the popup')
+    await ps.on_macro_status({'gcode_macro _JKS_SPEED_AUTO': {'running': True}})
+    check(ps.busy(), 'busy during the speed test')
+
+
+asyncio.run(speed_session())
+
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)
