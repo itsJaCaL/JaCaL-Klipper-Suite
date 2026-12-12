@@ -3,6 +3,7 @@
     python tools/check_engine.py
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'engine'))
@@ -459,8 +460,6 @@ async def speed_session():
 
 asyncio.run(speed_session())
 
-print('\n%d problem(s).' % len(ERRORS))
-sys.exit(1 if ERRORS else 0)
 
 # printer.cfg changes: the edit itself
 CFG = ('[include mmu/base/*.cfg]\n[include jks/jks_loader.cfg]\n\n[printer]\nkinematics: corexy\nmax_velocity: 600  # fast\n'
@@ -520,6 +519,14 @@ bak = [p for p in disk if p.endswith('.bak')]
 check(len(bak) == 1 and disk[bak[0]] == CFG and 'max_velocity: 445' in disk['printer.cfg'], 'written, with a backup: %r' % list(disk))
 check(calls.count('machine.services.restart') == 1 and any('printer.cfg changed' in s for s in said), 'restarted and told: %r' % said)
 check(any('jks_speed_use' in s for s in said), 'the save_variables limits are dropped once printer.cfg has them')
+# what Klipper's SAVE_VARIABLE does with every value Engine sends (a bad one shuts Klipper down)
+import ast
+for s in said:
+    for mo in re.finditer(r'SAVE_VARIABLE VARIABLE=\w+ VALUE="([^"]*)"', s):
+        try:
+            ast.literal_eval(mo.group(1))
+        except Exception as e:
+            check(False, 'Engine sends a SAVE_VARIABLE Klipper would crash on: %s (%r)' % (mo.group(1), e))
 ps, disk, said, calls = asyncio.run(cfg_flow('error'))
 check(disk['printer.cfg'] == CFG and calls.count('machine.services.restart') == 2 and any('put the old printer.cfg back' in s for s in said),
       'Klipper would not start: old file back: %r' % said)
@@ -560,3 +567,5 @@ r = E.size_result(chris, 'corexy', 'x', {'mcu': {'stepper_x': 0, 'stepper_y': 0}
                   {'mcu': {'stepper_x': -400 * 160 + 40 * 160, 'stepper_y': -400 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})
 check(r['opt'] == 'position_max' and abs(r['far'] - 384.0) < 0.01 and r['val'] == 382.0, 'Chris X: %r' % r)
 
+print('\n%d problem(s).' % len(ERRORS))
+sys.exit(1 if ERRORS else 0)

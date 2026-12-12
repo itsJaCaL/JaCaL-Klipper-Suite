@@ -1360,7 +1360,8 @@ class PrinterSession:
     async def speed_cfg(self, v, a):
         if await self.set_printer_cfg('printer', {'max_velocity': int(v), 'max_accel': int(a)}, 'speed test') is True:
             await asyncio.sleep(5)      # let JKS boot first
-            await self.gcode('SAVE_VARIABLE VARIABLE=jks_speed_use VALUE="{ {} }"\n'
+            # sent straight to Klipper, not through a macro: plain Python text, no Jinja braces
+            await self.gcode('SAVE_VARIABLE VARIABLE=jks_speed_use VALUE="{}"\n'
                              '_JKS_NOTIFY TITLE="printer.cfg changed" MSG="max_velocity is now %d and max_accel %d. '
                              'The old lines are still in printer.cfg as comments."' % (v, a))
 
