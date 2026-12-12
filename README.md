@@ -147,6 +147,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_SET_MATERIAL` / `_JKS_SET_NOZZLE` | Tell JKS what's loaded. `_JKS_SET_NOZZLE DIAMETER=0.4 TYPE=hardened_steel STYLE=cht` (optional `MAX_FLOW=25`) |
 | `_JKS_SWAP` | I changed something: pick the part (nozzle, hotend, extruder, probe, bed, surface, MMU, toolhead, belts, mainboard) and JKS lists what to test again, in order. `_JKS_SWAP_LIST` carries on |
 | Smart soak (Settings) | Waits at print start until the bed heater power levels off, instead of a fixed time (off by default, needs a PID bed) |
+| `JKS_FIND_SIZE` | Find how far each axis really travels (push it to the far end by hand, JKS homes and counts the steps), and fix position_min / position_max in printer.cfg (JKS Engine) |
 | `JKS_SPEED_TEST` | The automatic speed test from the macros panel, with boxes for your own top and start numbers |
 | `_JKS_SPEED_AUTO` | Automatic speed test (JKS Engine): finds the fastest speed and acceleration that loses no steps, with no mark to check |
 | `_JKS_SPEED_USE` | Use your own speed and acceleration limits without changing printer.cfg (JKS sets them at every start). `CLEAR=1` goes back. With Engine, the result can be written into printer.cfg instead, after two yes presses |

@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 
 VERSION = '0.4.8'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -531,7 +531,7 @@ def speed_log_summary(recs):
         return ''
     tries = [r for r in recs[start:] if r.get('kind') == 'try']
     when = time.strftime('%d %b at %H:%M', time.localtime(recs[start].get('t', 0)))
-    names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B', 'all': 'final check', 'short': 'short-move check', 'home': 'homing check'}
+    names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B', 'all': 'final check', 'short': 'short-move check', 'infill': 'infill test', 'home': 'homing check'}
     if not tries:
         return 'The automatic speed test of %s stopped while it was homing, before anything fast.' % when
     last = tries[-1]
@@ -609,6 +609,44 @@ def edit_section(text, section, new, note):
     return '\n'.join(lines), changes
 
 
+def position_report(line):
+    """The mcu counts (stepper_x/y/z) and the toolhead X Y Z from a GET_POSITION reply, or None."""
+    mo = re.search(r'mcu:([^\n]*)', line)
+    th = re.search(r'toolhead:\s*X:(-?[\d.]+)\s+Y:(-?[\d.]+)\s+Z:(-?[\d.]+)', line)
+    if not mo or not th:
+        return None
+    return {'mcu': dict((k, int(v)) for k, v in re.findall(r'(stepper_[xyz]):(-?\d+)', mo.group(1))),
+            'pos': {'x': float(th.group(1)), 'y': float(th.group(2)), 'z': float(th.group(3))}}
+
+
+def mm_per_count(cfg, name):
+    s = cfg[name]
+    gear = 1.0
+    for g in s.get('gear_ratio') or []:
+        gear *= float(g[0]) / float(g[1])
+    return float(s['rotation_distance']) / (float(s.get('full_steps_per_rotation', 200)) * gear * float(s['microsteps']))
+
+
+def axis_moved(cfg, kin, axis, before, after):
+    """mm the axis moved between two mcu count readings."""
+    d = dict((k, (after[k] - before[k]) * mm_per_count(cfg, k)) for k in after if k in before)
+    if axis == 'z' or kin == 'cartesian':
+        return d['stepper_' + axis]
+    return (d['stepper_x'] + d['stepper_y']) / 2 if axis == 'x' else (d['stepper_x'] - d['stepper_y']) / 2
+
+
+def size_result(cfg, kin, axis, before, after):
+    """{'travel', 'opt', 'val', 'old', 'far'} - where the far end really is, and what printer.cfg should say."""
+    st = cfg['stepper_' + axis]
+    lo, hi = float(st.get('position_min', 0)), float(st['position_max'])
+    far = after['pos'][axis] - axis_moved(cfg, kin, axis, before['mcu'], after['mcu'])
+    home = float(st['position_endstop']) if 'position_endstop' in st else 0.0      # a probe homes Z at about 0
+    at_max = home > (lo + hi) / 2
+    if at_max:
+        return {'travel': round(home - far, 1), 'opt': 'position_min', 'val': float(int(far + 2.999)), 'old': lo, 'far': far}
+    return {'travel': round(far - home, 1), 'opt': 'position_max', 'val': float(int(far - 2)), 'old': hi, 'far': far}
+
+
 class SpeedTestOver(Exception):
     """Stopped by the user, or it can't go on. The text is for the user ('' = nothing to say)."""
 
@@ -623,6 +661,7 @@ class SpeedTest:
         self.v_top = float(var.get('v_top') or 0) or self.v_cfg * self.top
         self.a_top = float(var.get('a_top') or 0) or self.a_cfg * self.top
         self.v_from, self.a_from = float(var.get('v_from') or 0), float(var.get('a_from') or 0)
+        self.mode = str(var.get('mode') or 'limits')
         self.corexy = pr['kinematics'] != 'cartesian'
         self.paths = ['x', 'y'] if not self.corexy else ['a', 'b']
         self.names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B'}
@@ -698,6 +737,10 @@ class SpeedTest:
     async def run(self):
         """{'v', 'a', 'msg', 'title'}"""
         await self.homing()
+        if self.mode == 'chart':
+            return await self.chart()
+        if self.mode == 'infill':
+            return await self.infill()
         res, notes, hits = {}, [], []
         for p in self.paths:
             room = 0.8 * float(self.lengths[p])          # mm to speed up and slow down in
@@ -740,6 +783,41 @@ class SpeedTest:
         return {'v': v, 'a': a, 'title': 'Speed test done',
                 'msg': 'No lost steps at %d mm/s and %d mm/s2, long and short moves, which leaves some room for warm motors. '
                        'Fastest clean run for each - %s.%s' % (v, a, ', '.join(notes), self.why() if self.slipped > 10 else '')}
+
+    async def chart(self):
+        """The best clean acceleration at 4 speeds for each motor. Nothing saved."""
+        rows = []
+        for p in self.paths:
+            room = 0.8 * float(self.lengths[p])
+            v_hi = min(self.v_top, (room * self.a_top) ** 0.5)
+            got = []
+            for f in (0.25, 0.5, 0.75, 1.0):
+                v = int(v_hi * f / 5) * 5
+                a_lo = max(self.a_from or self.a_cfg * 0.5, v * v / room)   # slower than this never reaches v
+                if a_lo >= self.a_top:
+                    got.append('%d mm/s: too long a run needed' % v)
+                    continue
+                best, hit = await self.climb(p, [(v, a) for a in speed_steps(a_lo, self.a_top, 1.25)])
+                got.append('%d mm/s: %s' % (v, ('%d%s' % (best[1], '' if hit else ' or more')) if best else 'lost steps even at %d' % a_lo))
+            rows.append('%s - %s' % (self.names[p], ', '.join(got)))
+        return {'v': 0, 'a': 0, 'title': 'Speed and acceleration chart',
+                'msg': 'Highest clean acceleration (mm/s2) at each speed. %s. Use the lower motor of each pair, and keep '
+                       'about 15%% back for warm motors and a loaded head. Nothing was saved.' % '. '.join(rows)}
+
+    async def infill(self):
+        """Do these numbers survive infill shapes? Try 15% slower up to 3 times."""
+        v, a = int(self.v_from or self.v_cfg), int(self.a_from or self.a_cfg)
+        first = (v, a)
+        for _ in range(4):
+            if not await self.lost('infill', v, a) and not await self.lost('infill', v, a, again=True):
+                if (v, a) == first:
+                    return {'v': 0, 'a': 0, 'title': 'Infill test passed',
+                            'msg': 'No lost steps at %d mm/s and %d mm/s2 through zigzags, diagonals, wavy lines and tiny moves, twice.' % (v, a)}
+                return {'v': v, 'a': a, 'title': 'Infill test: slower is safer',
+                        'msg': '%d mm/s and %d mm/s2 lost steps in the infill shapes. %d mm/s and %d mm/s2 got through twice.' % (first + (v, a))}
+            v, a = int(v * 0.85 / 5) * 5, int(a * 0.85 / 100) * 100
+        return {'v': 0, 'a': 0, 'title': 'Infill test failed',
+                'msg': 'Lost steps in the infill shapes even at %d mm/s and %d mm/s2.%s' % (v, a, self.why())}
 
     def why(self):
         if self.slipped > 10:
@@ -852,6 +930,7 @@ class PrinterSession:
         self.soak_task = None
         self.speed_steps = None        # step counts of the last speed test try
         self.speed_task = None
+        self.position = None           # the last GET_POSITION reply
         self.cfg_task = None          # changing printer.cfg (survives the Klipper restart it asks for)
         self.slicer_seen = {}          # path -> {'t': time, 'res': read_slicer(), 'shown': bool}
 
@@ -1330,7 +1409,41 @@ class PrinterSession:
         await self.gcode('_JKS_SPEED_AUTO_DONE V=%d A=%d NOLIMIT=%d TITLE="%s" MSG="%s"'
                          % (r['v'], r['a'], r.get('nolimit', 0), r['title'], gcode_say_text(r['msg'])))
 
+    async def get_position(self):
+        self.position = None
+        if not await self.gcode('GET_POSITION'):
+            return None
+        for _ in range(30):
+            if self.position:
+                break
+            await asyncio.sleep(0.1)
+        return self.position
+
+    async def measure_axis(self, axis):
+        st = await self.query({'configfile': ['settings']})
+        cfg = st['configfile']['settings']
+        kin = cfg['printer']['kinematics']
+        before = await self.get_position()
+        if not before:
+            return await self.say('could not read the motor positions, so nothing was measured.')
+        if not await self.gcode('G28 %s' % axis.upper(), timeout=600):
+            return await self.say('homing %s failed, so nothing was measured. If it ran out of travel before the switch, the axis is '
+                                  'more than 1.5 times longer than printer.cfg says: raise position_max a bit by hand and measure again.' % axis.upper())
+        after = await self.get_position()
+        if not after:
+            return await self.say('could not read the motor positions after homing, so nothing was measured.')
+        r = size_result(cfg, kin, axis, before, after)
+        log(self.name, 'measured %s: %r' % (axis, r))
+        if r['travel'] < 20:
+            return await self.say('%s only moved %.1f mm while homing - was it pushed to the far end? Try again.' % (axis.upper(), r['travel']))
+        fmt = lambda x: ('%d' % x) if x == int(x) else ('%.1f' % x)
+        await self.gcode('_JKS_SIZE_DONE AXIS=%s TRAVEL=%.1f OPT=%s VAL=%s OLD=%s FAR="%s"'
+                         % (axis, r['travel'], r['opt'], fmt(r['val']), fmt(r['old']), gcode_say_text('%.1f' % r['far'])))
+
     async def on_gcode_response(self, line):
+        pos = position_report(line) if 'mcu:' in line else None
+        if pos:
+            self.position = pos
         counts = step_counts(line)
         if counts:
             self.speed_steps = counts
@@ -1697,6 +1810,20 @@ class PrinterSession:
                 await self.gcode('_JKS_SPEED_AUTO_STOP')
             else:
                 self.speed_task = asyncio.ensure_future(self.speed_test())
+        elif action == 'measure_axis':
+            ax = str(args.get('axis', '')).lower()
+            if ax not in ('x', 'y', 'z') or self.busy():
+                await self.say('nothing measured: %s.' % ('the printer is busy' if self.busy() else 'AXIS= x, y or z'))
+            else:
+                self.speed_task = asyncio.ensure_future(self.measure_axis(ax))
+        elif action == 'cfg_set':
+            sec, opt, val = str(args.get('section', '')).lower(), str(args.get('opt', '')).lower(), str(args.get('val', ''))
+            if not re.match(r'^[a-z0-9_ ]+$', sec) or not re.match(r'^[a-z0-9_]+$', opt) or not re.match(r'^-?[\d.]+$', val):
+                await self.say('printer.cfg was not changed: that setting looks wrong.')
+            elif self.cfg_task and not self.cfg_task.done():
+                await self.say('JKS is already changing printer.cfg.')
+            else:
+                self.cfg_task = asyncio.ensure_future(self.set_printer_cfg(sec, {opt: val}, 'size check'))
         elif action == 'speed_cfg':
             try:
                 v, a = int(float(args.get('v', 0))), int(float(args.get('a', 0)))

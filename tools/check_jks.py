@@ -2344,6 +2344,32 @@ def scenario_speed_auto(macros, delayed):
     if (me['v_top'], me['a_top'], me['v_from'], me['a_from']) != (900.0, 12000.0, 445.0, 0.0):
         err('[Speed auto] JKS_SPEED_TEST boxes: %s' % me)
     sim.step('_JKS_SPEED_AUTO_STOP')
+    # chart and infill: start popups, the mode for Engine, infill moves stay on the bed
+    sim.step('_JKS_SPEED_AUTO_CHART')
+    sim.require('MODE=chart TOP=2', 'chart start')
+    sim.step('_JKS_SPEED_AUTO_START MODE=chart TOP=2')
+    if me['mode'] != 'chart':
+        err('[Speed auto] chart mode: %s' % me)
+    sim.step('_JKS_SPEED_AUTO_STOP')
+    sim.step('_JKS_SPEED_AUTO_INFILL')
+    sim.require('MODE=infill TOP=1 V_FROM=445 A_FROM=5700', 'infill uses the last result')
+    sim.step('_JKS_SPEED_AUTO_START MODE=infill TOP=1 V_FROM=445 A_FROM=5700')
+    p['toolhead']['homed_axes'] = 'xyz'
+    p['toolhead']['position']['z'] = 30
+    sim.log.clear()
+    sim.step('_JKS_SPEED_AUTO_RUN PATH=infill V=445 A=5700')
+    moves = [x for x in sim.log if re.match(r'G1 X', x)]
+    if len(moves) < 150:
+        err('[Speed auto] infill: only %d moves' % len(moves))
+    for x in moves:
+        mo = re.match(r'G1 X([-\d.]+) Y([-\d.]+)', x)
+        if not all(45 <= float(g) <= 255 for g in mo.groups()):
+            err('[Speed auto] infill goes too close to the end: %s' % x)
+    sim.step('_JKS_SPEED_AUTO_STOP')
+    sim.step('_JKS_SPEED_AUTO_START MODE=nonsense')
+    if me['mode'] != 'limits':
+        err('[Speed auto] unknown mode kept: %s' % me['mode'])
+    sim.step('_JKS_SPEED_AUTO_STOP')
     # go higher from the last result, and your own numbers
     p['print_stats']['state'] = 'standby'
     sim.step('_JKS_SPEED_AUTO_HIGHER')
@@ -2409,6 +2435,53 @@ def scenario_smart_soak(macros, delayed):
         p, sim, st = begin(**kw)
         if st['job']['smart'] or (st['stage'] == 'soak') != want:
             err('[smart soak] %s: smart %s, stage %s' % (kw, st['job']['smart'], st['stage']))
+
+
+def scenario_size(macros, delayed):
+    """Find my printer size: needs Engine, motors off, the right motors for Z, the result, two yes presses."""
+    s = {'printer': {'kinematics': 'cartesian', 'max_velocity': 300.0, 'max_accel': 3000.0},
+         'stepper_x': {'position_min': -5.0, 'position_max': 245.0, 'position_endstop': -5.0},
+         'stepper_y': {'position_min': 0.0, 'position_max': 388.0, 'position_endstop': 388.0},
+         'stepper_z': {'position_min': -5.0, 'position_max': 270.0}, 'stepper_z1': {},
+         'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'pause_resume': {}}
+    p = printer_base(s)
+    p['print_stats']['state'] = 'standby'
+    sim = Sim(macros, delayed, p, 'Size')
+    sim.step('_JKS_DETECT')
+    sim.step('JKS_FIND_SIZE')
+    sim.require('needs JKS Engine', 'no Engine')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.8 FEATURES=measure,cfg_write')
+    sim.step('JKS_FIND_SIZE')
+    sim.require('X - printer.cfg says -5 to 245', 'axis list')
+    sim.step('_JKS_SIZE_AXIS AXIS=x')
+    sim.require('the far end, away from the home switch', 'X homes at min: push to max')
+    sim.step('_JKS_SIZE_AXIS AXIS=y')
+    sim.require('the end nearest 0', 'Y homes at max: push to min')
+    sim.log.clear()
+    sim.step('_JKS_SIZE_AXIS AXIS=x STEP=2')
+    sim.require('M84', 'motors off')
+    sim.log.clear()
+    sim.step('_JKS_SIZE_AXIS AXIS=z STEP=2')
+    if not sim.saw('G28 X Y') or not sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_z ENABLE=0') or not sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_z1 ENABLE=0') or sim.saw('M84'):
+        err('[Size] Z: %s' % sim.log)
+    sim.step('_JKS_SIZE_GO AXIS=z')
+    sim.require("REMOTE jks_engine {'action': 'measure_axis', 'args': {'axis': 'z'}}", 'Engine measures')
+    sim.step('_JKS_SIZE_DONE AXIS=x TRAVEL=267.0 OPT=position_max VAL=260 OLD=245 FAR="262.0"')
+    sim.require('More room than printer.cfg allows', 'more room')
+    sim.require('_JKS_CFG_CHANGE SECTION=stepper_x OPT=position_max VAL=260', 'offers printer.cfg')
+    sim.out.clear()
+    sim.log.clear()
+    sim.step('_JKS_SIZE_DONE AXIS=x TRAVEL=248.0 OPT=position_max VAL=245 OLD=245 FAR="245.4"')
+    if sim.saw('_JKS_CFG_CHANGE'):
+        err('[Size] offered a change that is not one')
+    sim.log.clear()
+    sim.step('_JKS_CFG_CHANGE SECTION=stepper_x OPT=position_max VAL=260')
+    sim.require('position_max 245.0 becomes 260', 'first yes')
+    sim.step('_JKS_CFG_CHANGE SECTION=stepper_x OPT=position_max VAL=260 STEP=2')
+    if sim.saw('REMOTE'):
+        err('[Size] printer.cfg asked for before the second yes')
+    sim.step('_JKS_CFG_CHANGE SECTION=stepper_x OPT=position_max VAL=260 STEP=3')
+    sim.require("REMOTE jks_engine {'action': 'cfg_set', 'args': {'section': 'stepper_x', 'opt': 'position_max', 'val': '260'}}", 'Engine changes it')
 
 
 def scenario_larry(macros, delayed):
@@ -3125,7 +3198,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

@@ -354,7 +354,7 @@ class FakeMotors:
             self.tries.append((path, v, a))
             for p, st in (('x', 'stepper_x'), ('a', 'stepper_x'), ('y', 'stepper_y'), ('b', 'stepper_y')):
                 short = path == 'short' and a > self.a_max.get(p, 1e9)
-                if (path in (p, 'all') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p]):
+                if (path in (p, 'all', 'infill') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p]):
                         self.pos[st] += 16 * self.jump
             if self.oneoff == len(self.tries):
                 self.pos['stepper_x'] += 64
@@ -524,4 +524,39 @@ ps, disk, said, calls = asyncio.run(cfg_flow('error'))
 check(disk['printer.cfg'] == CFG and calls.count('machine.services.restart') == 2 and any('put the old printer.cfg back' in s for s in said),
       'Klipper would not start: old file back: %r' % said)
 E.asyncio.sleep = real_sleep
+
+# chart and infill test
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, top=2.0, var={'mode': 'chart'})
+check(r['title'] == 'Speed and acceleration chart' and r['v'] == 0 and r['msg'].count('mm/s:') == 8, 'chart: %r' % (r,))
+check(all(t[1] ** 2 <= 0.8 * 175 * t[2] * 1.01 for t in f.tries if t[0] == 'x'), 'every chart try can reach its speed')
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, var={'mode': 'infill', 'v_from': 445, 'a_from': 5700})
+check(r['title'] == 'Infill test passed' and r['v'] == 0 and f.tries == [('infill', 445, 5700)] * 2, 'infill passed: %r %r' % (r, f.tries))
+f, r = speed('cartesian', {'x': 400, 'y': 9999}, {'x': 99999, 'y': 99999}, var={'mode': 'infill', 'v_from': 445, 'a_from': 5700})
+check(r['title'] == 'Infill test: slower is safer' and r['v'] == 375 and r['a'] == 4800, 'infill slower: %r' % (r,))
+
+# find my printer size
+GP2 = ('// mcu: stepper_x:%d stepper_y:%d stepper_z:%d\n// stepper: stepper_x:0\n// kinematic: X:0\n'
+       '// toolhead: X:%s Y:%s Z:%s E:0.000000\n// gcode: X:0')
+pr = E.position_report(GP2 % (100, -50, 7, '-5.000000', '110.500000', '10.000000'))
+check(pr == {'mcu': {'stepper_x': 100, 'stepper_y': -50, 'stepper_z': 7}, 'pos': {'x': -5.0, 'y': 110.5, 'z': 10.0}}, 'GET_POSITION: %r' % pr)
+st80 = {'microsteps': 16, 'rotation_distance': 40.0, 'full_steps_per_rotation': 200}
+larry = {'stepper_x': dict(st80, position_min=-5.0, position_max=245.0, position_endstop=-5.0),
+         'stepper_y': dict(st80, position_min=-5.0, position_max=231.0, position_endstop=-5.0),
+         'stepper_z': {'microsteps': 16, 'rotation_distance': 8.0, 'position_min': -5.0, 'position_max': 270.0}}
+# X pushed to 262 by hand, homes to -5: 267 mm = 21360 counts back
+r = E.size_result(larry, 'cartesian', 'x', {'mcu': {'stepper_x': 30000, 'stepper_y': 0, 'stepper_z': 0}},
+                  {'mcu': {'stepper_x': 30000 - 21360, 'stepper_y': 0, 'stepper_z': 0}, 'pos': {'x': -5.0, 'y': 0, 'z': 0}})
+check(r['opt'] == 'position_max' and r['travel'] == 267.0 and r['val'] == 260.0 and r['old'] == 245.0, 'Larry X: %r' % r)
+st160 = {'microsteps': 32, 'rotation_distance': 40.0, 'full_steps_per_rotation': 200}
+chris = {'stepper_x': dict(st160, position_min=-16.0, position_max=393.0, position_endstop=-16.0),
+         'stepper_y': dict(st160, position_min=0.0, position_max=388.0, position_endstop=388.0),
+         'stepper_x1': st160, 'stepper_y1': st160}
+# CoreXY Y homes at 388; pushed by hand to y = -3. Y move of +391 mm: A +391, B -391 (x unchanged), then the override moves X +40
+r = E.size_result(chris, 'corexy', 'y', {'mcu': {'stepper_x': 0, 'stepper_y': 0}},
+                  {'mcu': {'stepper_x': 391 * 160 + 40 * 160, 'stepper_y': -391 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})
+check(r['opt'] == 'position_min' and r['travel'] == 391.0 and r['val'] == -0.0 + -0.0 + 0.0 or r['val'] == 0.0, 'Chris Y: %r' % r)
+check(abs(r['far'] + 3.0) < 0.01, 'Chris Y far end: %r' % r)
+r = E.size_result(chris, 'corexy', 'x', {'mcu': {'stepper_x': 0, 'stepper_y': 0}},
+                  {'mcu': {'stepper_x': -400 * 160 + 40 * 160, 'stepper_y': -400 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})
+check(r['opt'] == 'position_max' and abs(r['far'] - 384.0) < 0.01 and r['val'] == 382.0, 'Chris X: %r' % r)
 
