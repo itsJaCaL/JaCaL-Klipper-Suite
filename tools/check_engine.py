@@ -8,11 +8,14 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'engine'))
 import jks_engine as E  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ERRORS = []
+CHECKS = [0]
 
 
 def check(cond, what):
+    CHECKS[0] += 1
     if not cond:
         ERRORS.append(what)
         print('FAIL', what)
@@ -567,5 +570,8 @@ r = E.size_result(chris, 'corexy', 'x', {'mcu': {'stepper_x': 0, 'stepper_y': 0}
                   {'mcu': {'stepper_x': -400 * 160 + 40 * 160, 'stepper_y': -400 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})
 check(r['opt'] == 'position_max' and abs(r['far'] - 384.0) < 0.01 and r['val'] == 382.0, 'Chris X: %r' % r)
 
-print('\n%d problem(s).' % len(ERRORS))
-sys.exit(1 if ERRORS else 0)
+# keep this the very last thing: it fails the run if any test above was skipped
+import check_guard  # noqa: E402
+for prob in check_guard.structure(os.path.abspath(__file__), lambda n: n != 'check' and not n.startswith('_')):
+    check(False, prob)
+check_guard.finish('check_engine', CHECKS[0], 'checks', ERRORS)

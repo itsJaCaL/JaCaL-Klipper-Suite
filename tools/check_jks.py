@@ -25,6 +25,10 @@ VERBOSE = '-v' in sys.argv
 ERRORS = []
 
 
+RAN = []          # scenarios that ran
+STEPS = [0]       # commands the simulator ran
+
+
 def err(msg):
     if msg in ERRORS:
         return
@@ -212,6 +216,7 @@ class Sim:
         line = line.strip()
         if not line:
             return
+        STEPS[0] += 1
         cmd, _, args = line.partition(' ')
         cmd = cmd.upper()
         self.log.append(line)
@@ -3205,26 +3210,38 @@ def main():
         except AssertionError as e:
             err('%s: %s' % (fn.__name__, e))
         print('ran', fn.__name__)
+        RAN.append(fn.__name__)
     m, d = build(load(user))
     try:
         scenario_layers(m, d)
     except AssertionError as e:
         err('scenario_layers: %s' % e)
     print('ran scenario_layers')
+    RAN.append('scenario_layers')
     m, d = build(load(user))
     try:
         scenario_yumi_ideas(m, d)
     except AssertionError as e:
         err('scenario_yumi_ideas: %s' % e)
     print('ran scenario_yumi_ideas')
+    RAN.append('scenario_yumi_ideas')
     m, d = build(load(user + [os.path.join(ROOT, 'jks', 'aliases', 'beeper_aliases.cfg')]))
     try:
         scenario_km_extras(m, d)
     except AssertionError as e:
         err('scenario_km_extras: %s' % e)
     print('ran scenario_km_extras')
-    print('\n%d problem(s).' % len(ERRORS))
-    sys.exit(1 if ERRORS else 0)
+    RAN.append('scenario_km_extras')
+    # every scenario has to have run, and as many commands as last time (see check_guard.py)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_guard
+    ran = set(RAN)
+    for name in sorted(n for n in globals() if n.startswith('scenario_') and callable(globals()[n])):
+        if name not in ran:
+            err('%s is never run - add it to the list in main()' % name)
+    for prob in check_guard.structure(os.path.abspath(__file__), lambda n: n.startswith('scenario_')):
+        err(prob)
+    check_guard.finish('check_jks', STEPS[0], 'simulated commands in %d scenarios' % len(ran), ERRORS)
 
 
 if __name__ == '__main__':
