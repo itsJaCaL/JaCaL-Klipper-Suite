@@ -19,6 +19,7 @@ import base64
 import configparser
 import datetime
 import difflib
+import fnmatch
 import hashlib
 import json
 import os
@@ -33,7 +34,7 @@ import urllib.parse
 import urllib.request
 
 VERSION = '0.4.8'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -523,6 +524,91 @@ def speed_steps(low, high, ratio=1.2):
     return out + [int(high)]
 
 
+def speed_log_summary(recs):
+    """Plain words for a speed test that never finished, from its log lines. '' if the last one did."""
+    start = max((i for i, r in enumerate(recs) if r.get('kind') == 'start'), default=None)
+    if start is None or any(r.get('kind') in ('done', 'reported') for r in recs[start:]):
+        return ''
+    tries = [r for r in recs[start:] if r.get('kind') == 'try']
+    when = time.strftime('%d %b at %H:%M', time.localtime(recs[start].get('t', 0)))
+    names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B', 'all': 'final check', 'short': 'short-move check', 'home': 'homing check'}
+    if not tries:
+        return 'The automatic speed test of %s stopped while it was homing, before anything fast.' % when
+    last = tries[-1]
+    best = {}
+    for r in tries:
+        if not r.get('lost') and r['path'] in ('x', 'y', 'a', 'b'):
+            b = best.get(r['path'], (0, 0))
+            best[r['path']] = (max(b[0], r['v']), max(b[1], r['a']))
+    got = '; '.join('%s %d mm/s and %d mm/s2' % (names[p], v, a) for p, (v, a) in sorted(best.items()))
+    return ('The automatic speed test of %s stopped before it finished (a power cut, restart or emergency stop). '
+            'It had got to the %s at %d mm/s and %d mm/s2%s. Fastest with no lost steps so far: %s. '
+            'Nothing was saved and the normal limits are back. Run it again from the start when you are ready.'
+            % (when, names.get(last['path'], last['path']), last['v'], last['a'],
+               ', which lost %.1f mm' % last['mm'] if last.get('lost') else '', got or 'none yet'))
+
+
+# ------------------------------------------------------------- printer.cfg changes
+# Only after two yes presses in Mainsail. The old line stays as a comment just above the new one,
+# a full copy is saved next to the file first, and a Klipper that won't start gets the old file back.
+SAVE_CONFIG_MARK = '#*# <'
+
+
+def cfg_includes(text):
+    return [m.group(1).strip() for m in re.finditer(r'(?m)^\[include\s+([^\]]+)\]', text)]
+
+
+def find_section(files, root, section, read):
+    """The files (in the order Klipper reads them) that have [section]. read(path) gives the text or None."""
+    seen, found, todo = set(), [], [root]
+    while todo:
+        path = todo.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        text = read(path)
+        if text is None:
+            continue
+        body = text.split(SAVE_CONFIG_MARK)[0]
+        if re.search(r'(?m)^\[%s\]\s*$' % re.escape(section), body):
+            found.append(path)
+        here = os.path.dirname(path)
+        for pat in cfg_includes(body):
+            full = os.path.normpath(os.path.join(here, pat)).replace('\\', '/')
+            todo.extend(sorted(f for f in files if fnmatch.fnmatchcase(f, full)) if any(c in full for c in '*?[') else [full])
+    return found
+
+
+def edit_section(text, section, new, note):
+    """Set new = {option: value} in [section]. The old line is kept as a comment above. (text, [(option, old, new)])"""
+    lines = text.split('\n')
+    end_all = next((i for i, x in enumerate(lines) if x.startswith(SAVE_CONFIG_MARK)), len(lines))
+    start = next((i for i, x in enumerate(lines[:end_all]) if re.match(r'^\[%s\]\s*$' % re.escape(section), x)), None)
+    if start is None:
+        raise ValueError('no [%s] section' % section)
+    end = next((i for i in range(start + 1, end_all) if lines[i].startswith('[')), end_all)
+    changes = []
+    for opt, val in new.items():
+        rx = re.compile(r'^%s\s*[:=]\s*(.*?)\s*$' % re.escape(opt))
+        at = next((i for i in range(start + 1, end) if rx.match(lines[i])), None)
+        if at is None:                  # Klipper's default was in use: add it under the header
+            lines[start + 1:start + 1] = ['# %s - added %s' % (note, opt), '%s: %s' % (opt, val)]
+            changes.append((opt, None, val))
+            end += 2
+            continue
+        old = re.split(r'\s[#;]', rx.match(lines[at]).group(1))[0].strip()
+        if old == str(val):
+            continue
+        if at >= 2 and lines[at - 2].startswith('# JKS') and lines[at - 1].lstrip('#').startswith(opt):
+            lines[at] = '%s: %s' % (opt, val)          # changed by JKS before: keep the first old line
+            lines[at - 2] = '# %s - %s, the line under this is how it was before JKS' % (note, opt)
+        else:
+            lines[at:at + 1] = ['# %s - %s, the line under this is how it was' % (note, opt), '#' + lines[at], '%s: %s' % (opt, val)]
+            end += 2
+        changes.append((opt, old, val))
+    return '\n'.join(lines), changes
+
+
 class SpeedTestOver(Exception):
     """Stopped by the user, or it can't go on. The text is for the user ('' = nothing to say)."""
 
@@ -534,7 +620,11 @@ class SpeedTest:
         self.ps = ps
         self.v_cfg, self.a_cfg = float(pr['max_velocity']), float(pr['max_accel'])
         self.top, self.lengths = float(var['top']), var['lengths']
-        self.paths = ['x', 'y'] if pr['kinematics'] == 'cartesian' else ['a', 'b']
+        self.v_top = float(var.get('v_top') or 0) or self.v_cfg * self.top
+        self.a_top = float(var.get('a_top') or 0) or self.a_cfg * self.top
+        self.v_from, self.a_from = float(var.get('v_from') or 0), float(var.get('a_from') or 0)
+        self.corexy = pr['kinematics'] != 'cartesian'
+        self.paths = ['x', 'y'] if not self.corexy else ['a', 'b']
         self.names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B'}
         self.step = {}                  # stepper -> (counts in a full step, mm of a full step)
         for k in ('stepper_x', 'stepper_y'):
@@ -549,6 +639,8 @@ class SpeedTest:
         self.slipped = 0.0              # the biggest loss, in mm
 
     async def counts(self, path, v=0, a=0, again=False):
+        if path != 'home':          # written before the move, so a power cut mid-move shows it
+            self.ps.speed_log({'kind': 'try', 'path': path, 'v': v, 'a': a, 'again': bool(again)})
         got = await self.ps.speed_run('_JKS_SPEED_AUTO_RUN PATH=%s V=%d A=%d AGAIN=%d' % (path, v, a, again))
         if not got:
             raise SpeedTestOver('')
@@ -563,6 +655,8 @@ class SpeedTest:
 
     async def homing(self):
         """How well homing repeats with nothing fast in between."""
+        self.ps.speed_log({'kind': 'start', 't': int(time.time()), 'engine': VERSION, 'v_cfg': self.v_cfg,
+                           'a_cfg': self.a_cfg, 'top': self.top, 'paths': self.paths})
         self.last = await self.counts('home')
         seen = [self.last]
         for _ in range(3):
@@ -574,15 +668,18 @@ class SpeedTest:
             raise SpeedTestOver('Homing lands in a different place each time (%.1f full motor steps apart), so lost '
                                 'steps could not be told from homing. Check the endstops, or tune sensorless homing, then try again.' % spread)
         self.limit = min(3.0, max(1.0, 2 * spread))
+        self.ps.speed_log({'kind': 'homing', 'spread': round(spread, 2), 'limit': self.limit})
         return spread
 
     async def lost(self, path, v, a, again=False):
         now = await self.counts(path, v, a, again)
         was = self.last
         steps = self.moved(now)
+        mm = max(abs(now[k] - was[k]) / self.step[k][0] * self.step[k][1] for k in now)
+        self.ps.speed_log({'kind': 'try', 'path': path, 'v': v, 'a': a, 'again': bool(again),
+                           'steps': round(steps, 2), 'mm': round(mm, 2), 'lost': steps > self.limit})
         if steps <= self.limit:
             return False
-        mm = max(abs(now[k] - was[k]) / self.step[k][0] * self.step[k][1] for k in now)
         self.slipped = max(self.slipped, mm)
         log(self.ps.name, 'speed test: %s %d mm/s %d mm/s2 lost %.1f full steps (%.1f mm)' % (path, v, a, steps, mm))
         return True
@@ -601,38 +698,47 @@ class SpeedTest:
     async def run(self):
         """{'v', 'a', 'msg', 'title'}"""
         await self.homing()
-        res, notes = {}, []
+        res, notes, hits = {}, [], []
         for p in self.paths:
             room = 0.8 * float(self.lengths[p])          # mm to speed up and slow down in
-            a_tries = speed_steps(self.a_cfg * 0.5, self.a_cfg * self.top)
-            v_mid = int(min(self.v_cfg * 0.6, (room * a_tries[0]) ** 0.5))
+            a_tries = speed_steps(self.a_from or self.a_cfg * 0.5, self.a_top)
+            v_mid = int(min(max(self.v_cfg, self.v_from) * 0.6, (room * a_tries[0]) ** 0.5))
             best, hit_a = await self.climb(p, [(v_mid, a) for a in a_tries])
             if not best:
                 return self.failed(p, v_mid, a_tries[0])
             a_ok = best[1]
             a_use = int(a_ok * 0.85)
-            v_want = self.v_cfg * self.top
-            v_top = min(v_want, 1000, (room * a_use) ** 0.5)
-            best, hit_v = await self.climb(p, [(v, a_use) for v in speed_steps(min(self.v_cfg * 0.5, v_top), v_top)])
+            v_want = self.v_top
+            v_room = (room * a_use) ** 0.5
+            v_top = min(v_want, v_room)          # faster than this can't be reached in the room there is
+            v0 = min(self.v_from or self.v_cfg * 0.5, v_top)
+            best, hit_v = await self.climb(p, [(v, a_use) for v in speed_steps(v0, v_top)])
             if not best:
-                return self.failed(p, int(min(self.v_cfg * 0.5, v_top)), a_use)
+                return self.failed(p, int(v0), a_use)
+            hits.append(hit_a or hit_v)
             res[p] = (best[0], a_ok)
             notes.append('%s: %d mm/s%s, %d mm/s2%s' % (self.names[p], best[0], '' if hit_v else ' or more',
                                                        a_ok, '' if hit_a else ' or more'))
             if not hit_v and v_top < v_want - 1:
-                notes[-1] += ' (no room to go faster)'
+                notes[-1] += ' (the bed is too short to go faster)'
         v = int(min(r[0] for r in res.values()) * 0.85 / 5) * 5
         a = int(min(r[1] for r in res.values()) * 0.85 / 100) * 100
         for _ in range(3):               # both motors together, twice
-            if not await self.lost('all', v, a) and not await self.lost('all', v, a, again=True):
+            if (not await self.lost('all', v, a) and not await self.lost('all', v, a, again=True)
+                    and not await self.lost('short', v, a)):
                 break
             v, a = int(v * 0.85 / 5) * 5, int(a * 0.85 / 100) * 100
         else:
             return {'v': 0, 'a': 0, 'title': 'No safe speed found',
                     'msg': 'Each motor was fine alone (%s), but they lost steps together even when slowed down.%s'
                            % (', '.join(notes), self.why())}
+        if not any(hits):
+            return {'v': v, 'a': a, 'nolimit': 1, 'title': 'No limit found',
+                    'msg': 'Every try was clean, right up to the top of this test - %s. So the real limit is higher. '
+                           '%d mm/s and %d mm/s2 is 85%% of the top and passed the final check, long and short moves. '
+                           'Use Go higher to find where the motors really give up.' % (', '.join(notes), v, a)}
         return {'v': v, 'a': a, 'title': 'Speed test done',
-                'msg': 'No lost steps at %d mm/s and %d mm/s2, which leaves some room for warm motors. '
+                'msg': 'No lost steps at %d mm/s and %d mm/s2, long and short moves, which leaves some room for warm motors. '
                        'Fastest clean run for each - %s.%s' % (v, a, ', '.join(notes), self.why() if self.slipped > 10 else '')}
 
     def why(self):
@@ -691,7 +797,7 @@ def mesh_summary(mesh):
             'min': round(min(pts), 4), 'max': round(max(pts), 4)}
 
 
-def add_history(path, rec, max_bytes=SOAK_MAX_BYTES):
+def add_history(path, rec, max_bytes=SOAK_MAX_BYTES, sync=False):
     """Add one record to the history file, dropping the older half when it gets big."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path) and os.path.getsize(path) > max_bytes:
@@ -702,6 +808,9 @@ def add_history(path, rec, max_bytes=SOAK_MAX_BYTES):
         os.replace(path + '.new', path)
     with open(path, 'a', encoding='utf-8') as f:
         f.write(json.dumps(rec, separators=(',', ':')) + '\n')
+        if sync:                    # on the disk now, even if the power goes off next
+            f.flush()
+            os.fsync(f.fileno())
 
 
 class PrinterSession:
@@ -743,6 +852,7 @@ class PrinterSession:
         self.soak_task = None
         self.speed_steps = None        # step counts of the last speed test try
         self.speed_task = None
+        self.cfg_task = None          # changing printer.cfg (survives the Klipper restart it asks for)
         self.slicer_seen = {}          # path -> {'t': time, 'res': read_slicer(), 'shown': bool}
 
     # ---- JSON-RPC
@@ -946,6 +1056,8 @@ class PrinterSession:
             log(self.name, 'could not read the print state: %s' % e)
         log(self.name, 'ready - %s, %d commands' % ('JKS found' if self.has_jks else 'no JKS on this printer',
                                                     len(self.commands)))
+        if self.has_hello:
+            await self.speed_unfinished()
         if self.crash_note:
             note, self.crash_note = self.crash_note, None
             await self.say('Last time Klipper stopped: ' + note)
@@ -1069,6 +1181,132 @@ class PrinterSession:
             await asyncio.sleep(0.1)
         return self.speed_steps if await self.speed_on() else None
 
+    # ---- printer.cfg
+    def _http_get(self, path):
+        req = urllib.request.Request(self.http + path)
+        if self.api_key:
+            req.add_header('X-Api-Key', self.api_key)
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.read().decode('utf-8')
+
+    def _http_upload(self, path, text):
+        folder, name = os.path.split(path)
+        bnd = '----jks%d' % random.randint(10 ** 8, 10 ** 9)
+        parts = []
+        for k, v in (('root', 'config'), ('path', folder)):
+            parts.append('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (bnd, k, v))
+        parts.append('--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n'
+                     'Content-Type: application/octet-stream\r\n\r\n' % (bnd, name))
+        body = ''.join(parts).encode() + text.encode('utf-8') + ('\r\n--%s--\r\n' % bnd).encode()
+        req = urllib.request.Request(self.http + '/server/files/upload', data=body, method='POST',
+                                     headers={'Content-Type': 'multipart/form-data; boundary=' + bnd})
+        if self.api_key:
+            req.add_header('X-Api-Key', self.api_key)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+
+    async def cfg_read(self, path):
+        try:
+            return await asyncio.get_event_loop().run_in_executor(
+                None, self._http_get, '/server/files/config/' + urllib.parse.quote(path))
+        except Exception:
+            return None
+
+    async def cfg_write(self, path, text):
+        await asyncio.get_event_loop().run_in_executor(None, self._http_upload, path, text)
+
+    async def set_printer_cfg(self, section, new, why):
+        """Change options in printer.cfg (or the file it includes that has the section), then restart Klipper."""
+        if self.busy():
+            return await self.say("printer.cfg was not changed: the printer is busy. Try again when it is idle.")
+        info = await self.call('printer.info')
+        root = os.path.basename(info.get('config_file') or 'printer.cfg')
+        files = [f['path'] for f in (await self.call('server.files.list', {'root': 'config'}) or [])]
+        cache = {}
+        async def load(p):
+            if p not in cache:
+                cache[p] = await self.cfg_read(p)
+            return cache[p]
+        # find_section reads as it goes, so fill the cache by walking the includes first
+        todo, seen = [root], set()
+        while todo:
+            p = todo.pop(0)
+            if p in seen:
+                continue
+            seen.add(p)
+            t = await load(p)
+            if t:
+                here = os.path.dirname(p)
+                for pat in cfg_includes(t.split(SAVE_CONFIG_MARK)[0]):
+                    full = os.path.normpath(os.path.join(here, pat)).replace('\\', '/')
+                    todo.extend(sorted(f for f in files if fnmatch.fnmatchcase(f, full)) if any(c in full for c in '*?[') else [full])
+        where = find_section(files, root, section, lambda p: cache.get(p))
+        if len(where) != 1:
+            return await self.say('printer.cfg was not changed: [%s] is in %s, so JKS could not tell which one to change. Set %s by hand.'
+                                  % (section, ', '.join(where) or 'no file Klipper reads', ', '.join('%s: %s' % kv for kv in new.items())))
+        path, old = where[0], cache[where[0]]
+        stamp = time.strftime('%Y%m%d_%H%M%S')
+        text, changes = edit_section(old, section, new, 'JKS %s %s' % (why, time.strftime('%d %b %Y')))
+        if not changes:
+            return await self.say('printer.cfg already has those numbers - nothing to change.')
+        backup = '%s.jks-%s.bak' % (path, stamp)        # .bak, so an [include *.cfg] never picks it up
+        await self.cfg_write(backup, old)
+        if await self.cfg_read(backup) != old:
+            return await self.say('printer.cfg was not changed: the backup copy could not be saved.')
+        await self.cfg_write(path, text)
+        if await self.cfg_read(path) != text:
+            await self.cfg_write(path, old)
+            return await self.say('printer.cfg was not changed: the new file did not save properly, so the old one is back.')
+        said = ', '.join('%s %s to %s' % (o, a if a is not None else '(not set)', b) for o, a, b in changes)
+        log(self.name, 'printer.cfg (%s): %s, backup %s' % (path, said, backup))
+        await self.say('changed %s in %s. The old lines are kept as comments, and a full copy is in %s. Restarting Klipper...'
+                       % (said, path, backup))
+        await self.call('machine.services.restart', {'service': 'klipper'})
+        for _ in range(45):             # did Klipper like it?
+            await asyncio.sleep(2)
+            try:
+                st = (await self.call('printer.info')).get('state')
+            except Exception:
+                continue
+            if st == 'ready':
+                return True
+            if st == 'error':
+                await self.cfg_write(path, old)
+                await self.call('machine.services.restart', {'service': 'klipper'})
+                await asyncio.sleep(15)
+                await self.say("Klipper would not start with the change, so JKS put the old printer.cfg back.")
+                return False
+        return None
+
+    async def speed_cfg(self, v, a):
+        if await self.set_printer_cfg('printer', {'max_velocity': int(v), 'max_accel': int(a)}, 'speed test') is True:
+            await asyncio.sleep(5)      # let JKS boot first
+            await self.gcode('SAVE_VARIABLE VARIABLE=jks_speed_use VALUE="{ {} }"\n'
+                             '_JKS_NOTIFY TITLE="printer.cfg changed" MSG="max_velocity is now %d and max_accel %d. '
+                             'The old lines are still in printer.cfg as comments."' % (v, a))
+
+    def speed_log_path(self):
+        return os.path.join(self.data_dir, 'speed_test', re.sub(r'[^\w.-]', '_', self.name) + '.jsonl')
+
+    def speed_log(self, rec):
+        rec.setdefault('t', int(time.time()))
+        try:
+            add_history(self.speed_log_path(), rec, max_bytes=500000, sync=True)
+        except (OSError, ValueError) as e:
+            log(self.name, 'could not write the speed test log: %s' % e)
+
+    async def speed_unfinished(self):
+        """After a restart: say how far a speed test got if it never finished. Once."""
+        try:
+            with open(self.speed_log_path(), encoding='utf-8') as f:
+                recs = [json.loads(x) for x in f.readlines()[-400:] if x.strip()]
+        except (OSError, ValueError):
+            return
+        text = speed_log_summary(recs)
+        if text and (not self.speed_task or self.speed_task.done()):
+            self.speed_log({'kind': 'reported'})
+            await self.gcode('_JKS_ENGINE_WARN TITLE="Speed test did not finish" MSG="%s"' % gcode_say_text(text))
+
     async def speed_on(self):
         st = await self.query({'gcode_macro _JKS_SPEED_AUTO': ['running']})
         return bool((st.get('gcode_macro _JKS_SPEED_AUTO') or {}).get('running'))
@@ -1079,6 +1317,7 @@ class PrinterSession:
             r = await SpeedTest(self, st['configfile']['settings'], st['gcode_macro _JKS_SPEED_AUTO']).run()
         except SpeedTestOver as e:
             if not str(e):              # stopped from the popup: Macro has already said so
+                self.speed_log({'kind': 'done', 'stopped': True})
                 return
             r = {'v': 0, 'a': 0, 'title': 'Speed test ended', 'msg': str(e)}
         except asyncio.CancelledError:
@@ -1087,8 +1326,9 @@ class PrinterSession:
             log(self.name, 'speed test: %r' % e)
             r = {'v': 0, 'a': 0, 'title': 'Speed test ended', 'msg': 'Engine hit a problem and ended the test (%s).' % (str(e) or type(e).__name__)}
         log(self.name, 'speed test: ' + r['msg'])
-        await self.gcode('_JKS_SPEED_AUTO_DONE V=%d A=%d TITLE="%s" MSG="%s"'
-                         % (r['v'], r['a'], r['title'], gcode_say_text(r['msg'])))
+        self.speed_log({'kind': 'done', 'v': r['v'], 'a': r['a'], 'msg': r['msg']})
+        await self.gcode('_JKS_SPEED_AUTO_DONE V=%d A=%d NOLIMIT=%d TITLE="%s" MSG="%s"'
+                         % (r['v'], r['a'], r.get('nolimit', 0), r['title'], gcode_say_text(r['msg'])))
 
     async def on_gcode_response(self, line):
         counts = step_counts(line)
@@ -1457,6 +1697,17 @@ class PrinterSession:
                 await self.gcode('_JKS_SPEED_AUTO_STOP')
             else:
                 self.speed_task = asyncio.ensure_future(self.speed_test())
+        elif action == 'speed_cfg':
+            try:
+                v, a = int(float(args.get('v', 0))), int(float(args.get('a', 0)))
+            except ValueError:
+                v = a = 0
+            if v <= 0 or a <= 0:
+                await self.say('printer.cfg was not changed: the speed or acceleration was missing.')
+            elif self.cfg_task and not self.cfg_task.done():
+                await self.say('JKS is already changing printer.cfg.')
+            else:
+                self.cfg_task = asyncio.ensure_future(self.speed_cfg(v, a))
         elif action == 'diagnostics':
             await self.diagnostics()
         elif action == 'slicer_check':

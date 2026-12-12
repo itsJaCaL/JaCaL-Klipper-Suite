@@ -2235,13 +2235,13 @@ def scenario_speed_auto(macros, delayed):
     p['print_stats']['state'] = 'standby'
     sim.step('_JKS_SPEED_AUTO_START TOP=9')
     sim.require("REMOTE jks_engine {'action': 'speed_test'", 'handed to Engine')
-    if not me['running'] or me['top'] != 1.5:
+    if not me['running'] or me['top'] != 3.0:
         err('[Speed auto] start: %s' % me)
     sim.log.clear()
     sim.step('_JKS_SPEED_AUTO_RUN PATH=home')
     sim.require('GET_POSITION', 'shows the counts')
     for kin, paths in (('cartesian', 'xy'), ('corexy', 'ab')):
-        for path in list(paths) + ['all']:
+        for path in list(paths) + ['all', 'short']:
             p, sim, me = fresh(kin)
             sim.step('_JKS_SPEED_AUTO_START')
             p['toolhead']['homed_axes'] = 'xyz'
@@ -2288,7 +2288,73 @@ def scenario_speed_auto(macros, delayed):
     sim.step('_JKS_SPEED_AUTO_DONE V=340 A=4200 TITLE="Speed test done" MSG="fine"')
     if sv.get('jks_speed_ok') != {'v': 340, 'a': 4200} or 'speed' not in sv.get('jks_cal_done', []):
         err('[Speed auto] result not saved: %s' % sv)
-    sim.require('max_velocity: 340 and max_accel: 4200', 'says what to set')
+    sim.require('Use these (340 mm/s, 4200 mm/s2)', 'offers to use them')
+    if sim.saw('Go higher to find'):
+        err('[Speed auto] offered Go higher when a limit was found')
+    sim.step('_JKS_SPEED_AUTO_DONE V=445 A=5700 NOLIMIT=1 TITLE="No limit found" MSG="all clean"')
+    sim.require('Go higher to find the real limit', 'no limit: go higher')
+    # use them: asks first, then at once and after every restart
+    sim.log.clear()
+    sim.step('_JKS_SPEED_USE V=445 A=5700')
+    if 'jks_speed_use' in sv:
+        err('[Speed auto] used without asking')
+    sim.require('printer.cfg itself is not changed', 'says the file is left alone')
+    sim.step('_JKS_SPEED_USE V=445 A=5700 CONFIRM=1')
+    if sv.get('jks_speed_use') != {'v': 445, 'a': 5700} or not sim.saw('SET_VELOCITY_LIMIT VELOCITY=445 ACCEL=5700'):
+        err('[Speed auto] use: %s' % sv.get('jks_speed_use'))
+    if '_JKS_SPEED_USE_BOOT' not in delayed['_JKS_BOOT'].src:
+        err('[Speed auto] _JKS_BOOT does not set your limits')
+    sim.log.clear()
+    sim.step('_JKS_SPEED_USE_BOOT')
+    sim.require('SET_VELOCITY_LIMIT VELOCITY=445 ACCEL=5700', 'set again after a restart')
+    sim.log.clear()
+    sim.step('_JKS_CAL_LIMITS_RESET')
+    sim.require('SET_VELOCITY_LIMIT VELOCITY=445 ACCEL=5700', 'tests put back your limits, not printer.cfg')
+    sim.step('_JKS_CAL_SPEED')
+    sim.require('Back to the printer.cfg limits', 'undo offered')
+    sim.log.clear()
+    sim.step('_JKS_SPEED_USE CLEAR=1')
+    sim.require('SET_VELOCITY_LIMIT VELOCITY=300.0 ACCEL=3000.0', 'undo puts printer.cfg back')
+    sim.log.clear()
+    sim.step('_JKS_SPEED_USE_BOOT')
+    if sim.saw('VELOCITY=445'):
+        err('[Speed auto] still used after undo')
+    # printer.cfg: two yes presses before Engine is asked
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.8 FEATURES=speed_test,cfg_write')
+    sim.step('_JKS_SPEED_AUTO_DONE V=445 A=5700 NOLIMIT=1 TITLE="No limit found" MSG="all clean"')
+    sim.require('Put them in printer.cfg|_JKS_SPEED_CFG V=445 A=5700', 'offers printer.cfg')
+    sim.log.clear()
+    sim.step('_JKS_SPEED_CFG V=445 A=5700')
+    sim.require('max_velocity 300 becomes 445', 'first popup shows the change')
+    sim.step('_JKS_SPEED_CFG V=445 A=5700 STEP=2')
+    if sim.saw('REMOTE'):
+        err('[Speed auto] printer.cfg asked for before the second yes')
+    sim.step('_JKS_SPEED_CFG V=445 A=5700 STEP=3')
+    sim.require("REMOTE jks_engine {'action': 'speed_cfg', 'args': {'v': '445', 'a': '5700'}}", 'Engine asked after two yes presses')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.step('_JKS_SPEED_CFG V=445 A=5700 STEP=3')
+    if sim.saw('REMOTE'):
+        err('[Speed auto] printer.cfg changed during a print')
+    p['print_stats']['state'] = 'standby'
+    # the macros panel button
+    sim.step('JKS_SPEED_TEST')
+    sim.require('Automatic speed test', 'blank boxes: the menu')
+    sim.step('JKS_SPEED_TEST V_TOP=900 A_TOP=12000 V_FROM=445')
+    if (me['v_top'], me['a_top'], me['v_from'], me['a_from']) != (900.0, 12000.0, 445.0, 0.0):
+        err('[Speed auto] JKS_SPEED_TEST boxes: %s' % me)
+    sim.step('_JKS_SPEED_AUTO_STOP')
+    # go higher from the last result, and your own numbers
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_SPEED_AUTO_HIGHER')
+    sim.require('Up to 900 mm/s, 9000 mm/s2', 'three times printer.cfg offered')
+    sim.step('_JKS_SPEED_AUTO_START TOP=2 FROM=last')
+    if (me['top'], me['v_from'], me['a_from']) != (2.0, 445.0, 5700.0):
+        err('[Speed auto] go higher: %s' % me)
+    sim.step('_JKS_SPEED_AUTO_STOP')
+    sim.step('_JKS_SPEED_AUTO_START V_TOP=900 A_TOP=12000')
+    if (me['v_top'], me['a_top'], me['v_from']) != (900.0, 12000.0, 0.0):
+        err('[Speed auto] own numbers: %s' % me)
 
 
 # Bed temperature and heater power every 10 s, from the moment M190 would let

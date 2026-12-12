@@ -339,6 +339,10 @@ class FakeMotors:
         self.kin, self.v_max, self.a_max, self.noise, self.jump = kin, v_max, a_max, noise, jump
         self.stop_at, self.oneoff = stop_at, oneoff
         self.pos, self.n, self.tries, self.name = {'stepper_x': 1000, 'stepper_y': -500}, 0, [], 't/1'
+        self.logged = []
+
+    def speed_log(self, rec):
+        self.logged.append(rec)
 
     async def speed_run(self, script):
         g = dict(x.split('=') for x in script.split()[1:])
@@ -349,18 +353,21 @@ class FakeMotors:
         if path != 'home':
             self.tries.append((path, v, a))
             for p, st in (('x', 'stepper_x'), ('a', 'stepper_x'), ('y', 'stepper_y'), ('b', 'stepper_y')):
-                if path in (p, 'all') and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p]):
-                    self.pos[st] += 16 * self.jump
+                short = path == 'short' and a > self.a_max.get(p, 1e9)
+                if (path in (p, 'all') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p]):
+                        self.pos[st] += 16 * self.jump
             if self.oneoff == len(self.tries):
                 self.pos['stepper_x'] += 64
         return dict((k, x + (self.noise if self.n % 2 else 0)) for k, x in self.pos.items())
 
 
-def speed(kin, v_max, a_max, v=350.0, a=4500.0, lengths=None, top=1.5, **kw):
-    st = {'microsteps': 16, 'rotation_distance': 40.0, 'full_steps_per_rotation': 200}
+def speed(kin, v_max, a_max, v=350.0, a=4500.0, lengths=None, top=1.5, var=None, micro=16, **kw):
+    st = {'microsteps': micro, 'rotation_distance': 40.0, 'full_steps_per_rotation': 200}
     cfg = {'printer': {'kinematics': kin, 'max_velocity': v, 'max_accel': a}, 'stepper_x': st, 'stepper_y': st}
     fake = FakeMotors(kin, v_max, a_max, **kw)
-    t = E.SpeedTest(fake, cfg, {'top': top, 'lengths': lengths or {'x': 175.0, 'y': 165.2, 'a': 233.6, 'b': 233.6}})
+    vv = {'top': top, 'lengths': lengths or {'x': 175.0, 'y': 165.2, 'a': 233.6, 'b': 233.6}}
+    vv.update(var or {})
+    t = E.SpeedTest(fake, cfg, vv)
     try:
         return fake, asyncio.run(t.run())
     except E.SpeedTestOver as e:
@@ -374,14 +381,28 @@ check(E.speed_steps(100, 150) == [100, 120, 150], 'tries: %r' % E.speed_steps(10
 f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000})
 check(r['v'] and r['v'] <= 400 and r['a'] <= 4000 and r['a'] > 2500, 'Larry-like: %r' % (r,))
 check(max(t[2] for t in f.tries if t[0] == 'y') <= 4000 * 1.2, 'stops climbing after two losses: %r' % f.tries)
-check(f.tries[-1] == ('all', r['v'], r['a']) and f.tries[-2] == f.tries[-1], 'ends with the final check twice')
+check(f.tries[-1] == ('short', r['v'], r['a']) and f.tries[-2] == f.tries[-3] == ('all', r['v'], r['a']), 'final check twice, then short moves: %r' % f.tries[-3:])
+check(r['title'] == 'Speed test done' and not r.get('nolimit'), 'a limit was found')
 f, r = speed('corexy', {'a': 9999, 'b': 9999}, {'a': 99999, 'b': 99999}, v=600.0, a=25000.0, lengths={'a': 384.0, 'b': 384.0})
-check(r['v'] and 'or more' in r['msg'] and set(t[0] for t in f.tries) == {'a', 'b', 'all'}, 'no limit found: %r' % (r,))
+check(r['v'] and 'or more' in r['msg'] and set(t[0] for t in f.tries) == {'a', 'b', 'all', 'short'}, 'no limit found: %r' % (r,))
+check(r.get('nolimit') and r['title'] == 'No limit found' and 'Go higher' in r['msg'], 'says no limit was found: %r' % (r,))
 check(max(t[1] for t in f.tries) <= 900 and max(t[2] for t in f.tries) <= 37500, 'never over 1.5x: %r' % f.tries)
+# no cap of our own: your top is tried if the bed is long enough to reach it
+f, r = speed('cartesian', {'x': 99999, 'y': 99999}, {'x': 999999, 'y': 999999}, var={'v_top': 3000, 'a_top': 100000},
+             lengths={'x': 175.0, 'y': 175.0})
+check(max(t[1] for t in f.tries) > 2000 and max(t[1] for t in f.tries) ** 2 <= 0.8 * 175 * 85000 * 1.01, 'no speed cap: %r' % (max(t[1] for t in f.tries),))
+# go higher: starts at the last result; your own top
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, top=2.0, var={'v_from': 445, 'a_from': 5700})
+check(min(t[2] for t in f.tries if t[0] == 'x') == 5700 and max(t[2] for t in f.tries) == 9000, 'from the last result: %r' % f.tries[:3])
+check([t for t in f.tries if t[0] == 'x' and t[2] == 7650][0][1] == 445, 'speed climb starts at the last result: %r' % f.tries)
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, var={'v_top': 500, 'a_top': 8000})
+check(max(t[2] for t in f.tries) == 8000 and max(t[1] for t in f.tries) <= 500, 'own numbers: %r' % f.tries)
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 4000}, var={})
+check(r['v'] and any(t[0] == 'short' for t in f.tries), 'short moves part of the final check')
 f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, top=1.0)
 check(max(t[1] for t in f.tries) <= 350 and max(t[2] for t in f.tries) <= 4500, 'never over printer.cfg: %r' % f.tries)
 f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=900.0, a=2000.0, lengths={'x': 80.0, 'y': 80.0})
-check('no room to go faster' in r['msg'] and max(t[1] for t in f.tries) ** 2 <= 0.8 * 80 * 3000, 'short bed: %r' % (r,))
+check('bed is too short' in r['msg'] and max(t[1] for t in f.tries) ** 2 <= 0.8 * 80 * 3000, 'short bed: %r' % (r,))
 f, r = speed('cartesian', {'x': 50, 'y': 400}, {'x': 6000, 'y': 4000})
 check(r['v'] == 0 and 'X motor lost steps at only' in r['msg'], 'fails at the start: %r' % (r,))
 f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, jump=100)
@@ -394,11 +415,23 @@ f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, noise=40
 check('Homing lands' in r and not f.tries, 'bad homing: nothing fast is tried: %r' % (r,))
 f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, stop_at=8)
 check(r == '' and f.n == 8, 'stopped: quiet, and no more moves: %r' % (r,))
+# power cut: the log says how far it got, once
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, stop_at=14)
+recs = [x for x in f.logged if x['kind'] != 'done']
+txt = E.speed_log_summary(recs)
+check('stopped before it finished' in txt and 'X motor' in txt and 'Nothing was saved' in txt, 'power cut summary: %r' % txt)
+check(recs[-1]['kind'] == 'try' and 'lost' not in recs[-1], 'the last try is logged before its move: %r' % recs[-1])
+check(E.speed_log_summary(recs + [{'kind': 'reported'}]) == '', 'said once')
+check(E.speed_log_summary(f.logged + [{'kind': 'done'}]) == '' and E.speed_log_summary([]) == '', 'finished: nothing to say')
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000})
+check(any(x.get('lost') for x in f.logged) and f.logged[0]['kind'] == 'start', 'tries and losses logged')
+check('while it was homing' in E.speed_log_summary([{'kind': 'start', 't': 0}, {'kind': 'homing'}]), 'stopped while homing')
 
 
 async def speed_session():
     ps = E.PrinterSession('t/1', 'nowhere')
     ps.has_hello, ps.state = True, 'ready'
+    ps.data_dir = tempfile.mkdtemp()
     sent, on = [], [True]
 
     async def call(method, params=None, timeout=30):
@@ -414,9 +447,81 @@ async def speed_session():
     check(await ps.speed_run('_JKS_SPEED_AUTO_RUN PATH=home') is None, 'stopped in the popup')
     await ps.on_macro_status({'gcode_macro _JKS_SPEED_AUTO': {'running': True}})
     check(ps.busy(), 'busy during the speed test')
+    ps.speed_log({'kind': 'start', 't': 1796990000})
+    ps.speed_log({'kind': 'try', 'path': 'x', 'v': 200, 'a': 3000})
+    sent.clear()
+    await ps.speed_unfinished()
+    check(len(sent) == 1 and 'Speed test did not finish' in sent[0] and 'X motor at 200' in sent[0], 'told after the restart: %r' % sent)
+    sent.clear()
+    await ps.speed_unfinished()
+    check(not sent, 'only told once: %r' % sent)
 
 
 asyncio.run(speed_session())
 
 print('\n%d problem(s).' % len(ERRORS))
 sys.exit(1 if ERRORS else 0)
+
+# printer.cfg changes: the edit itself
+CFG = ('[include mmu/base/*.cfg]\n[include jks/jks_loader.cfg]\n\n[printer]\nkinematics: corexy\nmax_velocity: 600  # fast\n'
+       'max_accel: 25000\nmax_z_velocity: 150\n\n[force_move]\nenable_force_move: True\n\n'
+       '#*# <---------------------- SAVE_CONFIG ---------------------->\n#*# [printer]\n#*# max_accel = 1\n')
+new, ch = E.edit_section(CFG, 'printer', {'max_velocity': 445, 'max_accel': 5700}, 'JKS speed test')
+check(ch == [('max_velocity', '600', 445), ('max_accel', '25000', 5700)], 'changes: %r' % ch)
+check('#max_velocity: 600  # fast\nmax_velocity: 445\n' in new and '#max_accel: 25000\nmax_accel: 5700\n' in new, 'old lines kept as comments: %r' % new)
+check(new.split('#*# <')[1] == CFG.split('#*# <')[1] and '[force_move]\nenable_force_move: True' in new, 'nothing else touched')
+again, ch = E.edit_section(new, 'printer', {'max_velocity': 500, 'max_accel': 5700}, 'JKS speed test')
+check(ch == [('max_velocity', '445', 500)] and again.count('#max_velocity') == 1 and '#max_velocity: 600' in again, 'second change keeps the first old line: %r' % again)
+check(E.edit_section(new, 'printer', {'max_velocity': 445}, 'x')[1] == [], 'same number: no change')
+added, ch = E.edit_section('[printer]\nkinematics: cartesian\n', 'printer', {'max_accel': 3000}, 'JKS')
+check(ch == [('max_accel', None, 3000)] and 'max_accel: 3000' in added, 'not set before: added')
+FILES = {'printer.cfg': '[include sub/*.cfg]\n[include jks/jks_loader.cfg]\n', 'sub/a.cfg': '[printer]\nmax_accel: 1\n',
+         'sub/a.cfg.jks-1.bak': '[printer]\n', 'printer-2026.cfg': '[printer]\n', 'jks/jks_loader.cfg': '[gcode_macro X]\n'}
+check(E.find_section(list(FILES), 'printer.cfg', 'printer', FILES.get) == ['sub/a.cfg'], 'found through the includes, backups ignored')
+FILES['printer.cfg'] += '[printer]\n'
+check(len(E.find_section(list(FILES), 'printer.cfg', 'printer', FILES.get)) == 2, 'in two files: both found')
+
+
+async def cfg_flow(start_state='ready'):
+    ps = E.PrinterSession('t/1', 'nowhere')
+    ps.has_hello, ps.state = True, 'ready'
+    disk = {'printer.cfg': CFG, 'mmu/base/mmu.cfg': '[mmu]\n', 'jks/jks_loader.cfg': ''}
+    said, calls = [], []
+
+    async def call(method, params=None, timeout=30):
+        calls.append(method)
+        if method == 'printer.info':
+            return {'config_file': '/home/pi/printer_data/config/printer.cfg', 'state': start_state if calls.count('machine.services.restart') == 1 else 'ready'}
+        if method == 'server.files.list':
+            return [{'path': p} for p in disk]
+        if method == 'printer.gcode.script':
+            said.append(params['script'])
+        return 'ok'
+
+    async def read(p):
+        return disk.get(p)
+
+    async def write(p, t):
+        disk[p] = t
+    ps.call, ps.cfg_read, ps.cfg_write = call, read, write
+    E.asyncio.sleep = fast_sleep
+    await ps.speed_cfg(445, 5700)
+    return ps, disk, said, calls
+
+
+real_sleep = asyncio.sleep
+
+
+async def fast_sleep(t):
+    await real_sleep(0)
+
+ps, disk, said, calls = asyncio.run(cfg_flow())
+bak = [p for p in disk if p.endswith('.bak')]
+check(len(bak) == 1 and disk[bak[0]] == CFG and 'max_velocity: 445' in disk['printer.cfg'], 'written, with a backup: %r' % list(disk))
+check(calls.count('machine.services.restart') == 1 and any('printer.cfg changed' in s for s in said), 'restarted and told: %r' % said)
+check(any('jks_speed_use' in s for s in said), 'the save_variables limits are dropped once printer.cfg has them')
+ps, disk, said, calls = asyncio.run(cfg_flow('error'))
+check(disk['printer.cfg'] == CFG and calls.count('machine.services.restart') == 2 and any('put the old printer.cfg back' in s for s in said),
+      'Klipper would not start: old file back: %r' % said)
+E.asyncio.sleep = real_sleep
+
