@@ -365,10 +365,18 @@ class FakeMotors:
         return dict((k, x + (self.noise if self.n % 2 else 0)) for k, x in self.pos.items())
 
 
-def speed(kin, v_max, a_max, v=350.0, a=4500.0, lengths=None, top=1.5, var=None, micro=16, **kw):
+def speed(kin, v_max, a_max, v=350.0, a=4500.0, lengths=None, top=1.5, var=None, micro=16, sensorless=False, sync=None, **kw):
     st = {'microsteps': micro, 'rotation_distance': 40.0, 'full_steps_per_rotation': 200}
+    if sensorless:
+        st = dict(st, endstop_pin='tmc5160_stepper_x:virtual_endstop')
     cfg = {'printer': {'kinematics': kin, 'max_velocity': v, 'max_accel': a}, 'stepper_x': st, 'stepper_y': st}
     fake = FakeMotors(kin, v_max, a_max, **kw)
+    if sync is not None:
+        cfg['motors_sync'] = {'axes': ['x', 'y']}
+        async def motor_sync_run():
+            fake.tries.append(('sync', 0, 0))
+            return sync
+        fake.motor_sync_run = motor_sync_run
     vv = {'top': top, 'lengths': lengths or {'x': 175.0, 'y': 165.2, 'a': 233.6, 'b': 233.6}}
     vv.update(var or {})
     t = E.SpeedTest(fake, cfg, vv)
@@ -430,6 +438,64 @@ check(E.speed_log_summary(f.logged + [{'kind': 'done'}]) == '' and E.speed_log_s
 f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000})
 check(any(x.get('lost') for x in f.logged) and f.logged[0]['kind'] == 'start', 'tries and losses logged')
 check('while it was homing' in E.speed_log_summary([{'kind': 'start', 't': 0}, {'kind': 'homing'}]), 'stopped while homing')
+
+# ---- 0.4.9: sensorless homing noise is not lost steps (Chris, 2026-12-14: 1.6 to 2 full steps every homing)
+f, r = speed('corexy', {'a': 9999, 'b': 9999}, {'a': 99999, 'b': 99999}, v=600.0, a=25000.0, lengths={'a': 384.0, 'b': 384.0},
+             sensorless=True, noise=32)
+check(isinstance(r, dict) and r['v'] > 0, 'sensorless: 2 steps of homing noise is not a loss: %r' % (r,))
+f, r = speed('corexy', {'a': 400, 'b': 400}, {'a': 15000, 'b': 15000}, v=600.0, a=25000.0, lengths={'a': 384.0, 'b': 384.0},
+             sensorless=True, noise=32)
+check(isinstance(r, dict) and 0 < r['v'] <= 400 and r['a'] <= 15000, 'sensorless: a real 4-step skip is still caught: %r' % (r,))
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, noise=32)
+check(isinstance(r, str) and 'Homing lands' in r, 'switches: 2 steps of homing noise is still refused: %r' % (r,))
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, sensorless=True, noise=48)
+check(isinstance(r, str) and 'Homing lands' in r, 'sensorless: 3 steps of noise is refused: %r' % (r,))
+# passed, then failed slower: not 'slowest try'
+t = E.SpeedTest.__new__(E.SpeedTest)
+t.passed, t.names, t.slipped = {'b': (360, 12500)}, {'b': 'motor B'}, 0.4
+r = t.failed('b', 300, 10625)
+check(r['title'] == 'Lost steps, results mixed' and '360' in r['msg'] and 'slower' in r['msg'], 'mixed result: %r' % (r,))
+t.passed = {}
+check(t.failed('b', 300, 10625)['title'] == 'Lost steps at the slowest try', 'nothing passed: slowest try')
+# motor sync before the speed test, only where motors_sync is in printer.cfg
+f, r = speed('corexy', {'a': 9999, 'b': 9999}, {'a': 99999, 'b': 99999}, v=600.0, a=25000.0, lengths={'a': 384.0, 'b': 384.0},
+             sync='X pair was already in step.')
+check(f.tries[0] == ('sync', 0, 0), 'sync runs first: %r' % f.tries[:2])
+f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000})
+check(not any(x[0] == 'sync' for x in f.tries), 'no motors_sync: no sync')
+
+# ---- belt compare
+def psd(peak, width=6.0, h=1000.0):
+    rows = ['freq,psd_x,psd_y,psd_z,psd_xyz']
+    for i in range(10, 271):
+        fz = i / 2.0
+        v = h / (1 + ((fz - peak) / width) ** 2) + (500 if fz < 12 else 0)
+        rows.append('%.1f,%.3e,%.3e,%.3e,%.3e' % (fz, v / 3, v / 3, v / 3, v))
+    return '\n'.join(rows)
+A, B = E.read_psd(psd(80)), E.read_psd(psd(81))
+check(len(A) == 261 and A[0] == (5.0, A[0][1]), 'reads the csv: %r' % (A[:1],))
+r = E.belt_result(A, B)
+check(r['title'] == 'Belts match' and r['a'] == 80 and r['b'] == 81 and r['same'] > 90, 'match: %r' % (r,))
+r = E.belt_result(E.read_psd(psd(90)), E.read_psd(psd(80)))
+check(r['title'] == 'Belts do not match' and 'Belt A is tighter' in r['msg'] and 'Tighten belt B' in r['msg'], 'A tighter: %r' % (r,))
+r = E.belt_result(E.read_psd(psd(80)), E.read_psd(psd(84)))
+check(r['title'] == 'Belts nearly match' and 'tighten belt A' in r['msg'], 'nearly: %r' % (r,))
+r = E.belt_result(E.read_psd(psd(50, 3)), E.read_psd(psd(110, 3)))
+check('rubbing' in r['msg'], 'very different shapes: %r' % (r,))
+check(E.belt_result([], [])['title'] == 'Belt compare: no result', 'no data')
+old = 'freq,psd_x,psd_y,psd_z\n20,1,2,3\n30,5,5,5'
+check(E.read_psd(old) == [(20.0, 6.0), (30.0, 15.0)], 'old csv without psd_xyz: %r' % E.read_psd(old))
+check(E.read_psd('garbage') == [], 'not a csv')
+m = E.RES_FILE.search('// Resonances data written to /tmp/resonances_axis=1.000,1.000_jks_belt_a.csv file')
+check(m and m.group(1) == '/tmp/resonances_axis=1.000,1.000_jks_belt_a.csv', 'finds the csv name: %r' % (m and m.group(1)))
+
+# ---- motor sync lines (motors_sync plugin)
+txt = E.sync_summary(['// Motors synchronization started', '// x-Initial magnitude: 5234.12',
+                      '// x-Motors adjusted by 3/16 step, magnitude 5234.12 --> 312.5', '// y-Initial magnitude: 900.0',
+                      '// y-Motors adjusted by 0/16 step, magnitude 900.0 --> 900.0'])
+check('X pair was out by 3/16 of a step (shake 5234 down to 312)' in txt and 'Y pair was already in step' in txt, 'sync summary: %r' % txt)
+check(E.sync_summary(['// Motors magnitudes are in tolerance: x: 1800.0, y: 1800.0']) == 'the motor pairs were already in step.', 'in tolerance')
+check(E.sync_summary(['// something else']) == '', 'nothing known')
 
 
 async def speed_session():

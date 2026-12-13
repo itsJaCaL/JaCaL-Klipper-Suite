@@ -2489,6 +2489,84 @@ def scenario_size(macros, delayed):
     sim.require("REMOTE jks_engine {'action': 'cfg_set', 'args': {'section': 'stepper_x', 'opt': 'position_max', 'val': '260'}}", 'Engine changes it')
 
 
+def scenario_belts(macros, delayed):
+    """Belts and motor sync on every kind of printer: only the checks that fit, a plain note for the rest."""
+    def run(name, extra, kin='corexy'):
+        s = {'printer': {'kinematics': kin, 'max_velocity': 600.0, 'max_accel': 25000.0},
+             'stepper_x': {'position_min': 0.0, 'position_max': 350.0}, 'stepper_y': {'position_min': 0.0, 'position_max': 350.0},
+             'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'pause_resume': {}}
+        s.update(extra)
+        p = printer_base(s)
+        p['print_stats']['state'] = 'standby'
+        sim = Sim(macros, delayed, p, 'Belts ' + name)
+        sim.step('_JKS_DETECT')
+        return sim, p
+    # Chris: CoreXY, accelerometer, AWD with motors_sync
+    sim, p = run('Chris', {'adxl345': {}, 'resonance_tester': {}, 'stepper_x1': {}, 'stepper_y1': {}, 'motors_sync': {}})
+    sim.step('_JKS_BELTS')
+    sim.require('need JKS Engine 0.4.9', 'no Engine')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=speed_test,cfg_write,belts')
+    sim.step('_JKS_CAL_SPEED')
+    sim.require('Belts and motor sync (do first)', 'speed menu offers it first')
+    sim.step('_JKS_CAL_MORE_MACHINE')
+    sim.require('Belts and motor sync', 'more printer checks lists it')
+    sim.step('_JKS_BELTS')
+    sim.require('Compare the two belts|_JKS_BELTS_START ACTION=belt_compare', 'belt button')
+    sim.require('Sync the motor pairs|_JKS_BELTS_START ACTION=motor_sync', 'sync button')
+    sim.log.clear()
+    sim.step('_JKS_BELTS_START ACTION=belt_compare')
+    sim.require('G28', 'homes first')
+    sim.require("REMOTE jks_engine {'action': 'belt_compare', 'args': {}}", 'Engine asked')
+    sim.require('STILL RUNNING', 'running popup')
+    sim.log.clear()
+    sim.step('_JKS_BELTS_START ACTION=motor_sync')
+    if sim.saw('REMOTE'):
+        err('[Belts] a second check started while one runs')
+    sim.step('_JKS_BELTS_DONE TITLE="Belts do not match" MSG="Belt A is tighter." A=90.0 B=80.0')
+    if p['save_variables']['variables'].get('jks_belts') != {'a': 90.0, 'b': 80.0} or p['gcode_macro _JKS_BELTS']['running']:
+        err('[Belts] result: %s' % p['save_variables']['variables'].get('jks_belts'))
+    sim.require('On to the speed test', 'leads to the speed test')
+    p['toolhead']['homed_axes'] = 'xyz'
+    sim.log.clear()
+    sim.step('_JKS_BELTS_START ACTION=motor_sync')
+    if sim.saw('G28'):
+        err('[Belts] homed again when already homed')
+    sim.require("REMOTE jks_engine {'action': 'motor_sync', 'args': {}}", 'sync asked')
+    sim.step('_JKS_BELTS_DONE TITLE="Motor sync" MSG="X pair was already in step."')
+    sim.step('_JKS_BELTS')
+    sim.require('Last time: belt A 90.0 Hz, belt B 80.0 Hz', 'last result shown')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.step('_JKS_BELTS_START ACTION=belt_compare')
+    if sim.saw('REMOTE') or sim.saw('G28'):
+        err('[Belts] ran during a print')
+    # CoreXY, no accelerometer, AWD without motors_sync
+    sim, p = run('no accel', {'stepper_x1': {}})
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
+    sim.step('_JKS_BELTS')
+    sim.require('needs an accelerometer', 'no accelerometer explained')
+    sim.require('no motors_sync plugin', 'AWD without the plugin explained')
+    if sim.saw('_JKS_BELTS_START'):
+        err('[Belts] offered a check this printer cannot do')
+    # bed slinger, one motor each: nothing to run, both explained
+    sim, p = run('cartesian', {'adxl345': {}, 'resonance_tester': {}}, kin='cartesian')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
+    sim.step('_JKS_BELTS')
+    sim.require('Belt compare is for CoreXY printers', 'cartesian explained')
+    if sim.saw('_JKS_BELTS_START') or sim.saw('motors_sync'):
+        err('[Belts] cartesian: %s' % sim.log)
+    sim.step('_JKS_BELTS_START ACTION=nonsense')
+    sim.require('usage _JKS_BELTS_START', 'bad action refused')
+    # the watchdog clears a lost Engine
+    sim, p = run('watchdog', {'adxl345': {}, 'resonance_tester': {}})
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
+    sim.step('_JKS_BELTS_START ACTION=belt_compare')
+    sim.fire('_JKS_BELTS_WATCH')
+    if p['gcode_macro _JKS_BELTS']['running']:
+        err('[Belts] watchdog did not clear')
+    sim.require('No answer from JKS Engine', 'watchdog says why')
+
+
 def scenario_larry(macros, delayed):
     """Sonic Pad Ender 3 S1 Pro: cartesian, BLTouch, no pause_resume, no save_variables."""
     s = {
@@ -3203,7 +3281,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

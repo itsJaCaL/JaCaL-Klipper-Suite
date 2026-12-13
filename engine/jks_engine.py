@@ -33,8 +33,8 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.8'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.4.9'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -647,6 +647,101 @@ def size_result(cfg, kin, axis, before, after):
     return {'travel': round(far - home, 1), 'opt': 'position_max', 'val': float(int(far - 2)), 'old': hi, 'far': far}
 
 
+# ------------------------------------------------------------- belts and motor sync
+RES_FILE = re.compile(r'(?:Resonances|Calibration) data written to (\S+?\.csv) file')
+
+
+def read_psd(text):
+    """Klipper's resonances csv -> [(Hz, power)]. Uses psd_xyz, or adds the axes up on old files."""
+    rows = [r.strip().split(',') for r in text.splitlines() if r.strip() and not r.startswith('#')]
+    if not rows:
+        return []
+    head = [h.strip() for h in rows[0]]
+    if 'freq' not in head:
+        return []
+    fi = head.index('freq')
+    cols = [head.index('psd_xyz')] if 'psd_xyz' in head else [head.index(c) for c in ('psd_x', 'psd_y', 'psd_z') if c in head]
+    out = []
+    for r in rows[1:]:
+        try:
+            out.append((float(r[fi]), sum(float(r[c]) for c in cols)))
+        except (ValueError, IndexError):
+            pass
+    return out
+
+
+def belt_result(a, b, lo=15.0):
+    """Compare the two belt paths. {'a','b' (peak Hz), 'diff', 'same' (% alike), 'title', 'msg'}"""
+    def peak(d):
+        d = [r for r in d if r[0] >= lo]
+        return max(d, key=lambda r: r[1])[0] if d else 0.0
+    pa, pb = peak(a), peak(b)
+    bm = dict((round(f, 1), v) for f, v in b)
+    pairs = [(v, bm[round(f, 1)]) for f, v in a if f >= lo and round(f, 1) in bm]
+    same = 0.0
+    if len(pairs) > 5:
+        xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        sx = sum((x - mx) ** 2 for x in xs) ** 0.5
+        sy = sum((y - my) ** 2 for y in ys) ** 0.5
+        if sx and sy:
+            same = max(0.0, sum((x - mx) * (y - my) for x, y in pairs) / (sx * sy)) * 100
+    diff = abs(pa - pb)
+    r = {'a': round(pa, 1), 'b': round(pb, 1), 'diff': round(diff, 1), 'same': int(same)}
+    if not pa or not pb:
+        r.update(title='Belt compare: no result', msg='The accelerometer gave no usable reading. Check it is plugged in and '
+                 'ACCELEROMETER_QUERY works, then run it again.')
+        return r
+    tight, loose = ('A', 'B') if pa > pb else ('B', 'A')
+    base = 'Belt A (motor stepper_x) rings at %.1f Hz, belt B (motor stepper_y) at %.1f Hz, %.1f Hz apart. The shapes are %d%% alike.' % (pa, pb, diff, same)
+    if diff <= 2:
+        r.update(title='Belts match', msg=base + ' That is a match - leave them alone.')
+    elif diff <= 5:
+        r.update(title='Belts nearly match', msg=base + ' Close. For a perfect match, tighten belt %s a little (or loosen %s), '
+                 'about a quarter turn, then run it again.' % (loose, tight))
+    else:
+        r.update(title='Belts do not match', msg=base + ' Belt %s is tighter. Tighten belt %s (or loosen %s) a little at a time, '
+                 'running this between turns, until they are within 2 Hz.' % (tight, loose, tight))
+    if same < 70:
+        r['msg'] += ' The two shapes differ a lot, which points at more than tension: a belt rubbing a flange, a loose pulley or idler, or a loose part on the head.'
+    return r
+
+
+SYNC_START = re.compile(r'(\S+?)-Initial (\w+): ([\d.]+)')
+SYNC_DONE = re.compile(r'(\S+?)-Motors adjusted by (-?\d+)/(\d+) step, (\w+) ([\d.]+) --> ([\d.]+)')
+
+
+def sync_summary(lines):
+    """What SYNC_MOTORS (motors_sync plugin) did, in plain words. '' if it said nothing we know."""
+    axes, order, tol = {}, [], False
+    for ln in lines:
+        ln = ln.lstrip('/ ').strip()
+        m = SYNC_DONE.search(ln)
+        if m:
+            ax = m.group(1).upper()
+            if ax not in axes:
+                order.append(ax)
+            axes[ax] = {'steps': '%s/%s' % (m.group(2), m.group(3)), 'moved': int(m.group(2)) != 0,
+                        'from': float(m.group(5)), 'to': float(m.group(6))}
+            continue
+        m = SYNC_START.search(ln)
+        if m and m.group(1).upper() not in axes:
+            order.append(m.group(1).upper())
+            axes[m.group(1).upper()] = {'from': float(m.group(3)), 'to': float(m.group(3)), 'moved': False, 'steps': '0'}
+        elif 'in tolerance' in ln.lower():
+            tol = True
+    if not axes:
+        return 'the motor pairs were already in step.' if tol else ''
+    out = []
+    for ax in order:
+        a = axes[ax]
+        if a['moved']:
+            out.append('%s pair was out by %s of a step (shake %d down to %d), now in step' % (ax, a['steps'], a['from'], a['to']))
+        else:
+            out.append('%s pair was already in step' % ax)
+    return '; '.join(out) + '.'
+
+
 class SpeedTestOver(Exception):
     """Stopped by the user, or it can't go on. The text is for the user ('' = nothing to say)."""
 
@@ -673,8 +768,13 @@ class SpeedTest:
                 gear *= float(g[0]) / float(g[1])
             full = float(s.get('full_steps_per_rotation', 200)) * gear
             self.step[k] = (float(s['microsteps']), float(s['rotation_distance']) / full)
+        # sensorless homing (a driver's virtual_endstop) lands a step or two apart each time; switches don't
+        self.sensorless = any('virtual_endstop' in str(cfg[k].get('endstop_pin', '')) for k in ('stepper_x', 'stepper_y'))
         self.last = None
         self.limit = 1.0                # full steps that count as lost
+        self.passed = {}                # path -> fastest clean (v, a) so far, for the message when it fails
+        self.sync = 'motors_sync' in cfg
+        self.synced = ''
         self.slipped = 0.0              # the biggest loss, in mm
 
     async def counts(self, path, v=0, a=0, again=False):
@@ -703,10 +803,11 @@ class SpeedTest:
         self.last = seen[-1]
         spread = max((max(s[k] for s in seen) - min(s[k] for s in seen)) / self.step[k][0] for k in self.step)
         # A motor that skips jumps 4 full steps or more, so anything under 3 can't hide one
-        if spread > 1.5:
+        if spread > (2.5 if self.sensorless else 1.5):
             raise SpeedTestOver('Homing lands in a different place each time (%.1f full motor steps apart), so lost '
                                 'steps could not be told from homing. Check the endstops, or tune sensorless homing, then try again.' % spread)
-        self.limit = min(3.0, max(1.0, 2 * spread))
+        # A real skip is 4 full steps or more (one turn of the driver's coil pattern), so 3 still catches every one
+        self.limit = 3.0 if self.sensorless else min(3.0, max(1.0, 2 * spread))
         self.ps.speed_log({'kind': 'homing', 'spread': round(spread, 2), 'limit': self.limit})
         return spread
 
@@ -732,10 +833,14 @@ class SpeedTest:
                     return best, True
                 continue                # a one-off: go on, but don't count this one as clean
             best = (v, a)
+            self.passed[path] = best
         return best, False
 
     async def run(self):
         """{'v', 'a', 'msg', 'title'}"""
+        if self.sync:            # motors on one axis out of step fight each other: put them in step first
+            await self.counts('home')
+            self.synced = await self.ps.motor_sync_run()
         await self.homing()
         if self.mode == 'chart':
             return await self.chart()
@@ -826,6 +931,13 @@ class SpeedTest:
         return ' Check belts, pulley grub screws, motor current and that both axes slide freely.'
 
     def failed(self, p, v, a):
+        ok = self.passed.get(p)
+        if ok:      # it did pass something: say so, the slowest-try wording would be wrong
+            return {'v': 0, 'a': 0, 'title': 'Lost steps, results mixed',
+                    'msg': 'The %s passed at %d mm/s and %d mm/s2 but then lost steps at %d mm/s and %d mm/s2, which is slower. '
+                           'That usually means something changed during the test - a belt jumped a tooth, a pulley slipped, '
+                           'or the motors got hot - rather than a real limit. Check those, then run it again.%s'
+                           % (self.names[p], ok[0], ok[1], v, a, self.why())}
         return {'v': 0, 'a': 0, 'title': 'Lost steps at the slowest try',
                 'msg': 'The %s lost steps at only %d mm/s and %d mm/s2.%s' % (self.names[p], v, a, self.why())}
 
@@ -931,6 +1043,8 @@ class PrinterSession:
         self.speed_steps = None        # step counts of the last speed test try
         self.speed_task = None
         self.position = None           # the last GET_POSITION reply
+        self.res_file = None           # the last TEST_RESONANCES csv
+        self.sync_lines = None         # console lines while SYNC_MOTORS runs
         self.cfg_task = None          # changing printer.cfg (survives the Klipper restart it asks for)
         self.slicer_seen = {}          # path -> {'t': time, 'res': read_slicer(), 'shown': bool}
 
@@ -1394,7 +1508,10 @@ class PrinterSession:
     async def speed_test(self):
         try:
             st = await self.query({'configfile': ['settings'], 'gcode_macro _JKS_SPEED_AUTO': None})
-            r = await SpeedTest(self, st['configfile']['settings'], st['gcode_macro _JKS_SPEED_AUTO']).run()
+            t = SpeedTest(self, st['configfile']['settings'], st['gcode_macro _JKS_SPEED_AUTO'])
+            r = await t.run()
+            if t.synced:
+                r['msg'] = 'Motor sync first: %s %s' % (t.synced, r['msg'])
         except SpeedTestOver as e:
             if not str(e):              # stopped from the popup: Macro has already said so
                 self.speed_log({'kind': 'done', 'stopped': True})
@@ -1420,6 +1537,56 @@ class PrinterSession:
             await asyncio.sleep(0.1)
         return self.position
 
+    async def motor_sync_run(self):
+        """SYNC_MOTORS, then what it did in plain words."""
+        self.sync_lines = []
+        try:
+            ok = await self.gcode('SYNC_MOTORS', timeout=600)
+            await asyncio.sleep(0.5)        # the last lines can come just after the answer
+        finally:
+            lines, self.sync_lines = self.sync_lines, None
+        if not ok:
+            return 'SYNC_MOTORS did not finish - the reason is in the console.'
+        text = sync_summary(lines)
+        log(self.name, 'motor sync: ' + (text or 'no result lines seen'))
+        return text or 'SYNC_MOTORS ran. Its numbers are in the console.'
+
+    async def belts_done(self, title, msg, extra=''):
+        log(self.name, 'belts: ' + msg)
+        await self.gcode('_JKS_BELTS_DONE TITLE="%s" MSG="%s"%s' % (gcode_say_text(title), gcode_say_text(msg), extra))
+
+    async def motor_sync(self):
+        try:
+            text = await self.motor_sync_run()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            text = 'Engine hit a problem (%s).' % (str(e) or type(e).__name__)
+        await self.belts_done('Motor sync', text[0].upper() + text[1:])
+
+    async def belt_compare(self):
+        try:
+            got = {}
+            for belt, axis in (('a', '1,1'), ('b', '1,-1')):       # 1,1 moves only motor A, 1,-1 only motor B
+                self.res_file = None
+                if not await self.gcode('TEST_RESONANCES AXIS=%s OUTPUT=resonances NAME=jks_belt_%s' % (axis, belt), timeout=900):
+                    return await self.belts_done('Belt compare ended', 'Klipper refused the test - the reason is in the console just above.')
+                for _ in range(30):
+                    if self.res_file:
+                        break
+                    await asyncio.sleep(0.1)
+                if not self.res_file or not os.path.exists(self.res_file):
+                    return await self.belts_done('Belt compare ended', 'Engine could not read the result file Klipper wrote. Belt compare '
+                                                 'needs JKS Engine running on the printer itself, not on another computer.')
+                with open(self.res_file, encoding='utf-8') as f:
+                    got[belt] = read_psd(f.read())
+            r = belt_result(got['a'], got['b'])
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            return await self.belts_done('Belt compare ended', 'Engine hit a problem (%s).' % (str(e) or type(e).__name__))
+        await self.belts_done(r['title'], r['msg'], ' A=%s B=%s' % (r['a'], r['b']) if r['a'] and r['b'] else '')
+
     async def measure_axis(self, axis):
         st = await self.query({'configfile': ['settings']})
         cfg = st['configfile']['settings']
@@ -1442,6 +1609,12 @@ class PrinterSession:
                          % (axis, r['travel'], r['opt'], fmt(r['val']), fmt(r['old']), gcode_say_text('%.1f' % r['far'])))
 
     async def on_gcode_response(self, line):
+        if self.sync_lines is not None:
+            self.sync_lines.append(line)
+        mo = RES_FILE.search(line)
+        if mo:
+            self.res_file = mo.group(1)
+            return
         pos = position_report(line) if 'mcu:' in line else None
         if pos:
             self.position = pos
@@ -1811,6 +1984,11 @@ class PrinterSession:
                 await self.gcode('_JKS_SPEED_AUTO_STOP')
             else:
                 self.speed_task = asyncio.ensure_future(self.speed_test())
+        elif action in ('belt_compare', 'motor_sync'):
+            if self.speed_task and not self.speed_task.done():
+                await self.belts_done('Belts and motor sync', 'Another test is still finishing. Try again in a moment.')
+            else:
+                self.speed_task = asyncio.ensure_future(self.belt_compare() if action == 'belt_compare' else self.motor_sync())
         elif action == 'measure_axis':
             ax = str(args.get('axis', '')).lower()
             if ax not in ('x', 'y', 'z') or self.busy():
