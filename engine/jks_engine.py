@@ -672,10 +672,27 @@ def read_psd(text):
 
 def belt_result(a, b, lo=15.0):
     """Compare the two belt paths. {'a','b' (peak Hz), 'diff', 'same' (% alike), 'title', 'msg'}"""
-    def peak(d):
+    def peaks(d):
+        """Local tops at least a quarter of the highest: [(Hz, height 0-1)]."""
         d = [r for r in d if r[0] >= lo]
-        return max(d, key=lambda r: r[1])[0] if d else 0.0
-    pa, pb = peak(a), peak(b)
+        if len(d) < 3:
+            return []
+        top = max(r[1] for r in d) or 1.0
+        return [(d[i][0], d[i][1] / top) for i in range(1, len(d) - 1)
+                if d[i][1] > d[i - 1][1] and d[i][1] >= d[i + 1][1] and d[i][1] >= 0.25 * top]
+    # Compare like with like: a belt often rings at two places of nearly the same height, so the
+    # highest top of one can be the other's second. Pair each top with the nearest on the other belt
+    # and use the pair that is strongest on both. (Chris 2026-12-14: 53.2/98.9 vs 51.7/98.9.)
+    ka, kb = peaks(a), peaks(b)
+    pa = pb = 0.0
+    best = -1.0
+    for fa, ha in ka:
+        near = min(kb, key=lambda t: abs(t[0] - fa), default=None)
+        if near and abs(near[0] - fa) <= 15 and min(ha, near[1]) > best:
+            best, pa, pb = min(ha, near[1]), fa, near[0]
+    if best < 0:         # nothing pairs up: each one's highest top
+        pa = max(ka, key=lambda t: t[1])[0] if ka else 0.0
+        pb = max(kb, key=lambda t: t[1])[0] if kb else 0.0
     bm = dict((round(f, 1), v) for f, v in b)
     pairs = [(v, bm[round(f, 1)]) for f, v in a if f >= lo and round(f, 1) in bm]
     same = 0.0
@@ -739,7 +756,7 @@ def sync_summary(lines):
             out.append('%s pair was out by %s of a step (shake %d down to %d), now in step' % (ax, a['steps'], a['from'], a['to']))
         else:
             out.append('%s pair was already in step' % ax)
-    return '; '.join(out) + '.'
+    return '. '.join(o[0].upper() + o[1:] for o in out) + '.'
 
 
 class SpeedTestOver(Exception):

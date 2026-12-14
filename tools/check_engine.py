@@ -482,6 +482,11 @@ r = E.belt_result(E.read_psd(psd(80)), E.read_psd(psd(84)))
 check(r['title'] == 'Belts nearly match' and 'tighten belt A' in r['msg'], 'nearly: %r' % (r,))
 r = E.belt_result(E.read_psd(psd(50, 3)), E.read_psd(psd(110, 3)))
 check('rubbing' in r['msg'], 'very different shapes: %r' % (r,))
+def psd2(p1, h1, p2, h2):
+    return E.read_psd('freq,psd_xyz\n' + '\n'.join('%.1f,%.4f' % (i / 2.0, h1 / (1 + ((i / 2.0 - p1) / 4) ** 2) + h2 / (1 + ((i / 2.0 - p2) / 4) ** 2))
+                                                  for i in range(10, 271)))
+r = E.belt_result(psd2(53.2, 1.0, 98.9, 0.47), psd2(51.7, 0.98, 98.9, 1.0))
+check(r['title'] == 'Belts match' and abs(r['a'] - 53.2) < 0.6 and abs(r['b'] - 51.7) < 0.6, 'Chris 2026-12-14: two tops, pair like with like: %r' % (r,))
 check(E.belt_result([], [])['title'] == 'Belt compare: no result', 'no data')
 old = 'freq,psd_x,psd_y,psd_z\n20,1,2,3\n30,5,5,5'
 check(E.read_psd(old) == [(20.0, 6.0), (30.0, 15.0)], 'old csv without psd_xyz: %r' % E.read_psd(old))
@@ -493,7 +498,7 @@ check(m and m.group(1) == '/tmp/resonances_axis=1.000,1.000_jks_belt_a.csv', 'fi
 txt = E.sync_summary(['// Motors synchronization started', '// x-Initial magnitude: 5234.12',
                       '// x-Motors adjusted by 3/16 step, magnitude 5234.12 --> 312.5', '// y-Initial magnitude: 900.0',
                       '// y-Motors adjusted by 0/16 step, magnitude 900.0 --> 900.0'])
-check('X pair was out by 3/16 of a step (shake 5234 down to 312)' in txt and 'Y pair was already in step' in txt, 'sync summary: %r' % txt)
+check('X pair was out by 3/16 of a step (shake 5234 down to 312)' in txt and '. Y pair was already in step.' in txt and ';' not in txt, 'sync summary: %r' % txt)
 check(E.sync_summary(['// Motors magnitudes are in tolerance: x: 1800.0, y: 1800.0']) == 'the motor pairs were already in step.', 'in tolerance')
 check(E.sync_summary(['// something else']) == '', 'nothing known')
 
