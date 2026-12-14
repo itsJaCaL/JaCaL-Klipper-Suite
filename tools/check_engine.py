@@ -534,6 +534,10 @@ check(E.shaper_summary({})['title'] == 'Input shaper: no result', 'no result')
 check(E.shaper_fits(['// Recommended shaper_type_x = mzv, shaper_freq_x = 30.0 Hz'])['x']['pick'] == 'mzv', 'pick without fit lines')
 check('Under 30 Hz' in E.shaper_summary(E.shaper_fits(['// Recommended shaper_type_y = mzv, shaper_freq_y = 24.0 Hz']))['msg'], 'low frequency noted')
 check('shaper' in E.FEATURES, 'shaper feature listed')
+check(E.cfg_pairs({'opt': 'position_max', 'val': '385'}) == {'position_max': '385'}, 'cfg one setting')
+check(E.cfg_pairs({'set': 'position_endstop:-21.0,position_min:-21.0,position_max:388.0'}) == {'position_endstop': '-21.0', 'position_min': '-21.0', 'position_max': '388.0'}, 'cfg several settings')
+for bad in ({'set': 'position_max:1;rm'}, {'set': 'a:1,b:2,c:3,d:4,e:5'}, {'opt': 'x y', 'val': '1'}, {'set': 'position_max'}, {'opt': 'position_max', 'val': '1.2.3'}):
+    check(E.cfg_pairs(bad) == {}, 'cfg refuses %r' % bad)
 
 # ---- plugin installer (motors_sync)
 chris = {'printer': {'kinematics': 'corexy'}, 'stepper_x': {}, 'stepper_x1': {}, 'stepper_y': {}, 'stepper_y1': {},
@@ -755,7 +759,7 @@ chris = {'stepper_x': dict(st160, position_min=-16.0, position_max=393.0, positi
 # CoreXY Y homes at 388; pushed by hand to y = -3. Y move of +391 mm: A +391, B -391 (x unchanged), then the override moves X +40
 r = E.size_result(chris, 'corexy', 'y', {'mcu': {'stepper_x': 0, 'stepper_y': 0}},
                   {'mcu': {'stepper_x': 391 * 160 + 40 * 160, 'stepper_y': -391 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})
-check(r['opt'] == 'position_min' and r['travel'] == 391.0 and r['val'] == -0.0 + -0.0 + 0.0 or r['val'] == 0.0, 'Chris Y: %r' % r)
+check(r['opt'] == 'position_min' and r['travel'] == 391.0 and r['val'] == -1.0, 'Chris Y, 2 mm clear of -3: %r' % r)
 check(abs(r['far'] + 3.0) < 0.01, 'Chris Y far end: %r' % r)
 r = E.size_result(chris, 'corexy', 'x', {'mcu': {'stepper_x': 0, 'stepper_y': 0}},
                   {'mcu': {'stepper_x': -400 * 160 + 40 * 160, 'stepper_y': -400 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})

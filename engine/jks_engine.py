@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import random
+import math
 import re
 import signal
 import socket
@@ -33,7 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -635,6 +636,20 @@ def axis_moved(cfg, kin, axis, before, after):
     return (d['stepper_x'] + d['stepper_y']) / 2 if axis == 'x' else (d['stepper_x'] - d['stepper_y']) / 2
 
 
+def cfg_pairs(args):
+    """cfg_set's OPT= VAL= or SET=opt:val,opt:val -> {opt: val}, or {} if anything looks wrong."""
+    if args.get('set'):
+        pairs = [p.split(':', 1) for p in str(args['set']).lower().split(',') if p]
+    else:
+        pairs = [[str(args.get('opt', '')).lower(), str(args.get('val', ''))]]
+    out = {}
+    for p in pairs:
+        if len(p) != 2 or not re.match(r'^[a-z0-9_]+$', p[0]) or not re.match(r'^-?\d+(\.\d+)?$', p[1]):
+            return {}
+        out[p[0]] = p[1]
+    return out if len(out) <= 4 else {}
+
+
 def size_result(cfg, kin, axis, before, after):
     """{'travel', 'opt', 'val', 'old', 'far'} - where the far end really is, and what printer.cfg should say."""
     st = cfg['stepper_' + axis]
@@ -643,8 +658,8 @@ def size_result(cfg, kin, axis, before, after):
     home = float(st['position_endstop']) if 'position_endstop' in st else 0.0      # a probe homes Z at about 0
     at_max = home > (lo + hi) / 2
     if at_max:
-        return {'travel': round(home - far, 1), 'opt': 'position_min', 'val': float(int(far + 2.999)), 'old': lo, 'far': far}
-    return {'travel': round(far - home, 1), 'opt': 'position_max', 'val': float(int(far - 2)), 'old': hi, 'far': far}
+        return {'travel': round(home - far, 1), 'opt': 'position_min', 'val': float(math.ceil(far + 2)), 'old': lo, 'far': far}
+    return {'travel': round(far - home, 1), 'opt': 'position_max', 'val': float(math.floor(far - 2)), 'old': hi, 'far': far}
 
 
 # ------------------------------------------------------------- belts and motor sync
@@ -1907,7 +1922,7 @@ class PrinterSession:
             return await self.belts_done('Belt compare ended', 'Engine hit a problem (%s).' % (str(e) or type(e).__name__))
         await self.belts_done(r['title'], r['msg'], ' A=%s B=%s' % (r['a'], r['b']) if r['a'] and r['b'] else '')
 
-    async def measure_axis(self, axis):
+    async def measure_axis(self, axis, point='far'):
         st = await self.query({'configfile': ['settings']})
         cfg = st['configfile']['settings']
         kin = cfg['printer']['kinematics']
@@ -1921,7 +1936,10 @@ class PrinterSession:
         if not after:
             return await self.say('could not read the motor positions after homing, so nothing was measured.')
         r = size_result(cfg, kin, axis, before, after)
-        log(self.name, 'measured %s: %r' % (axis, r))
+        log(self.name, 'measured %s %s: %r' % (axis, point, r))
+        if axis != 'z':
+            # X and Y: Macro collects the bed edges and the far end, then works out the changes
+            return await self.gcode('_JKS_SIZE_MARK AXIS=%s POINT=%s POS=%.1f' % (axis, point, r['far']))
         if r['travel'] < 20:
             return await self.say('%s only moved %.1f mm while homing - was it pushed to the far end? Try again.' % (axis.upper(), r['travel']))
         fmt = lambda x: ('%d' % x) if x == int(x) else ('%.1f' % x)
@@ -2321,18 +2339,20 @@ class PrinterSession:
                 self.cfg_task = asyncio.ensure_future(self.install_plugin_safe(str(args.get('name', '')).lower()))
         elif action == 'measure_axis':
             ax = str(args.get('axis', '')).lower()
-            if ax not in ('x', 'y', 'z') or self.busy():
+            pt = str(args.get('point', 'far')).lower()
+            if ax not in ('x', 'y', 'z') or pt not in ('far', 'bed_lo', 'bed_hi') or self.busy():
                 await self.say('nothing measured: %s.' % ('the printer is busy' if self.busy() else 'AXIS= x, y or z'))
             else:
-                self.speed_task = asyncio.ensure_future(self.measure_axis(ax))
+                self.speed_task = asyncio.ensure_future(self.measure_axis(ax, pt))
         elif action == 'cfg_set':
-            sec, opt, val = str(args.get('section', '')).lower(), str(args.get('opt', '')).lower(), str(args.get('val', ''))
-            if not re.match(r'^[a-z0-9_ ]+$', sec) or not re.match(r'^[a-z0-9_]+$', opt) or not re.match(r'^-?[\d.]+$', val):
+            sec = str(args.get('section', '')).lower()
+            new = cfg_pairs(args)
+            if not re.match(r'^[a-z0-9_ ]+$', sec) or not new:
                 await self.say('printer.cfg was not changed: that setting looks wrong.')
             elif self.cfg_task and not self.cfg_task.done():
                 await self.say('JKS is already changing printer.cfg.')
             else:
-                self.cfg_task = asyncio.ensure_future(self.set_printer_cfg(sec, {opt: val}, 'size check'))
+                self.cfg_task = asyncio.ensure_future(self.set_printer_cfg(sec, new, 'size check'))
         elif action == 'speed_cfg':
             try:
                 v, a = int(float(args.get('v', 0))), int(float(args.get('a', 0)))
