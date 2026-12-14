@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 
 VERSION = '0.4.9'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -757,6 +757,57 @@ def sync_summary(lines):
         else:
             out.append('%s pair was already in step' % ax)
     return '. '.join(o[0].upper() + o[1:] for o in out) + '.'
+
+
+# ------------------------------------------------------------- Klipper plugins JKS can install
+# Only what a JKS check needs. Each: where it comes from, the file Klipper loads, and Moonraker's update block.
+PLUGINS = {
+    'motors_sync': {
+        'repo': 'https://github.com/MRX8024/motors-sync.git', 'dir': 'motors-sync', 'module': 'motors_sync.py',
+        'update': 'motors-sync',
+        'why': 'keeps two motors on one axis in step',
+    },
+}
+
+
+def plugin_section(name, cfg):
+    """The printer.cfg section for a plugin, from what printer.cfg already has. '' if it can't be made."""
+    if name == 'motors_sync':
+        axes = [a for a in ('x', 'y') if 'stepper_%s1' % a in cfg]
+        kin = str(cfg.get('printer', {}).get('kinematics', '')).lower()
+        if kin in ('corexy', 'limited_corexy') and axes:
+            axes = ['x', 'y']          # on CoreXY each motor drives both axes
+        chip = str(cfg.get('resonance_tester', {}).get('accel_chip', '') or '')
+        if not chip:
+            chips = [k for k in cfg if k.split()[0] in ('adxl345', 'lis2dw', 'lis3dh', 'mpu9250', 'icm20948', 'bmi160')]
+            chip = chips[0] if chips else ''
+        if not axes or not chip:
+            return ''
+        return '[motors_sync]\naxes: %s\naccel_chip: %s\n' % (','.join(axes), chip)
+    return ''
+
+
+def add_section(text, section, note):
+    """Put a new section at the end of a cfg file, above Klipper's SAVE_CONFIG block. None if it is already there."""
+    head = section.splitlines()[0].strip().lower()
+    if any(ln.strip().lower() == head for ln in text.split(SAVE_CONFIG_MARK)[0].splitlines()):
+        return None
+    block = '\n# %s\n%s' % (note, section)
+    i = text.find(SAVE_CONFIG_MARK)
+    if i < 0:
+        return text.rstrip('\n') + '\n' + block
+    j = text.rfind('\n', 0, i)          # the SAVE_CONFIG block starts with a #*# ===== line just above
+    while j > 0 and text[text.rfind('\n', 0, j) + 1:j].startswith('#*#'):
+        j = text.rfind('\n', 0, j)
+    j = max(j, 0)
+    return text[:j].rstrip('\n') + '\n' + block + '\n' + text[j:].lstrip('\n')
+
+
+def update_block(name, repo_path):
+    """Moonraker's [update_manager] block, so Mainsail can update the plugin. Laid out like the plugin's own installer."""
+    p = PLUGINS[name]
+    return ('[update_manager %s]\ntype: git_repo\npath: %s\norigin: %s\nprimary_branch: main\nmanaged_services: klipper\n'
+            % (p['update'], repo_path, p['repo']))
 
 
 class SpeedTestOver(Exception):
@@ -1488,6 +1539,119 @@ class PrinterSession:
                 return False
         return None
 
+    async def install_plugin_safe(self, name):
+        try:
+            await self.install_plugin(name)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log(self.name, 'plugin %s: %r' % (name, e))
+            await self.gcode('_JKS_PLUGIN_DONE TITLE="Not installed" MSG="%s"' % gcode_say_text(
+                'Engine hit a problem (%s). Any printer.cfg or moonraker.conf change has a .bak copy next to it.' % (str(e) or type(e).__name__)))
+
+    async def install_plugin(self, name):
+        """Download a Klipper plugin, link it, add its printer.cfg section and Moonraker update block. Asked twice in Macro first."""
+        p = PLUGINS.get(name)
+        async def done(title, msg):
+            log(self.name, 'plugin %s: %s' % (name, msg))
+            await self.gcode('_JKS_PLUGIN_DONE TITLE="%s" MSG="%s"' % (gcode_say_text(title), gcode_say_text(msg)))
+        if not p:
+            return await done('Not installed', 'JKS does not know a plugin called %s.' % name)
+        if self.busy():
+            return await done('Not installed', 'The printer is busy. Try again when it is idle.')
+        info = await self.call('printer.info')
+        klipper = os.path.expanduser(info.get('klipper_path') or '~/klipper')
+        extras = os.path.join(klipper, 'klippy', 'extras')
+        cfg_file = info.get('config_file') or ''
+        if not os.path.isdir(extras) or not os.path.isfile(cfg_file):
+            return await done('Not installed', "JKS Engine is not running on the printer itself, so it can't install plugins. "
+                              'Install %s by hand from %s.' % (name, p['repo']))
+        st = await self.query({'configfile': ['settings']})
+        section = plugin_section(name, st['configfile']['settings'])
+        if not section:
+            return await done('Not installed', '%s needs two motors on one axis and an accelerometer in printer.cfg.' % name)
+        repo = os.path.join(os.path.expanduser('~'), p['dir'])
+        loop = asyncio.get_event_loop()
+        def run(*cmd):
+            import subprocess
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            return r.returncode, (r.stdout + r.stderr).strip()
+        # 1. download (or keep the copy that is there)
+        if not os.path.isdir(os.path.join(repo, '.git')):
+            if os.path.exists(repo):
+                return await done('Not installed', '%s already exists and is not a download of %s. Move it, then try again.' % (repo, name))
+            await self.say('downloading %s...' % name)
+            rc, out = await loop.run_in_executor(None, run, 'git', 'clone', p['repo'], repo)
+            if rc:
+                return await done('Not installed', 'The download failed: %s' % out[-200:])
+        # 2. link it where Klipper looks, and keep Klipper's own updates from seeing it as a change
+        link = os.path.join(extras, p['module'])
+        if os.path.lexists(link) and os.path.realpath(link) != os.path.realpath(os.path.join(repo, p['module'])):
+            return await done('Not installed', '%s is already in Klipper and is not the downloaded one. Left alone.' % link)
+        if not os.path.lexists(link):
+            os.symlink(os.path.join(repo, p['module']), link)
+        excl = os.path.join(klipper, '.git', 'info', 'exclude')
+        entry = 'klippy/extras/' + p['module']
+        try:
+            have = open(excl, encoding='utf-8').read() if os.path.exists(excl) else ''
+            if entry not in have.splitlines():
+                with open(excl, 'a', encoding='utf-8') as f:
+                    f.write(('' if not have or have.endswith('\n') else '\n') + entry + '\n')
+        except OSError:
+            pass
+        stamp = time.strftime('%Y%m%d_%H%M%S')
+        note = 'JKS %s - added by JKS, which also made a .bak copy of this file' % time.strftime('%d %b %Y')
+        # 3. Moonraker's update block, so Mainsail / Fluidd keep it up to date (before Klipper, which may restart Moonraker's view)
+        mr = os.path.join(os.path.dirname(cfg_file), 'moonraker.conf')
+        mr_said = ''
+        if os.path.isfile(mr):
+            old_mr = open(mr, encoding='utf-8').read()
+            new_mr = add_section(old_mr, update_block(name, repo), note)
+            if new_mr is not None:
+                bak = '%s.jks-%s.bak' % (mr, stamp)
+                with open(bak, 'w', encoding='utf-8') as f:
+                    f.write(old_mr)
+                with open(mr, 'w', encoding='utf-8') as f:
+                    f.write(new_mr)
+                mr_said = ' Added its update entry to moonraker.conf (copy in %s).' % os.path.basename(bak)
+        # 4. printer.cfg section, with a .bak, restart, put back if Klipper won't start
+        old = open(cfg_file, encoding='utf-8').read()
+        text = add_section(old, section, note)
+        if text is not None:
+            bak = '%s.jks-%s.bak' % (cfg_file, stamp)
+            with open(bak, 'w', encoding='utf-8') as f:
+                f.write(old)
+            with open(cfg_file, 'w', encoding='utf-8') as f:
+                f.write(text)
+            await self.say('installed %s, added [%s] to printer.cfg (copy in %s).%s Restarting Klipper...'
+                           % (name, name, os.path.basename(bak), mr_said))
+            await self.call('machine.services.restart', {'service': 'klipper'})
+            ok = None
+            for _ in range(45):
+                await asyncio.sleep(2)
+                try:
+                    stt = (await self.call('printer.info')).get('state')
+                except Exception:
+                    continue
+                if stt in ('ready', 'error'):
+                    ok = stt == 'ready'
+                    break
+            if ok is False:
+                with open(cfg_file, 'w', encoding='utf-8') as f:
+                    f.write(old)
+                await self.call('machine.services.restart', {'service': 'klipper'})
+                await asyncio.sleep(15)
+                return await done('Not installed', "Klipper would not start with [%s], so JKS put the old printer.cfg back. "
+                                  'The download is still in %s.' % (name, repo))
+            await asyncio.sleep(5)
+        if mr_said:     # last: restarting Moonraker drops Engine's link for a moment
+            await done('%s installed' % name, '%s is installed and on in printer.cfg (%s). Mainsail can update it from now on.'
+                       % (name, p['why']))
+            await asyncio.sleep(1)
+            await self.call('machine.services.restart', {'service': 'moonraker'})
+            return
+        await done('%s installed' % name, '%s is installed and on in printer.cfg (%s).' % (name, p['why']))
+
     async def speed_cfg(self, v, a):
         if await self.set_printer_cfg('printer', {'max_velocity': int(v), 'max_accel': int(a)}, 'speed test') is True:
             await asyncio.sleep(5)      # let JKS boot first
@@ -2006,6 +2170,11 @@ class PrinterSession:
                 await self.belts_done('Belts and motor sync', 'Another test is still finishing. Try again in a moment.')
             else:
                 self.speed_task = asyncio.ensure_future(self.belt_compare() if action == 'belt_compare' else self.motor_sync())
+        elif action == 'install_plugin':
+            if self.cfg_task and not self.cfg_task.done():
+                await self.say('JKS is already changing printer.cfg.')
+            else:
+                self.cfg_task = asyncio.ensure_future(self.install_plugin_safe(str(args.get('name', '')).lower()))
         elif action == 'measure_axis':
             ax = str(args.get('axis', '')).lower()
             if ax not in ('x', 'y', 'z') or self.busy():

@@ -502,6 +502,93 @@ check('X pair was out by 3/16 of a step (shake 5234 down to 312)' in txt and '. 
 check(E.sync_summary(['// Motors magnitudes are in tolerance: x: 1800.0, y: 1800.0']) == 'the motor pairs were already in step.', 'in tolerance')
 check(E.sync_summary(['// something else']) == '', 'nothing known')
 
+# ---- plugin installer (motors_sync)
+chris = {'printer': {'kinematics': 'corexy'}, 'stepper_x': {}, 'stepper_x1': {}, 'stepper_y': {}, 'stepper_y1': {},
+         'adxl345': {}, 'resonance_tester': {'accel_chip': 'adxl345'}}
+check(E.plugin_section('motors_sync', chris) == '[motors_sync]\naxes: x,y\naccel_chip: adxl345\n', 'Chris section: %r' % E.plugin_section('motors_sync', chris))
+cart = {'printer': {'kinematics': 'cartesian'}, 'stepper_x': {}, 'stepper_y': {}, 'stepper_y1': {}, 'lis2dw': {}}
+check(E.plugin_section('motors_sync', cart) == '[motors_sync]\naxes: y\naccel_chip: lis2dw\n', 'cartesian, two Y motors: %r' % E.plugin_section('motors_sync', cart))
+check(E.plugin_section('motors_sync', {'printer': {'kinematics': 'corexy'}, 'stepper_x1': {}}) == '', 'no accelerometer: nothing')
+check(E.plugin_section('motors_sync', {'printer': {'kinematics': 'corexy'}, 'adxl345': {}}) == '', 'one motor each: nothing')
+check(E.plugin_section('nonsense', chris) == '', 'unknown plugin')
+cfgtxt = '[printer]\nkinematics: corexy\n\n#*# <---------------------- SAVE_CONFIG ---------------------->\n#*# DO NOT EDIT THIS BLOCK OR BELOW.\n#*#\n#*# [input_shaper]\n#*# shaper_freq_x = 100\n'
+t = E.add_section(cfgtxt, '[motors_sync]\naxes: x,y\n', 'JKS note')
+check(t.index('[motors_sync]') < t.index('#*# <') and t.endswith('#*# shaper_freq_x = 100\n') and '# JKS note' in t, 'above SAVE_CONFIG: %r' % t)
+check(E.add_section(t, '[motors_sync]\naxes: x,y\n', 'again') is None, 'not added twice')
+check(E.add_section('[printer]\n', '[motors_sync]\naxes: x\n', 'n').endswith('# n\n[motors_sync]\naxes: x\n'), 'no SAVE_CONFIG block')
+check(E.add_section('#*# <---- SAVE_CONFIG\n#*# [motors_sync]\n', '[motors_sync]\naxes: x\n', 'n') is not None, 'a SAVE_CONFIG copy does not count')
+ub = E.update_block('motors_sync', '/home/biqu/motors-sync')
+check(ub.startswith('[update_manager motors-sync]\ntype: git_repo\npath: /home/biqu/motors-sync\norigin: https://github.com/MRX8024/motors-sync.git') and 'managed_services: klipper' in ub, 'update block: %r' % ub)
+
+import tempfile, shutil
+def install(state_after='ready', settings=None, extra=None):
+    tmp = tempfile.mkdtemp()
+    home, klipper = os.path.join(tmp, 'home'), os.path.join(tmp, 'home', 'klipper')
+    os.makedirs(os.path.join(klipper, 'klippy', 'extras')); os.makedirs(os.path.join(klipper, '.git', 'info'))
+    conf = os.path.join(home, 'printer_data', 'config'); os.makedirs(conf)
+    os.makedirs(os.path.join(home, 'motors-sync', '.git'))          # already downloaded: no network in the test
+    open(os.path.join(home, 'motors-sync', 'motors_sync.py'), 'w').write('# plugin')
+    open(os.path.join(conf, 'printer.cfg'), 'w').write(cfgtxt)
+    open(os.path.join(conf, 'moonraker.conf'), 'w').write('[server]\nhost: 0.0.0.0\n')
+    calls, said = [], []
+    class PS:
+        name, print_state, tests, klipper_busy = 't/1', 'standby', set(), False
+        busy = E.PrinterSession.busy
+        install_plugin = E.PrinterSession.install_plugin
+        async def call(self, m, params=None, timeout=None):
+            calls.append((m, params))
+            if m == 'printer.info':
+                return {'klipper_path': klipper, 'config_file': os.path.join(conf, 'printer.cfg'),
+                        'state': state_after if any(c[0] == 'machine.services.restart' for c in calls) else 'ready'}
+            return {}
+        async def query(self, o):
+            return {'configfile': {'settings': settings or chris}}
+        async def gcode(self, script, timeout=60):
+            said.append(script); return True
+        async def say(self, m):
+            said.append(m); return True
+    ps = PS()
+    old_home, old_sleep = os.environ.get('HOME'), E.asyncio.sleep
+    os.environ['HOME'] = home; os.environ['USERPROFILE'] = home
+    async def nosleep(t): pass
+    E.asyncio.sleep = nosleep
+    old_link = os.symlink
+    if os.name == 'nt':         # Windows needs admin for symlinks; the printers are Linux
+        os.symlink = lambda src, dst: open(dst, 'w').write(src)
+    try:
+        asyncio.run(E.PrinterSession.install_plugin_safe(ps, 'motors_sync'))
+    finally:
+        E.asyncio.sleep = old_sleep
+        os.symlink = old_link
+        if old_home is not None: os.environ['HOME'] = old_home
+    out = {'cfg': open(os.path.join(conf, 'printer.cfg')).read(), 'mr': open(os.path.join(conf, 'moonraker.conf')).read(),
+           'baks': sorted(f for f in os.listdir(conf) if '.bak' in f), 'link': os.path.join(klipper, 'klippy', 'extras', 'motors_sync.py'),
+           'excl': open(os.path.join(klipper, '.git', 'info', 'exclude')).read() if os.path.exists(os.path.join(klipper, '.git', 'info', 'exclude')) else '',
+           'calls': calls, 'said': said}
+    out['linked'] = os.path.lexists(out['link'])
+    shutil.rmtree(tmp, ignore_errors=True)
+    return out
+try:
+    E.PrinterSession
+    have_printer = True
+except AttributeError:
+    have_printer = False
+check(have_printer, 'Engine has the Printer class')
+if have_printer:
+    r = install()
+    check('[motors_sync]\naxes: x,y' in r['cfg'] and r['cfg'].index('[motors_sync]') < r['cfg'].index('#*# <'), 'printer.cfg section added: %r' % r['cfg'])
+    check('[update_manager motors-sync]' in r['mr'] and r['mr'].startswith('[server]'), 'moonraker.conf entry added: %r' % r['mr'])
+    check(len(r['baks']) == 2, 'a .bak of each file: %r' % r['baks'])
+    check(r['linked'] and 'klippy/extras/motors_sync.py' in r['excl'], 'linked and kept out of Klipper updates')
+    rs = [c[1]['service'] for c in r['calls'] if c[0] == 'machine.services.restart']
+    check(rs == ['klipper', 'moonraker'], 'restarts Klipper, then Moonraker last: %r' % rs)
+    check(any('_JKS_PLUGIN_DONE TITLE="motors_sync installed"' in x for x in r['said']), 'says it is installed: %r' % r['said'][-2:])
+    r = install(state_after='error')
+    check('[motors_sync]' not in r['cfg'], 'Klipper would not start: old printer.cfg back')
+    check(any('put the old printer.cfg back' in x for x in r['said']), 'says so: %r' % r['said'][-1:])
+    r = install(settings={'printer': {'kinematics': 'corexy'}, 'stepper_x1': {}})
+    check('[motors_sync]' not in r['cfg'] and not r['baks'] and any('needs two motors' in x for x in r['said']), 'no accelerometer: nothing touched')
+
 
 async def speed_session():
     ps = E.PrinterSession('t/1', 'nowhere')

@@ -2545,9 +2545,45 @@ def scenario_belts(macros, delayed):
     sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
     sim.step('_JKS_BELTS')
     sim.require('needs an accelerometer', 'no accelerometer explained')
-    sim.require('no motors_sync plugin', 'AWD without the plugin explained')
+    sim.require('it needs an accelerometer, which this printer.cfg', 'AWD without accelerometer explained')
     if sim.saw('_JKS_BELTS_START'):
         err('[Belts] offered a check this printer cannot do')
+    # AWD with an accelerometer but no motors_sync: offer to install it, two yes presses
+    sim, p = run('install', {'adxl345': {}, 'resonance_tester': {}, 'stepper_x1': {}, 'stepper_y1': {}})
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts,plugins')
+    sim.step('_JKS_BELTS')
+    sim.require('Install motors_sync|_JKS_PLUGIN_INSTALL NAME=motors_sync', 'install offered')
+    sim.log.clear()
+    sim.step('_JKS_PLUGIN_INSTALL NAME=motors_sync')
+    sim.require('MRX8024/motors-sync', 'says where it comes from')
+    sim.require('moonraker.conf', 'says moonraker.conf changes')
+    sim.step('_JKS_PLUGIN_INSTALL NAME=motors_sync STEP=2')
+    if sim.saw('REMOTE'):
+        err('[Belts] installed before the second yes')
+    sim.step('_JKS_PLUGIN_INSTALL NAME=motors_sync STEP=3')
+    sim.require("REMOTE jks_engine {'action': 'install_plugin', 'args': {'name': 'motors_sync'}}", 'Engine installs after two yes presses')
+    sim.step('_JKS_PLUGIN_DONE TITLE="motors_sync installed" MSG="done"')
+    sim.require('motors_sync installed', 'result shown')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.step('_JKS_PLUGIN_INSTALL NAME=motors_sync STEP=3')
+    if sim.saw('REMOTE'):
+        err('[Belts] installed during a print')
+    sim.step('_JKS_PLUGIN_INSTALL NAME=nonsense')
+    sim.require('usage _JKS_PLUGIN_INSTALL', 'unknown plugin refused')
+    # Engine without the installer: no button
+    sim, p = run('old engine', {'adxl345': {}, 'resonance_tester': {}, 'stepper_x1': {}})
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
+    sim.step('_JKS_BELTS')
+    if sim.saw('_JKS_PLUGIN_INSTALL'):
+        err('[Belts] install offered without Engine support')
+    # already installed
+    sim, p = run('installed', {'adxl345': {}, 'resonance_tester': {}, 'stepper_x1': {}, 'motors_sync': {}})
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts,plugins')
+    sim.step('_JKS_PLUGIN_INSTALL NAME=motors_sync STEP=3')
+    sim.require('already installed', 'already there')
+    if sim.saw('REMOTE'):
+        err('[Belts] installed twice')
     # bed slinger, one motor each: nothing to run, both explained
     sim, p = run('cartesian', {'adxl345': {}, 'resonance_tester': {}}, kin='cartesian')
     sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
