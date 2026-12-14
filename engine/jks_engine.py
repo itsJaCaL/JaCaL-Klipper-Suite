@@ -798,7 +798,7 @@ def shaper_summary(fits, psd=None, max_accel=0):
         s = '%s rings at about %.0f Hz. Klipper picked %s at %.1f Hz, %s.' % (ax.upper(), a['freq'], pick.upper(), a['freq'],
                                                                              SHAPER_WHAT.get(pick, 'its best fit'))
         if f:
-            s += ' It leaves %.1f%% of the ringing' % f['vib']
+            s += (' It removes almost all of the ringing' if f['vib'] < 0.5 else ' It leaves %.1f%% of the ringing' % f['vib'])
             if f['accel']:
                 s += ' and keeps corners sharp up to %d mm/s2' % f['accel']
                 accels.append(f['accel'])
@@ -827,7 +827,8 @@ def shaper_summary(fits, psd=None, max_accel=0):
     if len(fits) == 2:
         fx, fy = fits.get('x', {}).get('freq', 0), fits.get('y', {}).get('freq', 0)
         if fx and fy and abs(fx - fy) > 25:
-            msg += ' | X and Y are far apart. On a bed slinger that is normal (the bed is heavy). On CoreXY, check the belts.'
+            msg += ' | X and Y are far apart. That is normal when one axis carries more weight: the bed on a bed slinger, the whole gantry ' \
+                   'for Y on CoreXY. Each axis gets its own shaper, so it is fine.'
     r.update(title='Input shaper results', msg=msg, accel=accel)
     return r
 
