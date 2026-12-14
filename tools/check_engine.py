@@ -502,6 +502,39 @@ check('X pair was out by 3/16 of a step (shake 5234 down to 312)' in txt and '. 
 check(E.sync_summary(['// Motors magnitudes are in tolerance: x: 1800.0, y: 1800.0']) == 'the motor pairs were already in step.', 'in tolerance')
 check(E.sync_summary(['// something else']) == '', 'nothing known')
 
+# input shaper in words (0.5.0)
+SHP = ['// Calculating the best input shaper parameters for x axis',
+       "// Fitted shaper 'zv' frequency = 56.4 Hz (vibrations = 6.2%, smoothing ~= 0.054)",
+       "// To avoid too much smoothing with 'zv', suggested max_accel <= 14700 mm/sec^2",
+       "// Fitted shaper 'mzv' frequency = 52.6 Hz (vibrations = 4.1%, smoothing ~= 0.071)",
+       "// To avoid too much smoothing with 'mzv', suggested max_accel <= 8400 mm/sec^2",
+       "// Fitted shaper 'ei' frequency = 64.0 Hz (vibrations = 3.6%, smoothing ~= 0.079)",
+       "// To avoid too much smoothing with 'ei', suggested max_accel <= 7600 mm/sec^2",
+       '// Recommended shaper_type_x = ei, shaper_freq_x = 64.0 Hz',
+       '// Shaper calibration data written to /tmp/calibration_data_x_20261214.csv file',
+       '// Calculating the best input shaper parameters for y axis',
+       "// Fitted shaper 'mzv' frequency = 40.2 Hz (vibrations = 2.0%, smoothing ~= 0.12)",
+       "// To avoid too much smoothing with 'mzv', suggested max_accel <= 5000 mm/sec^2",
+       '// Recommended shaper_type_y = mzv, shaper_freq_y = 40.2 Hz']
+fits = E.shaper_fits(SHP)
+check(set(fits) == {'x', 'y'} and fits['x']['pick'] == 'ei' and fits['x']['freq'] == 64.0, 'shaper picks read: %r' % fits.get('x', {}).get('pick'))
+check(fits['x']['fits']['mzv']['accel'] == 8400 and fits['x']['file'].endswith('_x_20261214.csv'), 'shaper accel and csv file read')
+check(fits['y']['fits']['mzv']['vib'] == 2.0, 'shaper y read')
+two = [(f, 1.0 if f in (42.0, 78.0) else 0.05) for f in [i * 1.0 for i in range(5, 130)]]
+r = E.shaper_summary(fits, {'x': two}, 25000)
+check(r['x'] == 'ei:64.0' and r['y'] == 'mzv:40.2' and r['accel'] == 5000, 'shaper summary values: %r' % {k: r.get(k) for k in ('x', 'y', 'accel')})
+check('ZV at 56.4 Hz is nearly as good' in r['msg'], 'lighter shaper offered')
+check('two strong peaks (42 and 78 Hz)' in r['msg'], 'two peaks flagged')
+check('Your max_accel is 25000, above the 5000' in r['msg'], 'max_accel compared')
+check(';' not in r['msg'] and '#' not in E.gcode_say_text(r['msg']), 'shaper text safe for Klipper')
+one = [(f, 1.0 if f == 50.0 else 0.05) for f in [i * 1.0 for i in range(5, 130)]]
+r = E.shaper_summary({'y': fits['y']}, {'y': one}, 5000)
+check('peaks' not in r['msg'] and 'max_accel is' not in r['msg'] and 'x' not in r, 'one clean axis: %s' % r['msg'])
+check(E.shaper_summary({})['title'] == 'Input shaper: no result', 'no result')
+check(E.shaper_fits(['// Recommended shaper_type_x = mzv, shaper_freq_x = 30.0 Hz'])['x']['pick'] == 'mzv', 'pick without fit lines')
+check('Under 30 Hz' in E.shaper_summary(E.shaper_fits(['// Recommended shaper_type_y = mzv, shaper_freq_y = 24.0 Hz']))['msg'], 'low frequency noted')
+check('shaper' in E.FEATURES, 'shaper feature listed')
+
 # ---- plugin installer (motors_sync)
 chris = {'printer': {'kinematics': 'corexy'}, 'stepper_x': {}, 'stepper_x1': {}, 'stepper_y': {}, 'stepper_y1': {},
          'adxl345': {}, 'resonance_tester': {'accel_chip': 'adxl345'}}

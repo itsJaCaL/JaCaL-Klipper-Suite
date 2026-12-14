@@ -2489,6 +2489,59 @@ def scenario_size(macros, delayed):
     sim.require("REMOTE jks_engine {'action': 'cfg_set', 'args': {'section': 'stepper_x', 'opt': 'position_max', 'val': '260'}}", 'Engine changes it')
 
 
+def scenario_shaper(macros, delayed):
+    """Input shaper through Engine: explained result, Save, old path without the feature, watchdog."""
+    def run(name):
+        s = {'printer': {'kinematics': 'corexy', 'max_velocity': 600.0, 'max_accel': 25000.0},
+             'stepper_x': {'position_min': 0.0, 'position_max': 350.0}, 'stepper_y': {'position_min': 0.0, 'position_max': 350.0},
+             'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'pause_resume': {}, 'adxl345': {}, 'resonance_tester': {}}
+        p = printer_base(s)
+        p['print_stats']['state'] = 'standby'
+        sim = Sim(macros, delayed, p, 'Shaper ' + name)
+        sim.step('_JKS_DETECT')
+        return sim, p
+    sim, p = run('old engine')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.4.9 FEATURES=belts')
+    sim.step('_JKS_SHAPER')
+    sim.require('SHAPER_CALIBRATE', 'old Engine: Klipper runs it on its own')
+    if sim.saw('REMOTE'):
+        err('[Shaper] asked an Engine without the feature')
+    sim, p = run('engine')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.5.0 FEATURES=belts,shaper')
+    sim.log.clear()
+    sim.step('_JKS_SHAPER')
+    sim.require('G28', 'homes first')
+    sim.require("REMOTE jks_engine {'action': 'shaper', 'args': {}}", 'Engine asked')
+    if sim.saw('SHAPER_CALIBRATE'):
+        err('[Shaper] Macro also ran SHAPER_CALIBRATE')
+    sim.log.clear()
+    sim.step('_JKS_SHAPER')
+    if sim.saw('REMOTE'):
+        err('[Shaper] second run while one runs')
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper results" MSG="X rings at about 52 Hz. | Y rings at about 40 Hz." X="mzv:52.6" Y="ei:40.2" ACCEL=8500')
+    sim.require('X rings at about 52 Hz.', 'first part shown')
+    sim.require('Y rings at about 40 Hz.', 'second part shown')
+    sim.require('Save and restart|_JKS_CAL_SAVE_CONFIG NAME=shaper', 'save offered')
+    if p['save_variables']['variables'].get('jks_shaper_auto') != {'x': 'mzv:52.6', 'y': 'ei:40.2', 'accel': 8500} or p['gcode_macro _JKS_SHAPER']['running']:
+        err('[Shaper] result: %s' % p['save_variables']['variables'].get('jks_shaper_auto'))
+    sim.log.clear()
+    sim.out.clear()
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper ended" MSG="Klipper stopped the test."')
+    if sim.saw('_JKS_CAL_SAVE_CONFIG'):
+        err('[Shaper] offered Save with no result')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.step('_JKS_SHAPER')
+    if sim.saw('REMOTE') or sim.saw('G28'):
+        err('[Shaper] ran during a print')
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_SHAPER')
+    sim.fire('_JKS_SHAPER_WATCH')
+    sim.require('No answer from JKS Engine', 'watchdog')
+    if p['gcode_macro _JKS_SHAPER']['running']:
+        err('[Shaper] watchdog left it running')
+
+
 def scenario_belts(macros, delayed):
     """Belts and motor sync on every kind of printer: only the checks that fit, a plain note for the rest."""
     def run(name, extra, kin='corexy'):
@@ -3317,7 +3370,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

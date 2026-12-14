@@ -33,8 +33,8 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.4.9'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.5.0'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -648,7 +648,7 @@ def size_result(cfg, kin, axis, before, after):
 
 
 # ------------------------------------------------------------- belts and motor sync
-RES_FILE = re.compile(r'(?:Resonances|Calibration) data written to (\S+?\.csv) file')
+RES_FILE = re.compile(r'(?i)(?:Resonances|Calibration) data written to (\S+?\.csv) file')
 
 
 def read_psd(text):
@@ -721,6 +721,114 @@ def belt_result(a, b, lo=15.0):
                  'running this between turns, until they are within 2 Hz.' % (tight, loose, tight))
     if same < 70:
         r['msg'] += ' The two shapes differ a lot, which points at more than tension: a belt rubbing a flange, a loose pulley or idler, or a loose part on the head.'
+    return r
+
+
+# ------------------------------------------------------------- input shaper in words
+SHAPER_AXIS = re.compile(r'best input shaper parameters for (\w+) axis', re.I)
+SHAPER_FIT = re.compile(r"Fitted shaper '(\w+)' frequency = ([\d.]+) Hz \(vibrations = ([\d.]+)%, smoothing ~= ([\d.]+)\)")
+SHAPER_ACCEL = re.compile(r"suggested max_accel <= (\d+)")
+SHAPER_PICK = re.compile(r'Recommended shaper_type_(\w+) = (\w+), shaper_freq_\w+ = ([\d.]+) Hz')
+SHAPER_FILE = re.compile(r'(?i)calibration data written to (\S+?\.csv) file')
+SHAPER_WHAT = {'zv': 'the lightest shaper, it hardly rounds corners but only covers one narrow frequency',
+               'mzv': 'a good all-rounder: little rounding, covers a fair spread of frequencies',
+               'ei': 'a wider shaper: covers frequencies that move about, at the cost of more rounding',
+               '2hump_ei': 'a wide shaper for messy or two-peak ringing, with a lot of rounding',
+               '3hump_ei': 'the widest shaper, for very messy ringing, with the most rounding'}
+
+
+def shaper_fits(lines):
+    """SHAPER_CALIBRATE console lines -> {axis: {'fits': {name: {...}}, 'pick': name, 'freq': Hz, 'file': csv}}."""
+    out, ax, last = {}, None, None
+    for ln in lines:
+        ln = ln.lstrip('/ ').strip()
+        m = SHAPER_AXIS.search(ln)
+        if m:
+            ax = m.group(1).lower()
+            out.setdefault(ax, {'fits': {}, 'pick': '', 'freq': 0.0, 'file': ''})
+            continue
+        m = SHAPER_PICK.search(ln)
+        if m:
+            a = out.setdefault(m.group(1).lower(), {'fits': {}, 'pick': '', 'freq': 0.0, 'file': ''})
+            a['pick'], a['freq'] = m.group(2), float(m.group(3))
+            continue
+        m = SHAPER_FILE.search(ln)
+        if m and ax:
+            out[ax]['file'] = m.group(1)
+            continue
+        if ax is None:
+            continue
+        m = SHAPER_FIT.search(ln)
+        if m:
+            last = m.group(1)
+            out[ax]['fits'][last] = {'freq': float(m.group(2)), 'vib': float(m.group(3)), 'smooth': float(m.group(4)), 'accel': 0}
+            continue
+        m = SHAPER_ACCEL.search(ln)
+        if m and last in out[ax]['fits']:
+            out[ax]['fits'][last]['accel'] = int(m.group(1))
+    return dict((k, v) for k, v in out.items() if v['pick'])
+
+
+def psd_peaks(d, lo=10.0):
+    """Separate tops at least a third of the highest, highest first: [(Hz, height 0-1)]."""
+    d = [r for r in d if r[0] >= lo]
+    if len(d) < 3:
+        return []
+    top = max(r[1] for r in d) or 1.0
+    tops = sorted(((d[i][0], d[i][1] / top) for i in range(1, len(d) - 1)
+                   if d[i][1] > d[i - 1][1] and d[i][1] >= d[i + 1][1] and d[i][1] >= top / 3), key=lambda t: -t[1])
+    keep = []
+    for f, h in tops:
+        if all(abs(f - k[0]) > 12 for k in keep):
+            keep.append((f, h))
+    return keep
+
+
+def shaper_summary(fits, psd=None, max_accel=0):
+    """fits from shaper_fits, psd {axis: [(Hz, power)]}, printer max_accel -> {'title','msg','x','y','accel'}."""
+    psd = psd or {}
+    if not fits:
+        return {'title': 'Input shaper: no result', 'msg': 'Engine did not see the shaper results in the console. They may still be there '
+                'just above. Check ACCELEROMETER_QUERY works and run it again.', 'accel': 0}
+    parts, accels, r = [], [], {}
+    for ax in sorted(fits):
+        a = fits[ax]
+        pick, f = a['pick'], a['fits'].get(a['pick'], {})
+        r[ax] = '%s:%.1f' % (pick, a['freq'])
+        s = '%s rings at about %.0f Hz. Klipper picked %s at %.1f Hz, %s.' % (ax.upper(), a['freq'], pick.upper(), a['freq'],
+                                                                             SHAPER_WHAT.get(pick, 'its best fit'))
+        if f:
+            s += ' It leaves %.1f%% of the ringing' % f['vib']
+            if f['accel']:
+                s += ' and keeps corners sharp up to %d mm/s2' % f['accel']
+                accels.append(f['accel'])
+            s += '.'
+        # a lighter shaper that is nearly as good is worth knowing about
+        for lite in ('zv', 'mzv'):
+            g = a['fits'].get(lite)
+            order = list(SHAPER_WHAT)
+            lighter = pick in order and order.index(lite) < order.index(pick)
+            if g and lighter and f and g['vib'] <= f['vib'] + 3 and g['accel'] > f['accel'] * 1.2:
+                s += ' %s at %.1f Hz is nearly as good (%.1f%% left) and allows %d mm/s2, if you want speed over the last bit of smoothness.' % (
+                    lite.upper(), g['freq'], g['vib'], g['accel'])
+                break
+        tops = psd_peaks(psd.get(ax, []))
+        if len(tops) >= 2:
+            s += ' The reading has two strong peaks (%.0f and %.0f Hz). That usually means something loose: a belt, a pulley, the toolhead ' \
+                 'cover or a cable chain. Worth a look, then run this again.' % (tops[0][0], tops[1][0])
+        if a['freq'] < 30:
+            s += ' Under 30 Hz is low: a heavy toolhead or bed, or a frame that flexes.'
+        parts.append(s)
+    msg = ' | '.join(parts)
+    accel = min(accels) if accels else 0
+    if accel and max_accel and max_accel > accel * 1.15:
+        msg += ' | Your max_accel is %d, above the %d the shapers allow, so corners will round a little at full acceleration. Fine for ' \
+               'everyday prints. For crisp corners, keep acceleration at or under %d in the slicer.' % (max_accel, accel, accel)
+    if len(fits) == 2:
+        fx, fy = fits.get('x', {}).get('freq', 0), fits.get('y', {}).get('freq', 0)
+        if fx and fy and abs(fx - fy) > 25:
+            msg += ' | X and Y are far apart. On a bed slinger that is normal (the bed is heavy). On CoreXY, check the belts.'
+    r.update(title='Input shaper results', msg=msg, accel=accel)
     return r
 
 
@@ -1732,6 +1840,36 @@ class PrinterSession:
         log(self.name, 'motor sync: ' + (text or 'no result lines seen'))
         return text or 'SYNC_MOTORS ran. Its numbers are in the console.'
 
+    async def shaper_run(self):
+        try:
+            st = await self.query({'configfile': ['settings'], 'toolhead': ['max_accel']})
+            cfg_accel = int(float(st['configfile']['settings'].get('printer', {}).get('max_accel', 0) or 0))
+            self.sync_lines = []
+            try:
+                ok = await self.gcode('SHAPER_CALIBRATE', timeout=1200)
+                await asyncio.sleep(0.5)
+            finally:
+                lines, self.sync_lines = self.sync_lines, None
+            if not ok:
+                return await self.shaper_done('Input shaper ended', 'Klipper stopped the test - the reason is in the console just above.')
+            fits = shaper_fits(lines)
+            psd = {}
+            for ax, a in fits.items():
+                if a['file'] and os.path.exists(a['file']):
+                    with open(a['file'], encoding='utf-8') as f:
+                        psd[ax] = read_psd(f.read())
+            r = shaper_summary(fits, psd, cfg_accel)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            return await self.shaper_done('Input shaper ended', 'Engine hit a problem (%s).' % (str(e) or type(e).__name__))
+        extra = ''.join(' %s="%s"' % (k.upper(), r[k]) for k in ('x', 'y') if k in r)
+        await self.shaper_done(r['title'], r['msg'], extra + (' ACCEL=%d' % r['accel'] if r['accel'] else ''))
+
+    async def shaper_done(self, title, msg, extra=''):
+        log(self.name, 'shaper: ' + msg)
+        await self.gcode('_JKS_SHAPER_DONE TITLE="%s" MSG="%s"%s' % (gcode_say_text(title), gcode_say_text(msg), extra))
+
     async def belts_done(self, title, msg, extra=''):
         log(self.name, 'belts: ' + msg)
         await self.gcode('_JKS_BELTS_DONE TITLE="%s" MSG="%s"%s' % (gcode_say_text(title), gcode_say_text(msg), extra))
@@ -2170,6 +2308,11 @@ class PrinterSession:
                 await self.belts_done('Belts and motor sync', 'Another test is still finishing. Try again in a moment.')
             else:
                 self.speed_task = asyncio.ensure_future(self.belt_compare() if action == 'belt_compare' else self.motor_sync())
+        elif action == 'shaper':
+            if self.speed_task and not self.speed_task.done():
+                await self.shaper_done('Input shaper', 'Another test is still finishing. Try again in a moment.')
+            else:
+                self.speed_task = asyncio.ensure_future(self.shaper_run())
         elif action == 'install_plugin':
             if self.cfg_task and not self.cfg_task.done():
                 await self.say('JKS is already changing printer.cfg.')
