@@ -2540,6 +2540,27 @@ def scenario_size(macros, delayed):
     sim.require('usage _JKS_SIZE_POINT', 'Z is not a three-spot axis')
 
 
+def scenario_cal_order(macros, delayed):
+    """Calibrate lists every step in number order; steps that don't apply stay in place, marked, with a reason."""
+    s = {'printer': {'kinematics': 'cartesian', 'max_velocity': 300.0, 'max_accel': 3000.0},
+         'stepper_x': {'position_min': 0.0, 'position_max': 235.0}, 'stepper_y': {'position_min': 0.0, 'position_max': 235.0},
+         'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'pause_resume': {}, 'bltouch': {}}
+    p = printer_base(s)
+    p['print_stats']['state'] = 'standby'
+    sim = Sim(macros, delayed, p, 'Cal order')
+    sim.step('_JKS_DETECT')
+    sim.out.clear()
+    sim.step('JKS_CALIBRATE')
+    labels = [o.split('prompt_button ', 1)[1].split('|')[0] for o in sim.out if 'prompt_button ' in o and o.split('prompt_button ', 1)[1][:1].isdigit()]
+    nums = [int(l.split('.')[0]) for l in labels]
+    if nums != sorted(nums) or nums[:15] != list(range(1, 16)):
+        err('[Cal order] numbers out of order or missing: %s' % nums)
+    sim.require('6. Axis twist (not set up)|_JKS_CAL_SKIPPED STEP=twist', 'twist kept in place')
+    sim.require('9. Skew (not set up)|_JKS_CAL_SKIPPED STEP=skew', 'skew kept in place')
+    sim.step('_JKS_CAL_SKIPPED STEP=skew')
+    sim.require('[skew_correction]', 'says what to add')
+
+
 def scenario_shaper(macros, delayed):
     """Input shaper through Engine: explained result, Save, old path without the feature, watchdog."""
     def run(name):
@@ -3421,7 +3442,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)
