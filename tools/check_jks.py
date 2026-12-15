@@ -1243,7 +1243,7 @@ def scenario_cal(macros, delayed):
                      'pressure_advance': 0.0, 'max_extrude_only_distance': 50.0},
         'stepper_x': {}, 'stepper_y': {}, 'stepper_z': {}, 'tmc2209 stepper_x': {},
         'heater_bed': {}, 'bltouch': {}, 'screws_tilt_adjust': {}, 'axis_twist_compensation': {},
-        'pause_resume': {}, 'save_variables': {}, 'skew_correction': {},
+        'pause_resume': {}, 'save_variables': {}, 'skew_correction': {}, 'fan': {},
         'bed_mesh': {'mesh_min': (10.0, 10.0), 'mesh_max': (290.0, 290.0), 'probe_count': (5, 5)},
     }
     p = printer_base(s, (300, 300, 300))
@@ -1262,9 +1262,13 @@ def scenario_cal(macros, delayed):
     sim.out.clear()
     sim.step('_JKS_CAL_PA')
     sim.require('Heads up: not done yet - hardware check, PID', 'material test warns about machine steps')
+    sim.out.clear()
     sim.step('JKS_CALIBRATE')
-    for want in ('1. Hardware check', '4. Level the bed', '6. Axis twist', '9. Skew', '10. Temperature tower (PLA)', '11. Pressure advance (PLA)', '13. Retraction (PLA)'):
+    for want in ('1. Hardware check', '4. Level the bed', '6. Axis twist', '9. Skew', '10. Temperature tower (PLA)', '11. Max flow (PLA)', '12. Pressure advance (PLA)', '14. Retraction (PLA)'):
         sim.require(want, 'calibrate menu item')
+    order = [next((k for k, o in enumerate(sim.out) if w in o), -1) for w in ('Dry the filament first', '10. Temperature tower', '11. Max flow', '12. Pressure advance', '13. Flow', '14. Retraction', '15. Bridging')]
+    if -1 in order or order != sorted(order):
+        err('calibrate menu: material steps out of order (dry, temp, max flow, PA, flow, retraction, bridging): %s' % order)
     sim.require('7. Input shaper|_JKS_CAL_RINGING', 'printed ringing test without an accelerometer')
     sim.require('8. Max speed and acceleration', 'speed test step')
     # hardware
@@ -1282,6 +1286,19 @@ def scenario_cal(macros, delayed):
     sim.require('Nozzle at 210C', 'PID at the material temp')
     sim.step('_JKS_CAL_PID HEATER=extruder TARGET=210')
     sim.require('PID_CALIBRATE HEATER=extruder TARGET=210', 'PID runs')
+    if True:
+        i = max(k for k, l in enumerate(sim.log) if l.startswith('PID_CALIBRATE'))
+        if 'M106 S255' not in sim.log[i - 3:i] or 'M106 S0' not in sim.log[i + 1:i + 3]:
+            err('nozzle PID should run with the part fan at the PLA print speed, then turn it off: %s' % sim.log[i - 3:i + 3])
+        sim.require('with the part fan at 100%', 'PID says the fan is on')
+        sim.step('_JKS_CAL_PID HEATER=heater_bed TARGET=60')
+        i = max(k for k, l in enumerate(sim.log) if l.startswith('PID_CALIBRATE'))
+        if 'M106 S0' not in sim.log[i - 3:i] or any(l.startswith('M106 S2') for l in sim.log[i - 3:i]):
+            err('bed PID should run with the part fan off: %s' % sim.log[i - 3:i + 1])
+        sim.step('_JKS_CAL_PID HEATER=extruder TARGET=240 FAN=40')
+        i = max(k for k, l in enumerate(sim.log) if l.startswith('PID_CALIBRATE'))
+        if 'M106 S102' not in sim.log[i - 3:i]:
+            err('PID FAN=40 should set 40 percent: %s' % sim.log[i - 3:i + 1])
     sim.step('_JKS_CAL_SAVE_CONFIG NAME=pid')
     sim.require('BED_MESH_PROFILE REMOVE=jks_adaptive', 'test mesh not saved into printer.cfg')
     sim.require('SAVE_CONFIG', 'save config')
@@ -1462,7 +1479,9 @@ def scenario_cal(macros, delayed):
             err('[Calibrate] %s not ticked as done: %s' % (k, sorted(done)))
     sim.out.clear()
     sim.step('JKS_CALIBRATE')
-    sim.require('11. Pressure advance (PLA) (done)', 'menu shows done steps')
+    sim.require('12. Pressure advance (PLA) (done)', 'menu shows done steps')
+    sim.require('Next step: Dry the filament first (PLA)', 'drying is the first material step')
+    sim.step('_JKS_DRY_MARK MATERIAL=PLA')
     sim.require('Next step: 10. Temperature tower (PLA)', 'next step after the done ones')
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_CAL_TEMP')
@@ -1554,6 +1573,8 @@ def scenario_cal(macros, delayed):
         err('[Calibrate Carto] machine steps not ticked right: %s' % d2)
     sim2.out.clear(); sim2.log.clear()
     sim2.step('JKS_CALIBRATE')
+    sim2.require('Next step: Dry the filament first (PLA)', 'drying first after the machine steps')
+    sim2.step('_JKS_DRY_MARK MATERIAL=PLA')
     sim2.require('Next step: 10. Temperature tower (PLA)', 'material steps next after ticking')
     if sim2.saw('Tick steps done before JKS'):
         err('[Calibrate Carto] tick button still shown')
@@ -2262,6 +2283,150 @@ def scenario_cal_tune(macros, delayed):
                     far = max(far, (xc ** 2 + yc ** 2) ** 0.5)
         if not 5 < far <= 85:
             err('[Cal tune] delta %s prints out to %.1f mm from the centre' % (test, far))
+
+
+def scenario_dry(macros, delayed):
+    """Drying a spool on the bed: popup, lift, timer, tick dry, stops for a print, caps and fallbacks."""
+    s = {
+        'printer': {'kinematics': 'cartesian'},
+        'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75},
+        'heater_bed': {'max_temp': 110}, 'bltouch': {}, 'pause_resume': {}, 'save_variables': {},
+        'idle_timeout': {'timeout': 600},
+        'bed_mesh': {'mesh_min': (10.0, 10.0), 'mesh_max': (210.0, 210.0), 'probe_count': (5, 5)},
+    }
+    p = printer_base(s, (220, 220, 250))
+    p['print_stats']['state'] = 'standby'
+    sv = p['save_variables']['variables']
+    sv.update({'jks_material': 'PETG', 'jks_nozzle': 0.4, 'jks_nozzle_type': 'brass'})
+    sim = Sim(macros, delayed, p, 'Dry')
+    me = p['gcode_macro JKS_DRY']
+    sim.step('_JKS_DETECT')
+    sim.step('JKS_DRY')
+    sim.require('PETG: 65C for 6 hours', 'drying numbers from the material')
+    sim.require('Dry on the bed (6h at 65C)|JKS_DRY GO=1 MATERIAL=PETG TEMP=65 HOURS=6.0', 'start button')
+    sim.require('Some plastic spools go soft', 'spool warning above 60C')
+    sim.require('Back|JKS_CALIBRATE', 'back to Calibrate by default')
+    sim.out.clear()
+    sim.step('_JKS_CAL_PA')
+    sim.require('Is the PETG dry?', 'material test asks about drying')
+    sim.out.clear(); sim.log.clear()
+    sim.step('JKS_DRY GO=1')
+    sim.require('G28', 'homes before lifting')
+    sim.require('G1 Z100.000', 'lifts the nozzle to dry_lift')
+    sim.require('SET_IDLE_TIMEOUT TIMEOUT=22500', 'idle timeout covers the drying time')
+    if p['heater_bed']['target'] != 65 or p['extruder']['target'] != 0 or not me['running']:
+        err('[Dry] not heating: bed %s, hotend %s, running %s' % (p['heater_bed']['target'], p['extruder']['target'], me['running']))
+    if sim.log.index('G28') > [i for i, l in enumerate(sim.log) if 'VARIABLE=running VALUE=True' in l][0]:
+        err('[Dry] marked running before homing, a failed home would leave it stuck')
+    sim.out.clear()
+    sim.step('JKS')
+    sim.require('Drying PETG (6h 00min left)|JKS_DRY', 'menu shows the drying')
+    if sim.saw('Dry filament|'):
+        err('[Dry] start button shown while drying')
+    sim.out.clear()
+    sim.step('JKS_DRY')
+    sim.require('Stop drying (bed off)', 'status popup while drying')
+    sim.out.clear()
+    for _ in range(20):
+        sim.fire('_JKS_DRY_TICK')
+    sim.require('the bed is only at 24C of 65C', 'warns when the bed is not getting hot')
+    n = 20
+    while '_JKS_DRY_TICK' in sim.timers and n < 1000:
+        sim.fire('_JKS_DRY_TICK')
+        n += 1
+    if n != 360:
+        err('[Dry] 6 hours should be 360 ticks, ran %d' % n)
+    sim.require('PETG is dry', 'done message')
+    sim.require('SET_IDLE_TIMEOUT TIMEOUT=600', 'idle timeout put back')
+    if p['heater_bed']['target'] != 0 or me['running'] or sv.get('jks_dry_done') != ['PETG']:
+        err('[Dry] not finished right: bed %s running %s dried %s' % (p['heater_bed']['target'], me['running'], sv.get('jks_dry_done')))
+    sim.out.clear()
+    sim.step('_JKS_CAL_PA')
+    if sim.saw('Is the PETG dry?'):
+        err('[Dry] still asks about drying after it was dried')
+    sim.out.clear()
+    sim.step('JKS')
+    sim.require('Dry filament|JKS_DRY BACK=JKS', 'dry button in the menu')
+    sim.step('JKS_DRY BACK=JKS')
+    sim.require('PETG is already ticked dry', 'says it is ticked')
+    sim.require('Back|JKS', 'back to the menu it came from')
+    # a print takes the bed over
+    sim.step('JKS_DRY GO=1 HOURS=1')
+    p['print_stats']['state'] = 'printing'
+    p['heater_bed']['target'] = 80.0
+    sim.out.clear()
+    sim.fire('_JKS_DRY_TICK')
+    sim.require('a print or test started', 'stops for a print')
+    if me['running'] or p['heater_bed']['target'] != 80.0 or '_JKS_DRY_TICK' in sim.timers:
+        err('[Dry] print start: running %s bed %s' % (me['running'], p['heater_bed']['target']))
+    sim.out.clear()
+    sim.step('JKS_DRY GO=1')
+    sim.require('not while a print or test is running', 'no drying during a print')
+    p['print_stats']['state'] = 'standby'
+    # bed turned off by hand
+    sim.step('JKS_DRY GO=1 HOURS=1')
+    p['heater_bed']['target'] = 0.0
+    sim.out.clear()
+    sim.fire('_JKS_DRY_TICK')
+    sim.require('the bed was turned off', 'notices the bed was turned off')
+    # stop by hand
+    sim.step('JKS_DRY GO=1 HOURS=2')
+    sim.fire('_JKS_DRY_TICK')
+    sim.out.clear()
+    sim.step('JKS_DRY STOP=1')
+    sim.require('stopped after 0h 01min - bed off', 'stop by hand')
+    if p['heater_bed']['target'] != 0 or '_JKS_DRY_TICK' in sim.timers:
+        err('[Dry] stop left the bed on')
+    sim.out.clear()
+    sim.step('JKS_DRY STOP=1')
+    sim.require('nothing is drying', 'stop with nothing running')
+    sim.out.clear()
+    sim.step('JKS_DRY GO=1 HOURS=100')
+    sim.require('0.5 to 48 hours', 'silly hours refused')
+    # bed max_temp caps the temperature
+    s['heater_bed']['max_temp'] = 60
+    sim.out.clear()
+    sim.step('JKS_DRY MATERIAL=ABS')
+    sim.require('Your bed max_temp is 60C, so JKS uses 55C', 'capped by max_temp')
+    sim.require('JKS_DRY GO=1 MATERIAL=ABS TEMP=55', 'start button uses the capped temperature')
+    s['heater_bed']['max_temp'] = 110
+    # a user material without dry fields falls back to the built-in one
+    p['gcode_macro _JKS_USER_MATERIALS']['db'] = {'PCTG': {'nozzle': 255, 'bed': 80, 'chamber': 0, 'fan_min': 30, 'fan_max': 50, 'flow': 14, 'scrub': False, 'abrasive': False}}
+    sim.out.clear()
+    sim.step('JKS_DRY MATERIAL=PCTG')
+    sim.require('PCTG: 65C for 6 hours', 'user material falls back to built-in drying numbers')
+    sim.out.clear()
+    sim.step('JKS_DRY MATERIAL=PLA-SILK')
+    sim.require('PLA-SILK: 50C for 6 hours', 'PLA-SILK uses PLA')
+    p['gcode_macro _JKS_USER_MATERIALS']['db'] = {}
+    # dryer route ticks it and goes back to Calibrate
+    sim.out.clear()
+    sim.step('_JKS_DRY_MARK MATERIAL=PLA BACK=JKS_CALIBRATE')
+    if sv.get('jks_dry_done') != ['PETG', 'PLA']:
+        err('[Dry] dryer tick not saved: %s' % sv.get('jks_dry_done'))
+    sim.require('Calibrate', 'back to Calibrate after ticking')
+    # dry_lift 0: no homing
+    p['gcode_macro _JKS_SETTINGS']['dry_lift'] = 0
+    p['toolhead']['homed_axes'] = ''
+    sim.log.clear()
+    sim.step('JKS_DRY GO=1 HOURS=1')
+    if sim.saw('G28'):
+        err('[Dry] homed with dry_lift 0')
+    sim.step('JKS_DRY STOP=1')
+    p['gcode_macro _JKS_SETTINGS']['dry_lift'] = 100
+    # no heated bed
+    p2 = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}}, (200, 200, 200))
+    p2['print_stats']['state'] = 'standby'
+    del p2['heater_bed']
+    p2['heaters']['available_heaters'] = ['extruder']
+    sim2 = Sim(macros, delayed, p2, 'Dry no bed')
+    sim2.step('_JKS_DETECT')
+    sim2.step('JKS_DRY')
+    if sim2.saw('Dry on the bed'):
+        err('[Dry no bed] offered the bed on a printer without one')
+    sim2.require('I dried it in a dryer - tick it', 'dryer route without a bed')
+    sim2.step('JKS_DRY GO=1')
+    sim2.require('no heated bed to dry on', 'no heated bed message')
 
 
 def scenario_purge(macros, delayed):
@@ -3762,7 +3927,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)
