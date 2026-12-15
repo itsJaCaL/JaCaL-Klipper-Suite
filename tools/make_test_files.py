@@ -39,6 +39,15 @@ TESTS = [
     ('JKS_holes', 'Hole sizes', '_JKS_CAL_HOLES GO=1'),
     ('JKS_ironing', 'Ironing flow', '_JKS_CAL_IRONING GO=1'),
     ('JKS_second_nozzle', 'Second nozzle offset (IDEX only)', '_JKS_CAL_TOOLS GO=1'),
+    ('JKS_z_offset_strip', 'Z offset strip with a ruler (0.1 mm up to as low as is safe)', '_JKS_CAL_Z_STRIP GO=1'),
+    ('JKS_z_offset_strip_fine', 'Z offset strip, fine pass (+0.04 to -0.04 mm)', '_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04'),
+    ('JKS_adaptive_pa_direct', 'Adaptive pressure advance, direct drive (0 to 0.1)', '_JKS_CAL_APA GO=1 START=0 STEP=0.01'),
+    ('JKS_adaptive_pa_bowden', 'Adaptive pressure advance, bowden (0 to 1.0)', '_JKS_CAL_APA GO=1 START=0 STEP=0.1'),
+    ('JKS_small_area_flow', 'Small area flow compensation', '_JKS_CAL_SAFC GO=1'),
+    ('JKS_scarf_seam', 'Scarf seam length and flow', '_JKS_CAL_SCARF GO=1'),
+    ('JKS_overhang_speeds', 'Overhang speeds for 4 steepness levels', '_JKS_CAL_OVERHANG_SPEED GO=1'),
+    ('JKS_size_xy_compensation', 'Size, holes and X-Y compensation (3 tubes)', '_JKS_CAL_DIMS GO=1'),
+    ('JKS_fit_tolerance', 'Fit tolerance (rings with pins printed in place)', '_JKS_CAL_FIT GO=1'),
 ]
 
 

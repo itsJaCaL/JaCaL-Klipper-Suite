@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.5.1 and JKS Engine 0.5.1, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.5.2 and JKS Engine 0.5.1, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 

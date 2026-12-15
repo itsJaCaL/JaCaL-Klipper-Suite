@@ -137,7 +137,7 @@ Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
 MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE GET_POSITION SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
-SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
+SET_TMC_CURRENT SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
 MMU_CALIBRATE_GATES MMU_CALIBRATE_TOOLHEAD MMU_TEST_CONFIG
 M104.557 M109.557 M140.557 M190.557 M106.557'''.split())
 
@@ -1958,6 +1958,312 @@ def scenario_cal_more(macros, delayed):
     sim.require('MMU_CALIBRATE_GEAR', 'gear step runs')
 
 
+def scenario_cal_tune(macros, delayed):
+    """Fine tuning tests: Z strip, adaptive PA, small area flow, scarf, overhang speeds, size and fit, motor currents."""
+    s = {
+        'printer': {'kinematics': 'corexy', 'max_accel': 8000, 'max_velocity': 400, 'square_corner_velocity': 5.0},
+        'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75, 'pressure_advance': 0.0},
+        'stepper_x': {}, 'stepper_y': {}, 'stepper_z': {'endstop_pin': 'probe:z_virtual_endstop'},
+        'tmc2209 stepper_x': {'run_current': 0.8}, 'tmc2209 stepper_y': {'run_current': 0.8},
+        'tmc2208 stepper_z': {'run_current': 0.6},
+        'heater_bed': {}, 'bltouch': {}, 'firmware_retraction': {}, 'pause_resume': {}, 'save_variables': {}, 'fan': {},
+        'bed_mesh': {'mesh_min': (10.0, 10.0), 'mesh_max': (290.0, 290.0), 'probe_count': (5, 5)},
+    }
+    p = printer_base(s, (300, 300, 300))
+    p['print_stats']['state'] = 'standby'
+    p['fan'] = {'speed': 0.0, 'rpm': None}
+    p['probe'] = {'last_z_result': 1.0, 'last_query': False}
+    p['toolhead'].update({'max_accel': 8000.0, 'max_velocity': 400.0})
+    sv = p['save_variables']['variables']
+    sv.update({'jks_material': 'PLA', 'jks_nozzle': 0.4, 'jks_nozzle_type': 'brass',
+               'jks_cal_pla_pa': 0.04, 'jks_cal_pla_retract': 0.6})
+    sim = Sim(macros, delayed, p, 'Cal tune')
+    sim.step('_JKS_DETECT')
+    sim.step('_JKS_CAL_MORE')
+    for want in ('Adaptive pressure advance', 'Small area flow', 'Scarf seam', 'Overhang speeds',
+                 'Size, holes and X-Y compensation', 'Fit tolerance'):
+        sim.require(want, 'new material test listed')
+    sim.step('_JKS_CAL_MORE_MACHINE')
+    sim.require('Z offset strip', 'Z strip listed first in printer checks')
+    sim.require('Motor currents', 'motor currents listed')
+    cm = p['gcode_macro _JKS_CAL']
+
+    def printed(cmd, test, g_lo, g_hi, z_lo, z_hi, picks):
+        p['print_stats']['state'] = 'standby'
+        sim.out.clear(); sim.log.clear()
+        sim.step(cmd)
+        sim.require('drawing the %s test' % test, '%s goes through print start' % test)
+        g, x0, x1, y0, y1, z = drawn(sim)
+        print('  %s: %.2f g, X %.1f-%.1f, Y %.1f-%.1f, top %.2f mm, %d steps' % (test, g, x0, x1, y0, y1, z, cm['steps']))
+        if not g_lo <= g <= g_hi:
+            err('[Cal tune] %s used %.2f g, expected %s-%s' % (test, g, g_lo, g_hi))
+        if not z_lo <= z <= z_hi:
+            err('[Cal tune] %s top %.2f mm, expected %s-%s' % (test, z, z_lo, z_hi))
+        if p['gcode_macro _JKS_STATE']['phase'] != 'idle':
+            err('[Cal tune] %s did not finish' % test)
+        for want in picks:
+            sim.require(want, '%s pick popup' % test)
+        return g
+
+    def flows(zmin):
+        """mm of filament per mm moved, for each printing move above zmin"""
+        x = y = z = 0.0
+        out = []
+        for l in sim.log:
+            mo = re.match(r'G1 (.*)', l)
+            if not mo:
+                continue
+            a = dict((t[0], float(t[1:])) for t in mo.group(1).split() if t[0] in 'XYZE')
+            nx, ny, nz = a.get('X', x), a.get('Y', y), a.get('Z', z)
+            d = ((nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2) ** 0.5
+            if a.get('E', 0) > 0 and d > 0 and nz >= zmin:
+                out.append((nz, nx, ny, a['E'] / d))
+            x, y, z = nx, ny, nz
+        return out
+
+    epm = 0.48 * 0.2 / (3.14159 * 0.875 ** 2)
+
+    # --- Z offset strip: 11 tabs, the strip gets lower from left to right
+    p['gcode_move']['homing_origin']['z'] = 0.0
+    printed('_JKS_CAL_Z_STRIP GO=1', 'z_strip', 0.2, 1, 0.15, 0.65, ['Tab 1: +0.100 mm', 'Tab 11: -0.120 mm', 'Long tabs are 1, 6 and 11'])
+    strip = [f for f in flows(0) if cm['y0'] + 5 <= f[2] <= cm['y0'] + 20 and cm['x0'] <= f[1] <= cm['x0'] + 100]
+    lo_x = min(strip, key=lambda f: f[1]); hi_x = max(strip, key=lambda f: f[1])
+    if not (abs(lo_x[0] - 0.3) < 0.01 and abs(hi_x[0] - 0.08) < 0.01):
+        err('[Cal tune] Z strip heights: left %.3f right %.3f (want 0.30 down to 0.08)' % (lo_x[0], hi_x[0]))
+    if min(f[0] for f in strip) < 0.079:
+        err('[Cal tune] Z strip went lower than 0.4 x layer height')
+    sim.out.clear()
+    sim.step('_JKS_CAL_Z_PICK OFF=0.034 FINE=0')
+    if abs(p['gcode_move']['homing_origin']['z'] - 0.034) > 1e-6:
+        err('[Cal tune] Z pick did not move the offset: %s' % p['gcode_move']['homing_origin']['z'])
+    sim.require('Save it into the Z offset', 'offer to save the babystep')
+    sim.require('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'fine pass offered')
+    printed('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'z_strip', 0.2, 1, 0.15, 0.65, ['Tab 7: -0.008 mm'])
+    sim.out.clear()
+    sim.step('_JKS_CAL_Z_PICK OFF=-0.008 FINE=1')
+    if abs(p['gcode_move']['homing_origin']['z'] - 0.026) > 1e-6:
+        err('[Cal tune] fine Z pick wrong: %s' % p['gcode_move']['homing_origin']['z'])
+    if sim.saw('Print the fine pass'):
+        err('[Cal tune] fine pass offered again after the fine pass')
+    # with a build plate picked, the pick goes into that plate's offset
+    sv['jks_plate'] = 'smooth_pei'
+    sv['jks_plate_offsets'] = {'smooth_pei': 0.026}
+    sim.step('_JKS_CAL_Z_PICK OFF=0.01 FINE=1')
+    if sv['jks_plate_offsets'].get('smooth_pei') != 0.036:
+        err('[Cal tune] Z pick not saved to the plate: %s' % sv['jks_plate_offsets'])
+    sv.pop('jks_plate'); sv.pop('jks_plate_offsets')
+    if 'z_strip' not in sv.get('jks_cal_done', []):
+        err('[Cal tune] Z strip not ticked')
+
+    # --- adaptive PA: 2 speeds x 3 accelerations, picks become the Orca table
+    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.01', 'apa', 0.8, 4, 0.35, 0.65,
+            ['Block 1 of 6: 40 mm/s, 1000 mm/s2', 'Point 11: PA 0.100'])
+    for a in (1000, 4500, 8000):
+        sim.require('SET_VELOCITY_LIMIT ACCEL=%d MINIMUM_CRUISE_RATIO=0' % a, 'block acceleration %d' % a)
+    if not sim.log or not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=') for l in sim.log):
+        err('[Cal tune] APA did not put the limits back')
+    if sum(1 for l in sim.log if l.startswith('SET_PRESSURE_ADVANCE ADVANCE=')) < 66:
+        err('[Cal tune] APA does not set PA for every point')
+    sim.require('SET_PRESSURE_ADVANCE ADVANCE=0.04', 'APA puts the saved PA back')
+    for v in (0.04, 0.04, 0.03, 0.05, 0.04):
+        sim.out.clear()
+        sim.step('_JKS_CAL_TUNE_PICK V=%s' % v)
+    sim.require('Block 6 of 6: 125 mm/s, 8000 mm/s2', 'one block at a time')
+    sim.out.clear()
+    sim.step('_JKS_CAL_TUNE_PICK V=0.04')
+    want = [[0.04, 3.84, 1000], [0.05, 12.0, 1000], [0.04, 3.84, 4500], [0.04, 12.0, 4500], [0.03, 3.84, 8000], [0.04, 12.0, 8000]]
+    if sv.get('jks_cal_pla_apa') != want:
+        err('[Cal tune] APA table saved as %s' % sv.get('jks_cal_pla_apa'))
+    sim.require('0.05, 12, 1000', 'Orca line PA, flow, accel')
+    sim.require('_JKS_CAL_APA GO=1 START=0.03 STEP=0.002 MATERIAL=PLA', 'APA fine pass covers the picks')
+    if sv.get('jks_cal_pending'):
+        err('[Cal tune] APA left a pending result')
+    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.1', 'apa', 0.8, 4, 0.35, 0.65, ['Point 11: PA 1.000'])
+
+    # --- small area flow: a row of islands for each line length
+    printed('_JKS_CAL_SAFC GO=1', 'safc', 0.3, 2, 0.75, 0.85, ['Row 1 of 4: 1mm islands', 'Island 4: 55% flow'])
+    isl = [f[3] / epm for f in flows(0.7)]
+    if not (0.39 < min(isl) and max(isl) < 1.01):
+        err('[Cal tune] island flow %.2f-%.2f' % (min(isl), max(isl)))
+    for v in (1, 0.5, 0.5):
+        sim.step('_JKS_CAL_TUNE_PICK V=%s' % v)
+    sim.out.clear()
+    sim.step('_JKS_CAL_TUNE_PICK V=0.25')
+    if sv.get('jks_cal_pla_safc') != 0.74:
+        err('[Cal tune] small area flow saved as %s' % sv.get('jks_cal_pla_safc'))
+    sim.require('10, 1.0000', 'model ends at 1.0 for 10mm')
+    sim.require('0.2, 0.2285', 'model value for 0.2mm')
+    sim.require('_JKS_CAL_SAFC GO=1 CENTER=0.74 STEP=0.1 MATERIAL=PLA', 'SAFC fine pass')
+    printed('_JKS_CAL_SAFC GO=1 CENTER=0.74 STEP=0.1', 'safc', 0.3, 2, 0.75, 0.85, ['Island 1: '])
+    if cm['vals'] != [0.54, 0.64, 0.74, 0.84, 0.94]:
+        err('[Cal tune] SAFC fine values %s' % cm['vals'])
+
+    # --- scarf seam: tubes with 0, 10, 20, 30 mm scarfs, bands of scarf flow
+    printed('_JKS_CAL_SCARF GO=1', 'scarf', 2, 6, 14.9, 15.1, ['Tube 4: 30 mm scarf'])
+    fl = [f[3] / epm for f in flows(0.9)]
+    if max(fl) > 1.21 or min(fl) <= 0:
+        err('[Cal tune] scarf flow %.3f-%.3f' % (min(fl), max(fl)))
+    sim.out.clear()
+    sim.step('_JKS_CAL_TUNE_PICK V=20')
+    sim.require('Band 5: 80% flow', 'band pick after tube pick')
+    sim.step('_JKS_CAL_TUNE_PICK V=0.9')
+    if sv.get('jks_cal_pla_scarf_len') != 20.0 or sv.get('jks_cal_pla_scarf_flow') != 0.9:
+        err('[Cal tune] scarf saved as %s / %s' % (sv.get('jks_cal_pla_scarf_len'), sv.get('jks_cal_pla_scarf_flow')))
+    sim.require('_JKS_CAL_SCARF GO=1 CENTER=20.0 STEP=5 FLOW=0.9 FSTEP=0.05', 'scarf fine pass')
+    # a normal seam wins: no band to pick
+    printed('_JKS_CAL_SCARF GO=1', 'scarf', 2, 6, 14.9, 15.1, [])
+    sim.out.clear()
+    sim.step('_JKS_CAL_TUNE_PICK V=0')
+    if sv.get('jks_cal_pla_scarf_len') != 0.0 or sim.saw('Pick the band'):
+        err('[Cal tune] normal seam pick: %s' % sv.get('jks_cal_pla_scarf_len'))
+
+    # --- overhang speeds: one pick per zone
+    printed('_JKS_CAL_OVERHANG_SPEED GO=1', 'overhang_speed', 1, 5, 8.9, 9.1, ['Zone 1 of 4: about 26 degrees', 'Box 5: 125 mm/s'])
+    for v in (62, 42, 23):
+        sim.step('_JKS_CAL_TUNE_PICK V=%s' % v)
+    sim.out.clear()
+    sim.step('_JKS_CAL_TUNE_PICK V=12')
+    if sv.get('jks_cal_pla_overhang_speeds') != [62, 42, 23, 12]:
+        err('[Cal tune] overhang speeds saved as %s' % sv.get('jks_cal_pla_overhang_speeds'))
+    sim.require('Overhang speed to 62, 42, 23 and 12 mm/s', 'Orca fields')
+
+    # --- size and X-Y compensation: 3 tubes, walls exactly where they should be
+    printed('_JKS_CAL_DIMS GO=1', 'dims', 2, 10, 5.9, 6.1, ['Measure the tubes', '_JKS_CAL_DIMS O='])
+    lay = [f for f in flows(2.9) if abs(f[0] - 3.0) < 0.01]
+    for cx, ro, ri in zip(cm['geo']['cx'], (5, 8, 12), (3, 6, 10)):
+        rs = [((f[1] - cx) ** 2 + (f[2] - cm['y0'] - 12) ** 2) ** 0.5 for f in lay
+              if min(cm['geo']['cx'], key=lambda c: abs(f[1] - c)) == cx]
+        if abs(max(rs) + 0.24 - ro * 1.00107) > 0.02 or abs(min(rs) - 0.24 - ri) > 0.02:
+            err('[Cal tune] tube at X%s walls %.3f-%.3f for %s/%s' % (cx, min(rs), max(rs), ri, ro))
+    sim.out.clear()
+    sim.step('_JKS_CAL_DIMS O=9.92,15.95,24.02 I=5.80,11.85,19.88 H=6.03')
+    got = [sv.get('jks_cal_pla_' + k) for k in ('shrink', 'contour_comp', 'hole_comp', 'shrink_z')]
+    if got != [100.72, 0.08, 0.12, 100.5]:
+        err('[Cal tune] size results %s' % got)
+    sim.require('Shrinkage (XY) to 100.72%', 'Orca shrinkage')
+    sim.step('_JKS_CAL_DIMS O=9.9,16 I=5.8,11.8,19.9')
+    sim.require('give 3 numbers for O and 3 for I', 'two numbers refused')
+    sim.step('_JKS_CAL_DIMS O=12,16,24 I=6,12,20')
+    sim.require('is too far off', 'wrong order refused')
+    if sv.get('jks_cal_pla_shrink') != 100.72:
+        err('[Cal tune] bad readings changed the saved size')
+
+    # --- fit: rings with pins printed in place
+    printed('_JKS_CAL_FIT GO=1', 'fit', 0.5, 4, 5.9, 6.1, ['Ring 5: 0.5 mm|_JKS_CAL_PICK KEY=fit VALUE=0.5 MATERIAL=PLA FINE=fit STEP=0.1'])
+    rings = [f for f in flows(0) if abs(f[0] - 0.2) < 0.01]
+    px, py = cm['x0'] + 8, cm['y0'] + 8
+    rs = sorted(set(round(((f[1] - px) ** 2 + (f[2] - py) ** 2) ** 0.5, 2) for f in rings if abs(f[1] - px) < 6 and abs(f[2] - py) < 6))
+    gap = min(r for r in rs if r > 3) - 0.24 * 1.0043 - (3 - 0.24) * 1.0043 - 0.24
+    if abs(gap - 0.1) > 0.02:
+        err('[Cal tune] fit ring 1 gap %.3f (radii %s)' % (gap, rs))
+    sim.out.clear()
+    sim.step('_JKS_CAL_PICK KEY=fit VALUE=0.2 MATERIAL=PLA FINE=fit STEP=0.1')
+    if sv.get('jks_cal_pla_fit') != 0.2:
+        err('[Cal tune] fit saved as %s' % sv.get('jks_cal_pla_fit'))
+    sim.require('_JKS_CAL_FIT GO=1 START=0.1 STEP=0.05 MATERIAL=PLA', 'fit fine pass')
+
+    # --- fine pass offers on the older tests
+    printed('_JKS_CAL_PA GO=1 START=0 STEP=0.01', 'pa', 0.2, 4, 0.15, 0.65, ['FINE=pa STEP=0.01'])
+    sim.out.clear()
+    sim.step('_JKS_CAL_PICK KEY=pa VALUE=0.04 MATERIAL=PLA FINE=pa STEP=0.01')
+    sim.require('_JKS_CAL_PA GO=1 START=0.03 STEP=0.002', 'PA fine pass')
+    printed('_JKS_CAL_PA GO=1 START=0.03 STEP=0.002', 'pa', 0.2, 4, 0.15, 0.65, ['Line 1: PA 0.030'])
+    if sim.saw('FINE=pa'):
+        err('[Cal tune] fine PA pass offered another fine pass')
+    sim.out.clear()
+    sim.step('_JKS_CAL_PICK KEY=flow VALUE=0.95 MATERIAL=PLA FINE=flow STEP=0.05')
+    sim.require('_JKS_CAL_FLOW GO=1 CENTER=0.95 STEP=0.02', 'flow fine pass')
+    sim.out.clear()
+    sim.step('_JKS_CAL_PICK KEY=retract VALUE=0.8 MATERIAL=PLA FINE=retract STEP=0.2')
+    sim.require('_JKS_CAL_RETRACT GO=1 START=0.65 STEP=0.05', 'retraction fine pass')
+
+    # --- motor currents
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_CURRENT')
+    sim.require('stepper_x (tmc2209): run_current 0.80 A', 'currents listed')
+    sim.require('stepper_z (tmc2208): run_current 0.60 A', 'Z listed')
+    sim.step('_JKS_CAL_CURRENT RATED=2.0')
+    sim.require('= 1.6 A run_current', 'rated x 0.8')
+    sim.require('stepper_x (tmc2209): 0.80 A - lower than suggested', 'compared')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_CURRENT RATED=2.0 APPLY=1')
+    sim.require('SET_TMC_CURRENT STEPPER=stepper_x CURRENT=1.6', 'tried on X')
+    sim.require('SET_TMC_CURRENT STEPPER=stepper_y CURRENT=1.6', 'tried on Y')
+    if sim.saw('STEPPER=stepper_z'):
+        err('[Cal tune] changed Z without being asked')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_CURRENT RATED=4 APPLY=1')
+    sim.require('SET_TMC_CURRENT STEPPER=stepper_x CURRENT=1.7', 'tmc2209 kept under its safe top')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_CURRENT RATED=2.5 STEPPER=stepper_z APPLY=1')
+    sim.require('SET_TMC_CURRENT STEPPER=stepper_z CURRENT=1.2', 'tmc2208 kept under 1.2 A')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_CURRENT RATED=20 APPLY=1')
+    sim.require('does not look right', 'silly rating refused')
+    p['print_stats']['state'] = 'printing'
+    sim.step('_JKS_CAL_CURRENT RATED=2.0 APPLY=1')
+    sim.require('not during a print', 'no current change mid print')
+    if sim.saw('SET_TMC_CURRENT'):
+        err('[Cal tune] changed a motor current when it should not')
+    p['print_stats']['state'] = 'standby'
+    done = set(sv.get('jks_cal_done', []))
+    for k in ('z_strip', 'apa', 'safc', 'scarf', 'overhang_speed', 'dims', 'fit', 'current'):
+        if k not in done:
+            err('[Cal tune] %s not ticked: %s' % (k, sorted(done)))
+
+    # --- from the test files: same drawing as the menu
+    for name, cmd in (('JKS_adaptive_pa_direct', '_JKS_CAL_APA GO=1 START=0 STEP=0.01'), ('JKS_fit_tolerance', '_JKS_CAL_FIT GO=1'),
+                      ('JKS_z_offset_strip', '_JKS_CAL_Z_STRIP GO=1')):
+        p['gcode_move']['homing_origin']['z'] = 0.0
+        p['print_stats']['state'] = 'standby'
+        sim.out.clear(); sim.log.clear()
+        sim.step(cmd)
+        g_menu = drawn(sim)[0]
+        p['print_stats']['state'], p['print_stats']['print_duration'] = 'printing', 0.0
+        sim.out.clear(); sim.log.clear()
+        for raw in open(os.path.join(ROOT, 'test_files', name + '.gcode'), encoding='utf-8'):
+            line = raw.split(';', 1)[0].strip()
+            if line.startswith('_JKS_CAL_FILE_END'):
+                p['print_stats']['print_duration'], p['print_stats']['filament_used'] = 600.0, 1200.0
+            if line:
+                sim.step(line)
+        p['print_stats']['state'] = 'standby'
+        g_file = drawn(sim)[0]
+        if abs(g_file - g_menu) > 0.01:
+            err('[Cal tune] %s from its file drew %.2f g, from the menu %.2f g' % (name, g_file, g_menu))
+
+    # --- a delta with a round mesh: every test fits inside the bed (they used to stop on mesh_min)
+    sd = {'printer': {'kinematics': 'delta', 'max_accel': 5000, 'max_velocity': 300},
+          'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75}, 'stepper_a': {}, 'stepper_b': {}, 'stepper_c': {},
+          'tmc2209 stepper_a': {'run_current': 0.8}, 'heater_bed': {}, 'probe': {}, 'bed_mesh': {'mesh_radius': 90.0},
+          'pause_resume': {}, 'save_variables': {}, 'fan': {}}
+    pd = printer_base(sd, (200, 200, 300), delta=True)
+    pd['print_stats']['state'] = 'standby'
+    pd['fan'] = {'speed': 0.0, 'rpm': None}
+    pd['probe'] = {'last_z_result': 1.0, 'last_query': False}
+    pd['save_variables']['variables'].update({'jks_material': 'PLA', 'jks_nozzle': 0.4, 'jks_nozzle_type': 'brass'})
+    ds = Sim(macros, delayed, pd, 'Cal tune delta')
+    ds.step('_JKS_DETECT')
+    for cmd, test in (('_JKS_CAL_Z_STRIP GO=1', 'z_strip'), ('_JKS_CAL_APA GO=1', 'apa'), ('_JKS_CAL_SAFC GO=1', 'safc'),
+                      ('_JKS_CAL_SCARF GO=1', 'scarf'), ('_JKS_CAL_OVERHANG_SPEED GO=1', 'overhang_speed'),
+                      ('_JKS_CAL_DIMS GO=1', 'dims'), ('_JKS_CAL_FIT GO=1', 'fit'), ('_JKS_CAL_PA GO=1', 'pa')):
+        pd['print_stats']['state'] = 'standby'
+        ds.out.clear(); ds.log.clear()
+        ds.step(cmd)
+        ds.require('drawing the %s test' % test, 'delta %s' % test)
+        first = next((i for i, l in enumerate(ds.log) if l.startswith('_JKS_CAL_STEP')), len(ds.log))
+        far, xc, yc = 0.0, 0.0, 0.0
+        for l in ds.log[first:]:
+            mo = re.match(r'G1 (.*)', l)
+            if mo:
+                a = dict((t[0], float(t[1:])) for t in mo.group(1).split() if t[0] in 'XYE')
+                xc, yc = a.get('X', xc), a.get('Y', yc)
+                if a.get('E', 0) > 0:
+                    far = max(far, (xc ** 2 + yc ** 2) ** 0.5)
+        if not 5 < far <= 85:
+            err('[Cal tune] delta %s prints out to %.1f mm from the centre' % (test, far))
+
+
 def scenario_purge(macros, delayed):
     """Purge modes at print start: line, flush pad, flush into a bucket, both."""
     s = {
@@ -3456,7 +3762,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

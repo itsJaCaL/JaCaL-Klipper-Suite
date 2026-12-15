@@ -85,6 +85,19 @@ _JKS_PRINT_END
 | **Nozzle diameter** set correctly | Printer → Extruder | JKS checks this against the nozzle you said is fitted. |
 | **Nozzle type** set correctly | Printer → Basic information | JKS checks it against the nozzle you said is fitted, and stops a CF / GF filament from printing on a brass or stainless nozzle. Leave it on "Undefine" and JKS just uses what you told it. |
 
+## Where JKS test results go in Orca
+
+JKS saves these per material and shows them in the popup when you pick. Orca has to carry them, because only the slicer knows which line is short, which is an overhang and where the seam is.
+
+| Result | Where in Orca |
+| --- | --- |
+| Adaptive pressure advance (lines of PA, flow, acceleration) | Filament → Advanced: tick **Enable adaptive pressure advance**, paste the lines into the measurements box |
+| Small area flow (lines of length, factor) | Process → Quality: tick **Small area flow compensation**, paste into **Flow compensation model** |
+| Scarf seam length and flow | Process → Quality → Seam: **Scarf joint seam**, **Scarf length**, **Scarf joint flow ratio** |
+| Overhang speeds (4 numbers) | Process → Speed: tick **Slow down for overhangs**, then the 10-25%, 25-50%, 50-75% and 75-100% boxes |
+| Shrinkage XY and Z | Filament → Advanced: **Shrinkage (XY)**, **Shrinkage (Z)** |
+| X-Y contour and hole compensation | Process → Quality → Precision: **X-Y contour compensation**, **X-Y hole compensation** |
+
 ## Runout sensor
 
 In printer.cfg, set your sensor to call JKS instead of the plain pause:
