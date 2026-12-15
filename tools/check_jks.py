@@ -1442,6 +1442,20 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_SHAPER AXIS=Y DISTANCE=%s COUNT=5' % (v * 5 / 38.0))
     if sv.get('jks_shaper_y') != 38.0 or sv.get('jks_cal_pending'):
         err('[Calibrate] Y shaper not saved or pending not cleared: %s %s' % (sv.get('jks_shaper_y'), sv.get('jks_cal_pending')))
+    # shaper already set + a high max_accel: notice shown, top band capped (Larry: 5400 shifted Y with the shaper off)
+    acc0 = p['toolhead']['max_accel']
+    p['toolhead']['max_accel'] = 7400.0
+    p['configfile']['settings']['input_shaper'] = {'shaper_freq_x': 52.4, 'shaper_freq_y': 38.6}
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_RINGING')
+    sim.require('already set (X 52.4 Hz, Y 38.6 Hz)', 'shaper already set notice')
+    sim.step('_JKS_CAL_RINGING GO=1')
+    sim.require('SET_VELOCITY_LIMIT ACCEL=4500', 'ringing top band capped at cal_ringing_max_accel')
+    if any(l.startswith('SET_VELOCITY_LIMIT ACCEL=') and float(l.split('ACCEL=')[1].split()[0]) > 4500 for l in sim.log):
+        err('[Calibrate] ringing test went past cal_ringing_max_accel')
+    p['toolhead']['max_accel'] = acc0
+    del p['configfile']['settings']['input_shaper']
+    sv.pop('jks_cal_pending', None)
     done = set(sv.get('jks_cal_done', []))
     for k in ('hardware', 'pid', 'extruder', 'level', 'z_offset', 'twist', 'shaper', 'speed', 'skew', 'pa', 'flow', 'max_flow'):
         if k not in done:
