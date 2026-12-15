@@ -1667,7 +1667,7 @@ def scenario_cal_more(macros, delayed):
     printed('_JKS_CAL_RETRACT_SPEED GO=1', 'retract_speed', 1, 8, 29, 31, ['Band 6: 70 mm/s'])
     sim.require('G1 E-0.6 F4200', 'retract speed band 6 at 70 mm/s with the saved length')
     sim.step('_JKS_CAL_PICK KEY=retract_speed VALUE=40 MATERIAL=PLA')
-    printed('_JKS_CAL_PA_TOWER GO=1 START=0 STEP=0.01', 'pa_tower', 2, 12, 32, 34, ['Band 11: PA 0.100'])
+    printed('_JKS_CAL_PA_TOWER GO=1 START=0 STEP=0.01', 'pa_tower', 2, 12, 54, 56, ['Band 11: PA 0.100'])
     sim.require('SET_VELOCITY_LIMIT ACCEL=500 ACCEL_TO_DECEL=500 SQUARE_CORNER_VELOCITY=1', 'PA tower slow accel')
     if not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=') for l in sim.log):
         err('[Cal more] PA tower did not put the limits back')
@@ -2046,8 +2046,8 @@ def scenario_cal_tune(macros, delayed):
 
     # --- Z offset strip: 11 tabs, the strip gets lower from left to right
     p['gcode_move']['homing_origin']['z'] = 0.0
-    printed('_JKS_CAL_Z_STRIP GO=1', 'z_strip', 0.2, 1, 0.15, 0.65, ['Tab 1: +0.100 mm', 'Tab 11: -0.120 mm', 'Long tabs are 1, 6 and 11'])
-    strip = [f for f in flows(0) if cm['y0'] + 5 <= f[2] <= cm['y0'] + 20 and cm['x0'] <= f[1] <= cm['x0'] + 100]
+    printed('_JKS_CAL_Z_STRIP GO=1', 'z_strip', 0.6, 2, 0.15, 0.65, ['Tab 1: +0.100 mm', 'Tab 11: -0.120 mm', 'Long tabs are 1, 6 and 11'])
+    strip = [f for f in flows(0) if cm['y0'] + 10 <= f[2] <= cm['y0'] + 35 and cm['x0'] <= f[1] <= cm['x0'] + 140]
     lo_x = min(strip, key=lambda f: f[1]); hi_x = max(strip, key=lambda f: f[1])
     if not (abs(lo_x[0] - 0.3) < 0.01 and abs(hi_x[0] - 0.08) < 0.01):
         err('[Cal tune] Z strip heights: left %.3f right %.3f (want 0.30 down to 0.08)' % (lo_x[0], hi_x[0]))
@@ -2059,7 +2059,7 @@ def scenario_cal_tune(macros, delayed):
         err('[Cal tune] Z pick did not move the offset: %s' % p['gcode_move']['homing_origin']['z'])
     sim.require('Save it into the Z offset', 'offer to save the babystep')
     sim.require('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'fine pass offered')
-    printed('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'z_strip', 0.2, 1, 0.15, 0.65, ['Tab 7: -0.008 mm'])
+    printed('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'z_strip', 0.6, 2, 0.15, 0.65, ['Tab 7: -0.008 mm'])
     sim.out.clear()
     sim.step('_JKS_CAL_Z_PICK OFF=-0.008 FINE=1')
     if abs(p['gcode_move']['homing_origin']['z'] - 0.026) > 1e-6:
@@ -2077,8 +2077,15 @@ def scenario_cal_tune(macros, delayed):
         err('[Cal tune] Z strip not ticked')
 
     # --- adaptive PA: 2 speeds x 3 accelerations, picks become the Orca table
-    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.01', 'apa', 0.8, 4, 0.35, 0.65,
+    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.01', 'apa', 1, 6, 0.55, 0.65,
             ['Block 1 of 6: 40 mm/s, 1000 mm/s2', 'Point 11: PA 0.100'])
+    # the marks for points 1, 6 and 11 must stay off the tips, where the pick is made
+    gg = cm['geo']
+    tipx = [cm['x0'] + 5 + k * gg['p'] for k in range(11)]
+    for nz, nx, ny, _ in flows(0):
+        if abs(ny - cm['y0'] - gg['ch'] / 2) < 0.01 and cm['x0'] < nx < tipx[-1] and min(abs(nx - t - j * 1.4142 * 0.48) for t in tipx for j in range(3)) > 0.01:
+            err('[Cal tune] APA draws something at the tips: X%.2f' % nx)
+            break
     for a in (1000, 4500, 8000):
         sim.require('SET_VELOCITY_LIMIT ACCEL=%d MINIMUM_CRUISE_RATIO=0' % a, 'block acceleration %d' % a)
     if not sim.log or not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=') for l in sim.log):
@@ -2099,28 +2106,28 @@ def scenario_cal_tune(macros, delayed):
     sim.require('_JKS_CAL_APA GO=1 START=0.03 STEP=0.002 MATERIAL=PLA', 'APA fine pass covers the picks')
     if sv.get('jks_cal_pending'):
         err('[Cal tune] APA left a pending result')
-    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.1', 'apa', 0.8, 4, 0.35, 0.65, ['Point 11: PA 1.000'])
+    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.1', 'apa', 1, 6, 0.55, 0.65, ['Point 11: PA 1.000'])
 
     # --- small area flow: a row of islands for each line length
-    printed('_JKS_CAL_SAFC GO=1', 'safc', 0.3, 2, 0.75, 0.85, ['Row 1 of 4: 1mm islands', 'Island 4: 55% flow'])
+    printed('_JKS_CAL_SAFC GO=1', 'safc', 2, 5, 1.35, 1.45, ['Row 1 of 4: 2mm islands', 'Island 4: 73% flow'])
     isl = [f[3] / epm for f in flows(0.7)]
-    if not (0.39 < min(isl) and max(isl) < 1.01):
+    if not (0.59 < min(isl) and max(isl) < 1.01):
         err('[Cal tune] island flow %.2f-%.2f' % (min(isl), max(isl)))
     for v in (1, 0.5, 0.5):
         sim.step('_JKS_CAL_TUNE_PICK V=%s' % v)
     sim.out.clear()
     sim.step('_JKS_CAL_TUNE_PICK V=0.25')
-    if sv.get('jks_cal_pla_safc') != 0.74:
+    if sv.get('jks_cal_pla_safc') != 0.75:
         err('[Cal tune] small area flow saved as %s' % sv.get('jks_cal_pla_safc'))
     sim.require('10, 1.0000', 'model ends at 1.0 for 10mm')
-    sim.require('0.2, 0.2285', 'model value for 0.2mm')
-    sim.require('_JKS_CAL_SAFC GO=1 CENTER=0.74 STEP=0.1 MATERIAL=PLA', 'SAFC fine pass')
-    printed('_JKS_CAL_SAFC GO=1 CENTER=0.74 STEP=0.1', 'safc', 0.3, 2, 0.75, 0.85, ['Island 1: '])
-    if cm['vals'] != [0.54, 0.64, 0.74, 0.84, 0.94]:
+    sim.require('0.2, 0.2263', 'model value for 0.2mm')
+    sim.require('_JKS_CAL_SAFC GO=1 CENTER=0.75 STEP=0.1 MATERIAL=PLA', 'SAFC fine pass')
+    printed('_JKS_CAL_SAFC GO=1 CENTER=0.75 STEP=0.1', 'safc', 2, 5, 1.35, 1.45, ['Island 1: '])
+    if cm['vals'] != [0.55, 0.65, 0.75, 0.85, 0.95]:
         err('[Cal tune] SAFC fine values %s' % cm['vals'])
 
     # --- scarf seam: tubes with 0, 10, 20, 30 mm scarfs, bands of scarf flow
-    printed('_JKS_CAL_SCARF GO=1', 'scarf', 2, 6, 14.9, 15.1, ['Tube 4: 30 mm scarf'])
+    printed('_JKS_CAL_SCARF GO=1', 'scarf', 6, 14, 24.9, 25.1, ['Tube 4: 30 mm scarf'])
     fl = [f[3] / epm for f in flows(0.9)]
     if max(fl) > 1.21 or min(fl) <= 0:
         err('[Cal tune] scarf flow %.3f-%.3f' % (min(fl), max(fl)))
@@ -2132,14 +2139,14 @@ def scenario_cal_tune(macros, delayed):
         err('[Cal tune] scarf saved as %s / %s' % (sv.get('jks_cal_pla_scarf_len'), sv.get('jks_cal_pla_scarf_flow')))
     sim.require('_JKS_CAL_SCARF GO=1 CENTER=20.0 STEP=5 FLOW=0.9 FSTEP=0.05', 'scarf fine pass')
     # a normal seam wins: no band to pick
-    printed('_JKS_CAL_SCARF GO=1', 'scarf', 2, 6, 14.9, 15.1, [])
+    printed('_JKS_CAL_SCARF GO=1', 'scarf', 6, 14, 24.9, 25.1, [])
     sim.out.clear()
     sim.step('_JKS_CAL_TUNE_PICK V=0')
     if sv.get('jks_cal_pla_scarf_len') != 0.0 or sim.saw('Pick the band'):
         err('[Cal tune] normal seam pick: %s' % sv.get('jks_cal_pla_scarf_len'))
 
     # --- overhang speeds: one pick per zone
-    printed('_JKS_CAL_OVERHANG_SPEED GO=1', 'overhang_speed', 1, 5, 8.9, 9.1, ['Zone 1 of 4: about 26 degrees', 'Box 5: 125 mm/s'])
+    printed('_JKS_CAL_OVERHANG_SPEED GO=1', 'overhang_speed', 4, 12, 12.9, 13.1, ['Zone 1 of 4: about 26 degrees', 'Box 5: 125 mm/s'])
     for v in (62, 42, 23):
         sim.step('_JKS_CAL_TUNE_PICK V=%s' % v)
     sim.out.clear()
@@ -2149,32 +2156,32 @@ def scenario_cal_tune(macros, delayed):
     sim.require('Overhang speed to 62, 42, 23 and 12 mm/s', 'Orca fields')
 
     # --- size and X-Y compensation: 3 tubes, walls exactly where they should be
-    printed('_JKS_CAL_DIMS GO=1', 'dims', 2, 10, 5.9, 6.1, ['Measure the tubes', '_JKS_CAL_DIMS O='])
+    printed('_JKS_CAL_DIMS GO=1', 'dims', 4, 10, 9.9, 10.1, ['Measure the tubes', '_JKS_CAL_DIMS O='])
     lay = [f for f in flows(2.9) if abs(f[0] - 3.0) < 0.01]
-    for cx, ro, ri in zip(cm['geo']['cx'], (5, 8, 12), (3, 6, 10)):
-        rs = [((f[1] - cx) ** 2 + (f[2] - cm['y0'] - 12) ** 2) ** 0.5 for f in lay
+    for cx, ro, ri in zip(cm['geo']['cx'], (10, 15, 20), (8, 13, 18)):
+        rs = [((f[1] - cx) ** 2 + (f[2] - cm['y0'] - 20) ** 2) ** 0.5 for f in lay
               if min(cm['geo']['cx'], key=lambda c: abs(f[1] - c)) == cx]
-        if abs(max(rs) + 0.24 - ro * 1.00107) > 0.02 or abs(min(rs) - 0.24 - ri) > 0.02:
+        if abs(max(rs) + 0.24 - ro * 1.00027) > 0.02 or abs(min(rs) - 0.24 - ri) > 0.02:
             err('[Cal tune] tube at X%s walls %.3f-%.3f for %s/%s' % (cx, min(rs), max(rs), ri, ro))
     sim.out.clear()
-    sim.step('_JKS_CAL_DIMS O=9.92,15.95,24.02 I=5.80,11.85,19.88 H=6.03')
+    sim.step('_JKS_CAL_DIMS O=19.86,29.83,39.80 I=15.832,25.802,35.772 H=10.05')
     got = [sv.get('jks_cal_pla_' + k) for k in ('shrink', 'contour_comp', 'hole_comp', 'shrink_z')]
-    if got != [100.72, 0.08, 0.12, 100.5]:
+    if got != [99.7, 0.04, 0.06, 100.5]:  # 0.3% shrink, outside walls 0.04 in, hole walls 0.06 in
         err('[Cal tune] size results %s' % got)
-    sim.require('Shrinkage (XY) to 100.72%', 'Orca shrinkage')
-    sim.step('_JKS_CAL_DIMS O=9.9,16 I=5.8,11.8,19.9')
+    sim.require('Shrinkage (XY) to 99.70%', 'Orca shrinkage')
+    sim.step('_JKS_CAL_DIMS O=19.9,30 I=15.8,25.8,35.9')
     sim.require('give 3 numbers for O and 3 for I', 'two numbers refused')
-    sim.step('_JKS_CAL_DIMS O=12,16,24 I=6,12,20')
+    sim.step('_JKS_CAL_DIMS O=22,30,40 I=16,26,36')
     sim.require('is too far off', 'wrong order refused')
-    if sv.get('jks_cal_pla_shrink') != 100.72:
+    if sv.get('jks_cal_pla_shrink') != 99.7:
         err('[Cal tune] bad readings changed the saved size')
 
     # --- fit: rings with pins printed in place
-    printed('_JKS_CAL_FIT GO=1', 'fit', 0.5, 4, 5.9, 6.1, ['Ring 5: 0.5 mm|_JKS_CAL_PICK KEY=fit VALUE=0.5 MATERIAL=PLA FINE=fit STEP=0.1'])
+    printed('_JKS_CAL_FIT GO=1', 'fit', 3, 8, 11.9, 12.1, ['Ring 5: 0.5 mm|_JKS_CAL_PICK KEY=fit VALUE=0.5 MATERIAL=PLA FINE=fit STEP=0.1'])
     rings = [f for f in flows(0) if abs(f[0] - 0.2) < 0.01]
-    px, py = cm['x0'] + 8, cm['y0'] + 8
-    rs = sorted(set(round(((f[1] - px) ** 2 + (f[2] - py) ** 2) ** 0.5, 2) for f in rings if abs(f[1] - px) < 6 and abs(f[2] - py) < 6))
-    gap = min(r for r in rs if r > 3) - 0.24 * 1.0043 - (3 - 0.24) * 1.0043 - 0.24
+    px, py = cm['x0'] + 11, cm['y0'] + 11
+    rs = sorted(set(round(((f[1] - px) ** 2 + (f[2] - py) ** 2) ** 0.5, 2) for f in rings if abs(f[1] - px) < 9 and abs(f[2] - py) < 9))
+    gap = min(r for r in rs if r > 5) / 1.00107 - 0.24 - 5
     if abs(gap - 0.1) > 0.02:
         err('[Cal tune] fit ring 1 gap %.3f (radii %s)' % (gap, rs))
     sim.out.clear()
