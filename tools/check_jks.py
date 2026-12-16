@@ -3038,6 +3038,15 @@ def scenario_soak_wait(macros, delayed):
     sim.play(f, 1000)
     if sim.sd_next != len(f) or c['step'] != c['steps'] or c['running'] or paused(sim):
         err('[soak wait] test file: line %s, step %s of %s' % (sim.sd_next, c['step'], c['steps']))
+    # spare file lines must wait for the moves, or they starve Klipper (Timer too close, Larry 16 Dec 2026)
+    c.update(file=True, running=True, step=c['steps'])
+    st['phase'] = 'printing'
+    sim.log.clear()
+    sim.step('_JKS_CAL_RUN LINES=400')
+    if not sim.saw('M400'):
+        err('[soak wait] a spare test file line did not wait for the moves')
+    c.update(running=False)
+    st['phase'] = 'idle'
     # a test from the menu has no file: nothing to pause
     p, sim, st = begin('standby')
     p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 2
