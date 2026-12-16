@@ -123,7 +123,7 @@ def build(cp):
 
 
 # ------------------------------------------------------------ cross-ref
-KNOWN = set('''G0 G1 G4 G28 G90 G91 G92 M83 M84 M104 M106 M107 M109 M140 M190 M220 M221 M300 M400
+KNOWN = set('''SDCARD_LOOP_BEGIN SDCARD_LOOP_END SDCARD_LOOP_DESIST G0 G1 G4 G28 G90 G91 G92 M83 M84 M104 M106 M107 M109 M140 M190 M220 M221 M300 M400
 SET_GCODE_VARIABLE SAVE_VARIABLE UPDATE_DELAYED_GCODE SET_IDLE_TIMEOUT SET_LED SET_PIN
 SET_HEATER_TEMPERATURE TEMPERATURE_WAIT TURN_OFF_HEATERS SET_FAN_SPEED SET_FILAMENT_SENSOR
 SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE
@@ -292,6 +292,19 @@ class Sim:
         elif cmd in ('CANCEL_PRINT', '_JKS_BASE_CANCEL_PRINT', 'CANCEL_PRINT_BASE'):
             p['pause_resume']['is_paused'] = False
             p['print_stats']['state'] = 'cancelled'
+        elif cmd == 'SDCARD_LOOP_BEGIN':
+            if not self.in_sd:
+                raise Abort('SDCARD_LOOP_BEGIN: Only permitted in SD file.')
+            self.sd_loops.append(self.sd_next)
+        elif cmd == 'SDCARD_LOOP_END':
+            if not self.in_sd:
+                raise Abort('SDCARD_LOOP_END: Only permitted in SD file.')
+            if self.sd_loops:
+                self.sd_next = self.sd_loops[-1]      # COUNT=0: round and round until DESIST
+        elif cmd == 'SDCARD_LOOP_DESIST':
+            if self.in_sd:
+                raise Abort('SDCARD_LOOP_DESIST: Only permitted outside of a SD file.')
+            self.sd_loops = []
         elif cmd == 'CLEAR_PAUSE':
             p['pause_resume']['is_paused'] = False
             if p['print_stats']['state'] == 'paused':
@@ -322,6 +335,24 @@ class Sim:
         text = self.render(self.delayed[tid], {})
         for ln in text.split('\n'):
             self.run(ln, 1)
+
+    # a print file, read line by line like Klipper's virtual_sdcard
+    in_sd, sd_next, sd_loops = False, 0, []
+
+    def play(self, lines, limit=50):
+        """Run the file from where it is, for up to `limit` lines or until it is paused / at the end."""
+        n = 0
+        while self.sd_next < len(lines) and n < limit and self.p['print_stats']['state'] == 'printing':
+            at, self.sd_next, self.in_sd = self.sd_next, self.sd_next + 1, True
+            try:
+                self.run(lines[at])
+            except Abort as e:
+                err('[%s] file line %d %s -> %s' % (self.label, at, lines[at], e))
+                return n
+            finally:
+                self.in_sd = False
+            n += 1
+        return n
 
     autotick = True
 
@@ -2934,6 +2965,91 @@ def scenario_smart_soak(macros, delayed):
             err('[smart soak] %s: smart %s, stage %s' % (kw, st['job']['smart'], st['stage']))
 
 
+def scenario_soak_wait(macros, delayed):
+    """The soak holds the file without a pause; an older start G-code still gets paused."""
+    start = '_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 SOAK=%s%s'
+    waits = ['_JKS_START_WAIT'] * 2
+
+    def begin(state='printing'):
+        p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
+                          'heater_bed': {'control': 'pid'}, 'save_variables': {}, 'pause_resume': {}})
+        sim = Sim(macros, delayed, p, 'Soak wait')
+        p['print_stats']['state'] = 'standby'
+        p['save_variables']['variables'].clear()
+        sim.step('_JKS_DETECT')
+        p['gcode_macro _JKS_SETTINGS']['smart_soak'] = False
+        p['print_stats']['state'] = state
+        st = p['gcode_macro _JKS_STATE']
+        st['file_wait'] = 'looping'            # left over from a print killed outside JKS
+        sim.sd_loops = []
+        return p, sim, st
+
+    def paused(sim):
+        return any(x.split()[0] in ('PAUSE', 'RESUME', '_JKS_BASE_PAUSE', '_JKS_BASE_RESUME', 'PAUSE_BASE', 'RESUME_BASE') for x in sim.log)
+
+    for how in ('time', 'skip', 'abort', 'pause'):
+        p, sim, st = begin()
+        f = [start % (2, ' WAIT=1')] + waits + ['M117 FIRST', 'M117 SECOND']
+        if sim.play(f) != 50 or st['stage'] != 'soak' or 'M117 FIRST' in sim.log or st['file_wait'] != 'looping':
+            err('[soak wait] %s: the file did not wait: %s' % (how, st))
+        if how == 'pause':
+            sim.step('JKS_PAUSE')
+            sim.require('still warming up', 'pause while soaking')
+        if how == 'skip':
+            sim.step('_JKS_SOAK_DONE')
+        elif how == 'abort':
+            sim.step('JKS_CANCEL_PRINT')
+            if p['print_stats']['state'] != 'cancelled' or sim.sd_loops or st['file_wait'] or '_JKS_SOAK_TICK' in sim.timers:
+                err('[soak wait] abort left things behind: %s' % st)
+        else:
+            for i in range(12):
+                sim.play(f, 5)
+                sim.fire('_JKS_SOAK_TICK')
+        sim.play(f)
+        want = 0 if how == 'abort' else 1
+        if sim.log.count('M117 FIRST') != want or sim.log.count('M117 SECOND') != want or sim.sd_loops:
+            err('[soak wait] %s: the file did not carry on once' % how)
+        if how != 'abort' and (st['stage'] != 'printing' or st['holding'] or st['file_wait']):
+            err('[soak wait] %s: %s' % (how, st))
+        if paused(sim):
+            err('[soak wait] %s: sent a pause or resume' % how)
+    # no soak: straight through the wait lines
+    p, sim, st = begin()
+    f = [start % (0, ' WAIT=1')] + waits + ['M117 FIRST']
+    if sim.play(f) != 4 or sim.saw('SDCARD_LOOP') or paused(sim) or st['stage'] != 'printing':
+        err('[soak wait] no soak did not run straight through')
+    # a start G-code without the wait lines: paused, like before
+    p, sim, st = begin()
+    f = [start % (2, ''), 'M117 FIRST']
+    if sim.play(f) != 1 or p['print_stats']['state'] != 'paused':
+        err('[soak wait] old start G-code was not paused')
+    sim.step('_JKS_SOAK_DONE')
+    sim.play(f)
+    if sim.log.count('M117 FIRST') != 1 or sim.saw('SDCARD_LOOP'):
+        err('[soak wait] old start G-code did not resume')
+    # a JKS test file waits on its own lines, then still draws every step
+    p, sim, st = begin()
+    p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 2
+    f = ['_JKS_CAL_FIRST_LAYER GO=1 FILE=1'] + ['_JKS_CAL_RUN LINES=400'] * 400 + ['_JKS_CAL_FILE_END']
+    c = p['gcode_macro _JKS_CAL']
+    if sim.play(f) != 50 or st['stage'] != 'soak' or c['step'] != 0:
+        err('[soak wait] test file did not wait: %s step %s' % (st['stage'], c['step']))
+    sim.step('_JKS_SOAK_DONE')
+    sim.play(f, 1000)
+    if sim.sd_next != len(f) or c['step'] != c['steps'] or c['running'] or paused(sim):
+        err('[soak wait] test file: line %s, step %s of %s' % (sim.sd_next, c['step'], c['steps']))
+    # a test from the menu has no file: nothing to pause
+    p, sim, st = begin('standby')
+    p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 2
+    sim.step('_JKS_CAL_FIRST_LAYER GO=1')
+    if st['stage'] != 'soak' or not st['holding'] or st['file_wait']:
+        err('[soak wait] menu test did not soak: %s' % st)
+    sim.step('_JKS_SOAK_DONE')
+    if paused(sim) or sim.saw('SDCARD_LOOP') or c['running']:
+        err('[soak wait] menu test was paused or did not finish')
+    p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 0
+
+
 def scenario_size(macros, delayed):
     """Find my printer size: needs Engine, motors off, the right motors for Z, the result, two yes presses."""
     s = {'printer': {'kinematics': 'cartesian', 'max_velocity': 300.0, 'max_accel': 3000.0},
@@ -3934,7 +4050,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

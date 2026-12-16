@@ -7,10 +7,12 @@ Open **Printer settings → Machine G-code** and paste these three boxes. They a
 ## Machine start G-code
 
 ```gcode
-_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP=[nozzle_temperature_initial_layer] CHAMBER_TEMP=[chamber_temperature] FILAMENT_TYPE=[filament_type] NOZZLE_DIAMETER=[nozzle_diameter] NOZZLE_TYPE=[nozzle_type] LAYER_HEIGHT=[layer_height] LINE_WIDTH=[line_width] INITIAL_TOOL=[initial_tool] MESH_MIN={first_layer_print_min[0]},{first_layer_print_min[1]} MESH_MAX={first_layer_print_max[0]},{first_layer_print_max[1]}
+_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP=[nozzle_temperature_initial_layer] CHAMBER_TEMP=[chamber_temperature] FILAMENT_TYPE=[filament_type] NOZZLE_DIAMETER=[nozzle_diameter] NOZZLE_TYPE=[nozzle_type] LAYER_HEIGHT=[layer_height] LINE_WIDTH=[line_width] INITIAL_TOOL=[initial_tool] MESH_MIN={first_layer_print_min[0]},{first_layer_print_min[1]} MESH_MAX={first_layer_print_max[0]},{first_layer_print_max[1]} WAIT=1
+_JKS_START_WAIT
+_JKS_START_WAIT
 ```
 
-Keep it on **one line**.
+Keep the `_JKS_PRINT_START` line on **one line**, with the two `_JKS_START_WAIT` lines right under it. They hold the print there while the bed or chamber heat soaks, so your printer doesn't send a pause and a resume message. Without them (and `WAIT=1`) the soak still works, but it pauses the print.
 
 **Optional, build plates:** if you set the plate type in Orca (Plate settings), add `PLATE="[curr_bed_type]"` to the end of that line, quotes included. JKS then uses that plate's saved Z offset. Orca's "Smooth PEI Plate / High Temp Plate" counts as Smooth PEI in JKS. Leave it out if you don't use Orca's plate types, or every print says "Cool Plate".
 
@@ -52,7 +54,9 @@ Use these boxes on an MMU printer in place of the ones above.
 ```gcode
 MMU_START_SETUP INITIAL_TOOL={initial_tool} TOTAL_TOOLCHANGES=!total_toolchanges! REFERENCED_TOOLS=!referenced_tools! TOOL_COLORS=!colors! TOOL_TEMPS=!temperatures! TOOL_MATERIALS=!materials! FILAMENT_NAMES=!filament_names!
 MMU_START_CHECK
-_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP={nozzle_temperature_initial_layer[initial_tool]} CHAMBER_TEMP=[chamber_temperature] FILAMENT_TYPE={filament_type[initial_tool]} NOZZLE_DIAMETER=[nozzle_diameter] NOZZLE_TYPE=[nozzle_type] LAYER_HEIGHT=[layer_height] LINE_WIDTH=[line_width] INITIAL_TOOL=[initial_tool] MESH_MIN={first_layer_print_min[0]},{first_layer_print_min[1]} MESH_MAX={first_layer_print_max[0]},{first_layer_print_max[1]}
+_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP={nozzle_temperature_initial_layer[initial_tool]} CHAMBER_TEMP=[chamber_temperature] FILAMENT_TYPE={filament_type[initial_tool]} NOZZLE_DIAMETER=[nozzle_diameter] NOZZLE_TYPE=[nozzle_type] LAYER_HEIGHT=[layer_height] LINE_WIDTH=[line_width] INITIAL_TOOL=[initial_tool] MESH_MIN={first_layer_print_min[0]},{first_layer_print_min[1]} MESH_MAX={first_layer_print_max[0]},{first_layer_print_max[1]} WAIT=1
+_JKS_START_WAIT
+_JKS_START_WAIT
 SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]
 ```
 

@@ -468,6 +468,13 @@ def read_slicer(head, tail, commands, sections, aliases):
             tips.append('Add NOZZLE_DIAMETER=[nozzle_diameter] to the start line so JKS can check the nozzle.')
         if 'bed_mesh' in sections and not ('MESH_MIN' in p and 'MESH_MAX' in p):
             tips.append('Add MESH_MIN / MESH_MAX to the start line so JKS meshes only under the print.')
+        waits = sum(1 for c, _l in gcode_lines(head) if c == '_JKS_START_WAIT')
+        if p.get('WAIT') == '1' and waits < 2:
+            bad.append('The start line has WAIT=1 but not the two _JKS_START_WAIT lines under it, so the print would not '
+                       'wait for the heat soak. Add both lines, or take WAIT=1 off.')
+        elif p.get('WAIT') != '1':
+            tips.append('Add WAIT=1 to the start line and two _JKS_START_WAIT lines under it, so a heat soak waits '
+                        'without pausing the print (JKS_SETUP shows them).')
     if 'before' in boxes:
         has_hook = '_JKS_LAYER_HOOK' in boxes['before'].upper() or '_JKS_LAYER_HOOK' in boxes.get('after', '').upper()
     else:
