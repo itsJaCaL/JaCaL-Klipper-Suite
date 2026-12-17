@@ -3096,15 +3096,25 @@ def scenario_soak_wait(macros, delayed):
     sim.play(f, 1000)
     if sim.sd_next != len(f) or c['step'] != c['steps'] or c['running'] or paused(sim):
         err('[soak wait] test file: line %s, step %s of %s' % (sim.sd_next, c['step'], c['steps']))
-    # spare file lines must wait for the moves, or they starve Klipper (Timer too close, Larry 16 Dec 2026)
-    c.update(file=True, running=True, step=c['steps'])
-    st['phase'] = 'printing'
-    sim.log.clear()
-    sim.step('_JKS_CAL_RUN LINES=400')
-    if not sim.saw('M400'):
-        err('[soak wait] a spare test file line did not wait for the moves')
-    c.update(running=False)
-    st['phase'] = 'idle'
+    # Lines that draw nothing must not pile up: 340 in a row kept Klipper busy for half a second
+    # (Timer too close, Larry 16 Dec, Larry and Chris 17 Dec 2026). 25 is about 0.05 s.
+    for cmd in ('_JKS_CAL_FIRST_LAYER', '_JKS_CAL_FIT', '_JKS_CAL_DIMS', '_JKS_CAL_Z_STRIP'):
+        p, sim, st = begin()
+        c = p['gcode_macro _JKS_CAL']
+        p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 0
+        sim.step(cmd + ' GO=1 FILE=1')
+        idle = worst = drew = 0
+        for i in range(400):
+            sim.log.clear()
+            sim.step('_JKS_CAL_RUN LINES=400')
+            g1 = sim.saw('G1 ')
+            idle = 0 if g1 or sim.saw('G4 P1') else idle + 1
+            drew = i if g1 else drew
+            worst = max(worst, idle)
+        print('  %s: %d steps, at most %d quiet lines in a row, last drawing line %d' % (cmd, c['steps'], worst, drew + 1))
+        if not c['steps'] or c['step'] != c['steps'] or worst > 25 or drew < 399 - 400 // c['steps']:
+            err('[soak wait] %s: step %s of %s, %d quiet lines in a row, last drawing line %d' % (cmd, c['step'], c['steps'], worst, drew + 1))
+        sim.step('_JKS_CAL_FILE_END')
     # a test from the menu has no file: nothing to pause
     p, sim, st = begin('standby')
     p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 2
