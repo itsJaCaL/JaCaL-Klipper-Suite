@@ -2526,6 +2526,64 @@ def scenario_purge(macros, delayed):
     sim.require('purge_mode is', 'bad purge mode reported')
     cfg['purge_mode'] = 'line'
 
+    # more purge on the first print after a filament change, then back to normal
+    sv = p['save_variables']['variables']
+
+    def purged(extra=''):
+        run(extra)
+        return sum(float(l.split(' E')[1].split()[0]) for l in sim.log if re.match(r'G1 [XY].* E\d', l))
+
+    def want(mm, what, extra=''):
+        got = purged(extra)
+        if abs(got - mm) > 0.5:
+            err('[Purge] %s: purged %.1fmm, not %.0f' % (what, got, mm))
+    want(30, 'normal print')
+    sim.step('_JKS_LOAD_RUN TEMP=210 MATERIAL=PLA')
+    want(60, 'first print after a load')
+    sim.require('first print since the filament changed', 'says why it purges more')
+    want(30, 'second print after a load')
+    sim.step('_JKS_UNLOAD_RUN TEMP=210')
+    want(60, 'after an unload')
+    sim.step('_JKS_UNLOAD_RUN TEMP=210')
+    want(0, 'PURGE=none', ' PURGE=none')
+    want(60, 'still owed after a print with no purge')
+    sim.step('_JKS_UNLOAD_RUN TEMP=210')
+    p['print_stats']['state'] = 'paused'
+    sim.step('_JKS_LOAD_RUN TEMP=210 MATERIAL=PLA')
+    want(30, 'a swap during a print already purged')
+    sim.step('_JKS_FILAMENT_CHANGED ASKED=1')
+    sim.require('the next print purges 60mm', 'menu button confirms')
+    sim.require('Next print purges 60mm', 'menu shows it')
+    want(60, 'menu button')
+    hw = p['gcode_macro _JKS_HW']
+    hw['spool'] = {'id': 8, 'name': 'White', 'material': 'PLA', 'left': 500}
+    want(30, 'first spool seen')
+    hw['spool'] = {'id': 9, 'name': 'Black', 'material': 'PLA', 'left': 500}
+    want(60, 'spool changed')
+    want(30, 'same spool again')
+    sim.step('_JKS_SETTING_NEXT KEY=purge_change_amount')
+    if cfg['purge_change_amount'] != 80.0:
+        err('[Purge] menu did not step purge_change_amount: %s' % cfg['purge_change_amount'])
+    sv['jks_purge_more'] = True
+    want(80, 'amount from the menu')
+    cfg['purge_change_amount'] = 100.0
+    sv['jks_purge_more'] = True
+    want(100, '100mm fits with a 0.4 nozzle')
+    if sim.saw('bed too small'):
+        err('[Purge] 100mm should fit on a 300mm bed')
+    cfg['purge_change_amount'] = 0.0
+    sv['jks_purge_more'] = True
+    want(30, 'turned off')
+    hw['spool'] = {}
+    # Happy Hare: a different gate at the start counts as a change
+    hw['delivery'], hw['mmu_type'] = 'mmu', 'happy_hare'
+    cfg['purge_change_amount'] = 60.0
+    p['mmu'] = {'num_gates': 4, 'gate': 2, 'ttg_map': [0, 1, 2, 3], 'filament': 'Loaded', 'enabled': True,
+                'gate_status': [1] * 4, 'gate_material': ['PLA'] * 4}
+    want(60, 'another gate')
+    p['mmu']['gate'] = 0
+    want(30, 'same gate')
+
 
 def scenario_wear(macros, delayed):
     """Nozzle wear: counted during a print, saved when it ends, one count per nozzle."""

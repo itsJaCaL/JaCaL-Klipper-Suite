@@ -112,6 +112,7 @@ Common ones:
 | `mesh_mode` | `'adaptive'` | `'full'`, `'load'` or `'off'` |
 | `purge_mode` | `'line'` | Print start purge: `'line'`, `'flush'`, `'both'` or `'none'` |
 | `purge_amount` | `30.0` | mm of filament in the purge line |
+| `purge_change_amount` | `60.0` | mm in the purge line on the first print after a filament change, then back to `purge_amount`. `0` = off |
 | `flush_amount` | `100.0` | mm of filament in the flush (colour change, dirty nozzle) |
 | `flush_x` / `flush_y` | `-1` | Your purge bucket. `-1` = flush onto a pad in a bed corner away from the print |
 | `hh_spoolman_mode` | `''` | Happy Hare: see below |
@@ -123,6 +124,8 @@ Common ones:
 ### Purge and flush
 
 The **line** primes the nozzle next to the print. The **flush** pushes a lot more through, for a colour change or a nozzle with old plastic in it: into your purge bucket if you set `flush_x` and `flush_y`, otherwise onto a flat pad in the bed corner furthest from the print. **both** flushes, wipes on the brush if you have one, then draws the line. Add `PURGE=flush` (or `line`, `both`, `none`) to the slicer start line to choose per print.
+
+The first print after a filament change draws a bigger purge line (`purge_change_amount`), then it goes back to normal by itself. JKS notices when you load or unload with its own buttons, when the active Spoolman spool changes (JKS Engine), and when a print starts on a different Happy Hare gate. If you swapped filament by hand, press **I changed filament by hand** in the `JKS` menu. Both amounts are in the `JKS` menu under Settings. Needs `[save_variables]`.
 
 ### Happy Hare and Spoolman
 
