@@ -128,7 +128,12 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 - Less common printers: CoreXZ and other kinematics, IDEX copy / mirror modes, tool changers
 - Lidar first-layer scanning (needs hardware Klipper supports first)
-- JKS on rooted Creality Nebula Pad and Sonic Pad (installer and paths for their old Moonraker / Python)
+- **The root maker** (idea 2026-12-17, comes first): a guided way to root a Sonic Pad, Nebula Pad and similar, which then installs JKS and builds the printer.cfg. Think Creality Helper Script, but much better.
+  - Says which pad and firmware you have, whether it can be rooted, and what you could lose, before touching anything.
+  - Backs up first and shows the way back to stock.
+  - Installs what is missing (Moonraker, Mainsail or Fluidd), then JKS, with the paths for their old Moonraker / Python.
+  - Makes a printer.cfg from your printer and parts, and checks motors, endstops, heaters and probe one at a time before the first home.
+  - Every step can be run again and carries on where it stopped.
 - JKS Mainsail / Fluidd makeover
 - MMU setup and colour change tests (idea 2026-12-17, after the root maker). Today `_JKS_CAL_MMU` is only a list of buttons for Happy Hare's own commands.
   - **Guided Happy Hare setup:** one step at a time, checks what Happy Hare already has saved, says what to load where, reads the result back and only then moves on. Happy Hare still does the calibrating and saving.
@@ -136,7 +141,7 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
   - **Tip test:** cut or shape the tip a few times and check it reloads cleanly.
   - **Colour change test:** two gates, dark to light and light to dark, purge amount rising in bands; pick the first clean band, give the flush volume for Orca.
   - **Swap test:** many tool changes in a row with no print, counting failures and seconds per swap, before trusting a long print.
-  - Known bug to fix first: `_JKS_MMU_UNLOAD` says "Filament unloaded" even when Happy Hare's unload failed (seen on Chris 2026-12-17).
+  - Fixed first: the JKS load and unload now ask Happy Hare how it went instead of always saying it worked.
 
 ## After that: Phase 4, Engine extras
 

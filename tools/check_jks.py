@@ -671,8 +671,17 @@ def scenario_happy_hare(macros, delayed):
     p['pause_resume']['is_paused'] = True
     p['print_stats']['state'] = 'paused'
     sim.out.clear(); sim.log.clear()
+    p['mmu']['filament'] = 'Unknown'
+    sim.step('JKS_UNLOAD')
+    sim.require('The filament did not unload', 'a failed HH unload is said out loud')
+    if sim.saw('parked the filament in its gate') or sim.saw('parked it in its gate'):
+        err('[HH] said the filament was unloaded when Happy Hare failed')
+    sim.out.clear(); sim.log.clear()
+    p['mmu']['filament'] = 'Unloaded'
     sim.step('JKS_UNLOAD')
     sim.require('MMU_UNLOAD', 'HH unload')
+    if sim.saw('did not unload'):
+        err('[HH] said a good unload failed')
     if sim.saw('_JKS_EXTRUDE') or sim.saw('_JKS_SENSORS'):
         err('[HH] JKS_UNLOAD drove the extruder itself on an MMU')
     sim.require('parked the filament in its gate', 'pause popup after an MMU unload')
@@ -684,7 +693,15 @@ def scenario_happy_hare(macros, delayed):
         err('[HH] JKS_LOAD loaded before a gate was picked')
     sim.out.clear(); sim.log.clear()
     sim.step('JKS_LOAD GATE=5')
+    sim.require('Gate 5 did not load', 'a failed HH load is said out loud')
+    if sim.saw('Filament loaded and purged'):
+        err('[HH] said the filament was loaded when Happy Hare failed')
+    sim.out.clear(); sim.log.clear()
+    p['mmu']['filament'] = 'Loaded'
+    sim.step('JKS_LOAD GATE=5')
     sim.require('MMU_SELECT GATE=5', 'HH selects the gate')
+    if sim.saw('did not load'):
+        err('[HH] said a good load failed')
     sim.require('MMU_LOAD', 'HH load')
     if sim.saw('_JKS_EXTRUDE') or sim.saw('Filament loaded - which material'):
         err('[HH] JKS_LOAD drove the extruder or asked the material on an MMU')
@@ -3115,6 +3132,32 @@ def scenario_soak_wait(macros, delayed):
         if not c['steps'] or c['step'] != c['steps'] or worst > 25 or drew < 399 - 400 // c['steps']:
             err('[soak wait] %s: step %s of %s, %d quiet lines in a row, last drawing line %d' % (cmd, c['step'], c['steps'], worst, drew + 1))
         sim.step('_JKS_CAL_FILE_END')
+    # Mainsail's own Cancel never calls JKS: the watch notices and resets, without moving or heating
+    for phase in ('starting', 'printing'):
+        p, sim, st = begin()
+        p['gcode_macro _JKS_STATE'].update(phase='idle', stage='')
+        sim.timers.pop('_JKS_CANCEL_WATCH', None)
+        sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4')
+        if '_JKS_CANCEL_WATCH' not in sim.timers:
+            err('[cancel watch] not armed for a print from a file')
+        p['gcode_macro _JKS_STATE'].update(phase=phase, stage='mmu_load', holding=True)
+        for state in ('printing', 'paused'):
+            p['print_stats']['state'] = state
+            sim.fire('_JKS_CANCEL_WATCH')
+            if p['gcode_macro _JKS_STATE']['phase'] != phase or '_JKS_CANCEL_WATCH' not in sim.timers:
+                err('[cancel watch] reset or stopped watching while %s' % state)
+        p['print_stats']['state'] = 'cancelled'
+        sim.out.clear(); sim.log.clear()
+        sim.fire('_JKS_CANCEL_WATCH')
+        js = p['gcode_macro _JKS_STATE']
+        if js['phase'] != 'idle' or js['stage'] or js['holding']:
+            err('[cancel watch] JKS still thinks it is printing after a Mainsail cancel: %s' % js)
+        sim.require('stopped outside JKS', 'says it reset')
+        for bad in ('G1 ', '_JKS_PARK', '_JKS_EXTRUDE', 'SET_HEATER_TEMPERATURE'):
+            if any(l.strip().startswith(bad) for l in sim.log):
+                err('[cancel watch] %s after a cancel' % bad)
+        if '_JKS_SOAK_TICK' in sim.timers:
+            err('[cancel watch] the soak timer was left on')
     # a test from the menu runs as a real print, through JKS_tests/JKS_menu_test.gcode
     menu = [r.split(';', 1)[0].strip() for r in open(os.path.join(ROOT, 'test_files', 'JKS_menu_test.gcode'), encoding='utf-8')]
     menu = [r for r in menu if r]
