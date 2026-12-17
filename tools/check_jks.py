@@ -696,6 +696,17 @@ def scenario_happy_hare(macros, delayed):
     sim.require('Gate 5 did not load', 'a failed HH load is said out loud')
     if sim.saw('Filament loaded and purged'):
         err('[HH] said the filament was loaded when Happy Hare failed')
+    if sim.saw('MMU_UNLOAD'):
+        err('[HH] unloaded before a load with nothing in')
+    # filament part-way in, or another gate's: back to the gate first, or Happy Hare refuses
+    for fil, gate, want in (('Unknown', 5, True), ('Loaded', 3, True), ('Loaded', 5, False)):
+        p['mmu'].update(filament=fil, gate=gate)
+        sim.out.clear(); sim.log.clear()
+        sim.step('JKS_LOAD GATE=5')
+        order = [l.split()[0] for l in sim.log if l.startswith(('MMU_UNLOAD', 'MMU_LOAD'))]
+        if order != (['MMU_UNLOAD', 'MMU_LOAD'] if want else ['MMU_LOAD']):
+            err('[HH] load with %s from gate %d ran %s' % (fil, gate, order))
+    p['mmu']['gate'] = 3
     sim.out.clear(); sim.log.clear()
     p['mmu']['filament'] = 'Loaded'
     sim.step('JKS_LOAD GATE=5')
