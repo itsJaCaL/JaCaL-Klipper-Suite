@@ -130,6 +130,13 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 - Lidar first-layer scanning (needs hardware Klipper supports first)
 - JKS on rooted Creality Nebula Pad and Sonic Pad (installer and paths for their old Moonraker / Python)
 - JKS Mainsail / Fluidd makeover
+- MMU setup and colour change tests (idea 2026-12-17, after the root maker). Today `_JKS_CAL_MMU` is only a list of buttons for Happy Hare's own commands.
+  - **Guided Happy Hare setup:** one step at a time, checks what Happy Hare already has saved, says what to load where, reads the result back and only then moves on. Happy Hare still does the calibrating and saving.
+  - **Gate test:** load and unload each gate several times, compare gear movement with the encoder, and name the gates that slip. Retry slower for slippery filament (silk) and suggest a per-gate speed.
+  - **Tip test:** cut or shape the tip a few times and check it reloads cleanly.
+  - **Colour change test:** two gates, dark to light and light to dark, purge amount rising in bands; pick the first clean band, give the flush volume for Orca.
+  - **Swap test:** many tool changes in a row with no print, counting failures and seconds per swap, before trusting a long print.
+  - Known bug to fix first: `_JKS_MMU_UNLOAD` says "Filament unloaded" even when Happy Hare's unload failed (seen on Chris 2026-12-17).
 
 ## After that: Phase 4, Engine extras
 
