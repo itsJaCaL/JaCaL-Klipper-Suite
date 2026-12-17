@@ -48,6 +48,7 @@ TESTS = [
     ('JKS_overhang_speeds', 'Overhang speeds for 4 steepness levels', '_JKS_CAL_OVERHANG_SPEED GO=1'),
     ('JKS_size_xy_compensation', 'Size, holes and X-Y compensation (3 tubes)', '_JKS_CAL_DIMS GO=1'),
     ('JKS_fit_tolerance', 'Fit tolerance (rings with pins printed in place)', '_JKS_CAL_FIT GO=1'),
+    ('JKS_menu_test', 'the test you picked in the JKS menu (started by the menu, not by hand)', '_JKS_CAL_FROM_MENU'),
 ]
 
 

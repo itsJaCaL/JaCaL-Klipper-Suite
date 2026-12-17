@@ -209,6 +209,7 @@ python tools/check_engine.py
 
 ## Calibration notes
 
+- **Tests from the menu are real prints.** The Calibrate menu starts them through `JKS_tests/JKS_menu_test.gcode`, so Mainsail shows them printing and no other print can start on top. If that file is missing, the test still runs without it.
 - **Test files.** Every print test in the Calibrate menu is also a G-code file, in the `JKS_tests` folder of your G-code files (the installer links it; without SSH, upload the files from `test_files/`). Print one like any file: it runs the JKS print start and end, Happy Hare's own start and end if you have it, shows progress, time and filament like a sliced print, and Pause and Cancel work as usual. The test is worked out for your printer when it starts, so the same file fits every printer. It uses the material JKS has saved; add `MATERIAL=PETG` to the file's first command line for another. From the menu, a test ends with its own time and filament too.
 - **Flow** is saved per material and applied with `M221` at print start, on top of the slicer's flow ratio. Leave Orca's flow ratio at 1.0 for that filament if you use the JKS flow test, or the two multiply.
 - **Max flow** is saved per material. Put about 85% of it into Orca's *Max volumetric speed* for that filament. JKS Engine will enforce it while printing.

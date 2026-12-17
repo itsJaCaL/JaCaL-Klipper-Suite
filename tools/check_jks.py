@@ -124,7 +124,7 @@ def build(cp):
 
 # ------------------------------------------------------------ cross-ref
 KNOWN = set('''SDCARD_LOOP_BEGIN SDCARD_LOOP_END SDCARD_LOOP_DESIST G0 G1 G4 G28 G90 G91 G92 M83 M84 M104 M106 M107 M109 M140 M190 M220 M221 M300 M400
-SET_GCODE_VARIABLE SAVE_VARIABLE UPDATE_DELAYED_GCODE SET_IDLE_TIMEOUT SET_LED SET_PIN
+SDCARD_PRINT_FILE SET_GCODE_VARIABLE SAVE_VARIABLE UPDATE_DELAYED_GCODE SET_IDLE_TIMEOUT SET_LED SET_PIN
 SET_HEATER_TEMPERATURE TEMPERATURE_WAIT TURN_OFF_HEATERS SET_FAN_SPEED SET_FILAMENT_SENSOR
 SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE
 QUAD_GANTRY_LEVEL Z_TILT_ADJUST EXCLUDE_OBJECT CLEAR_PAUSE PAUSE RESUME CANCEL_PRINT
@@ -3115,7 +3115,53 @@ def scenario_soak_wait(macros, delayed):
         if not c['steps'] or c['step'] != c['steps'] or worst > 25 or drew < 399 - 400 // c['steps']:
             err('[soak wait] %s: step %s of %s, %d quiet lines in a row, last drawing line %d' % (cmd, c['step'], c['steps'], worst, drew + 1))
         sim.step('_JKS_CAL_FILE_END')
-    # a test from the menu has no file: nothing to pause
+    # a test from the menu runs as a real print, through JKS_tests/JKS_menu_test.gcode
+    menu = [r.split(';', 1)[0].strip() for r in open(os.path.join(ROOT, 'test_files', 'JKS_menu_test.gcode'), encoding='utf-8')]
+    menu = [r for r in menu if r]
+    go = '_JKS_CAL_FIT GO=1 START=0.05 STEP=0.05'
+
+    def menu_begin():
+        p, sim, st = begin('standby')
+        p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 0
+        p['configfile']['settings']['virtual_sdcard'] = {'path': '~/printer_data/gcodes'}
+        sim.out.clear(); sim.log.clear()
+        sim.step(go)
+        return p, sim, st, p['gcode_macro _JKS_CAL']
+    p, sim, st, c = menu_begin()
+    sim.require('SDCARD_PRINT_FILE FILENAME=JKS_tests/JKS_menu_test.gcode', 'the menu starts the file')
+    if sim.saw('_JKS_PRINT_START ') or c['running']:
+        err('[menu test] it started without the file too')
+    p['print_stats']['state'] = 'printing'
+    if sim.play(menu, 1000) != len(menu) or c['vals'] != [0.05, 0.1, 0.15, 0.2, 0.25] or c['step'] != 60 or c['running'] or c['menu']:
+        err('[menu test] the file did not draw the picked test: %s step %s menu %s' % (c['vals'], c['step'], c['menu']))
+    sim.require('Pick the smallest gap', 'the file test asks for the result')
+    if any('_JKS_CAL_TICK DURATION=0.1' in l for l in sim.log) or '_JKS_CAL_MENU_WATCH' in sim.timers:
+        err('[menu test] a background timer was left on')
+    sim.log.clear(); sim.out.clear()
+    sim.step(go)
+    if sim.saw('SDCARD_PRINT_FILE') or not sim.saw('Already printing'):
+        err('[menu test] started a test on top of a print')
+    # the file is missing: the watch starts it the old way, once
+    p, sim, st, c = menu_begin()
+    sim.fire('_JKS_CAL_MENU_WATCH')
+    sim.require('JKS_menu_test.gcode isn', 'says the file is missing')
+    if not sim.saw('_JKS_PRINT_START ') or c['file'] or c['menu']:
+        err('[menu test] no fallback without the file')
+    sim.log.clear(); sim.out.clear()
+    c.update(running=True, file=False)
+    sim.step(go)
+    if sim.saw('SDCARD_PRINT_FILE'):
+        err('[menu test] started a second test on top of a running one')
+    c.update(running=False)
+    # printed by hand: draws nothing
+    p, sim, st = begin()
+    p['gcode_macro _JKS_CAL'].update(menu={}, running=False, file=False)
+    sim.log.clear(); sim.out.clear()
+    sim.play(menu, 1000)
+    sim.require('this file is only for the menu', 'the file by hand explains itself')
+    if sim.saw('_JKS_PRINT_START ') or sim.saw('G1 '):
+        err('[menu test] the file by hand printed something')
+    # a test without [virtual_sdcard] has no file: nothing to pause
     p, sim, st = begin('standby')
     p['gcode_macro _JKS_SETTINGS']['bed_soak_min'] = 2
     sim.step('_JKS_CAL_FIRST_LAYER GO=1')
