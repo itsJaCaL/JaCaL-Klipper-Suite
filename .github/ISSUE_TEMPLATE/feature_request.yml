@@ -1,0 +1,25 @@
+name: Idea or new test
+description: Something JKS could do, or a calibration it should have
+title: "[idea] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem first, then your idea for fixing it
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+  - type: textarea
+    id: where_seen
+    attributes:
+      label: Seen it somewhere else?
+      description: A guide, macro set or slicer that does it. Links help, and say the licence if you know it.
+  - type: input
+    id: printer
+    attributes:
+      label: Your printer

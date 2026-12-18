@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help (Discussions)
+    url: https://github.com/itsJaCaL/JaCaL-Klipper-Suite/discussions
+    about: How do I...? Is this normal? Ask here, not in an issue.
+  - name: Creality Helpful Tips and Tricks (Discord)
+    url: https://discord.gg/ydeFctQzee
+    about: Live help and chat. Bugs still go in an issue so they don't get lost.

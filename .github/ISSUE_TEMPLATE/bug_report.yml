@@ -1,0 +1,95 @@
+name: Bug report
+description: Something in JKS Macro or JKS Engine did the wrong thing
+title: "[bug] "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The quickest way: run `JKS_BUG_REPORT` in the console.
+        It saves a diagnostics file and gives you a link that fills in the versions below.
+        **Before you post:** have a quick look at anything you paste. JKS takes out
+        addresses, keys and home folder names, but check anyway.
+  - type: input
+    id: jks_version
+    attributes:
+      label: JKS Macro version
+      description: Shown by `_JKS_STATUS`, or filled in by `JKS_BUG_REPORT`
+      placeholder: 0.5.2-macro
+    validations:
+      required: true
+  - type: input
+    id: engine_version
+    attributes:
+      label: JKS Engine version
+      description: Or "not running"
+      placeholder: 0.3.0
+  - type: input
+    id: printer
+    attributes:
+      label: Printer
+      description: Model, kinematics, probe, MMU if any
+      placeholder: Ender 5 Plus CoreXY, Cartographer, ERCF / Happy Hare
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options:
+        - Raspberry Pi or other SBC (Debian, MainsailOS, KIAUH)
+        - Creality Sonic Pad (jailbroken)
+        - Creality K1 / K1C / K1 Max (rooted)
+        - Creality K2 (rooted)
+        - Creality Ender 3 V3 / KE / SE (rooted)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: firmware
+    attributes:
+      label: Klipper flavour
+      options:
+        - Klipper (mainline)
+        - Kalico (Danger Klipper)
+        - Creality's own Klipper
+        - Other / not sure
+  - type: input
+    id: command
+    attributes:
+      label: Which command or test?
+      placeholder: JKS_CALIBRATE > Pressure advance > tower
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Heat to 210
+        2. Run ...
+  - type: textarea
+    id: console
+    attributes:
+      label: Console lines
+      description: The last lines from the Mainsail/Fluidd console. Pasted as code, no need for backticks.
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Diagnostics file and klippy.log
+      description: |
+        Drag in the file from Machine > Logs > diagnostics (Mainsail) or the logs list (Fluidd).
+        klippy.log helps too. Files, not screenshots, please.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before posting
+      options:
+        - label: I looked at what I pasted and attached for anything private
+          required: true
+        - label: I'm on the latest JKS release (or I said which one above)

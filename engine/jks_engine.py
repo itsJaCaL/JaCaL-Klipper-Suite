@@ -27,14 +27,13 @@ import random
 import math
 import re
 import signal
-import socket
 import struct
 import sys
 import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.5.1'
+VERSION = '0.5.2'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -1148,7 +1147,14 @@ def redact(text):
     text = re.sub(r'(?i)((?:api[_-]?key|token|password|passwd|secret|authorization)["\']?\s*[:=]\s*)("[^"]*"|\'[^\']*\'|[^\s,]+)', r'\1(hidden)', text)
     text = re.sub(r'(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b', '(mac address)', text)
     text = re.sub(r'(?<![\d.])(?!127\.0\.0\.1|0\.0\.0\.0)(?:\d{1,3}\.){3}\d{1,3}(?![\d.])', '(ip address)', text)
+    text = re.sub(r'(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@', r'\1(login)@', text)
     text = re.sub(r'\b[\w.+-]+@[\w-]+\.[\w.]+\b', '(email)', text)
+    text = re.sub(r'(?i)(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])', '(ip address)', text)
+    text = re.sub(r'(?i)(?<![\w:])(?!::1\b)(?=[:0-9a-f]*[0-9a-f])[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,6}::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])', '(ip address)', text)
+    text = re.sub(r'(?i)\b[\w-]+(?:\.[\w-]+)*\.(?:ts\.net|local|lan|home\.arpa)\b', '(host name)', text)
+    # board serial numbers: keep the board type (rp2040, stm32h723xx, 1a86 USB serial), hide the long number
+    text = re.sub(r'(/dev/serial/by-id/[^\s"\']*?)[0-9A-Fa-f]{12,}', r'\1(serial)', text)
+    text = re.sub(r'(?i)(\bserial\s*[:=]\s*)(?!/dev/)[^\s,]+', r'\1(serial)', text)
     return re.sub(r'/home/[^/\s"\']+', '/home/(user)', text)
 
 
@@ -2178,7 +2184,7 @@ class PrinterSession:
         if self.host in ('localhost', '127.0.0.1') and os.path.basename(os.path.normpath(self.data_dir)) == 'logs':
             where = 'In Mainsail open Machine, choose Logs, then the diagnostics folder. In Fluidd it is with the other logs.'
         else:
-            where = 'It is in the diagnostics folder on the computer Engine runs on (%s).' % socket.gethostname()
+            where = 'It is in the diagnostics folder on the computer Engine runs on.'
         await self.say('saved %s. %s' % (name, where))
         return os.path.join(d, name)
 
@@ -2314,8 +2320,7 @@ class PrinterSession:
         action = str(params.get('action', 'ping')).lower()
         args = params.get('args') or {}
         if action == 'ping':
-            await self.say('Engine %s is answering, running on %s, with: %s.'
-                           % (VERSION, socket.gethostname(), ', '.join(self.features)))
+            await self.say('Engine %s is answering, with: %s.' % (VERSION, ', '.join(self.features)))
         elif action in ('spool_set', 'spoolman_sync') and not self.spoolman:
             await self.say("Moonraker on this printer isn't connected to Spoolman. Add a [spoolman] section to moonraker.conf.")
         elif action == 'spool_set':

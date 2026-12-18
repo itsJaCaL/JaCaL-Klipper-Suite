@@ -963,6 +963,28 @@ def scenario_help(macros, delayed):
     sim.require('nothing matches ZZQQ', 'no match')
 
 
+def scenario_bug_report(macros, delayed):
+    """JKS_BUG_REPORT saves the diagnostics and prints a filled-in GitHub link with no private details."""
+    p = printer_base({'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4},
+                      'save_variables': {}})
+    sim = Sim(macros, delayed, p, 'Bug report')
+    sim.step('_JKS_DETECT')
+    sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
+    sim.require('==== JKS diagnostics', 'diagnostics run first')
+    sim.require('/issues/new?template=bug_report.yml', 'issue form link')
+    sim.require('jks_version=0.5.3-macro', 'version in the link')
+    sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
+    sim.require('engine_version=not%20running', 'Engine not running is said')
+    sim.require('Copy the', 'no Engine: copy the block')
+    sim.out.clear()
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.3.0 FEATURES=diagnostics')
+    sim.step('JKS_BUG_REPORT')
+    sim.require('engine_version=0.3.0', 'Engine version in the link')
+    sim.require('Attach the diagnostics file', 'Engine: attach the file')
+    if not sim.saw("REMOTE jks_engine {'action': 'diagnostics'"):
+        err('[bug report] Engine was not asked to save the file: %s' % sim.log)
+
+
 def scenario_engine(macros, delayed):
     """JKS Engine handshake: hello, beats, stop, and features handing over."""
     p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
@@ -4227,7 +4249,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
         m, d = build(load())
         try:
             fn(m, d)

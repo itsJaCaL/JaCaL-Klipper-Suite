@@ -1,0 +1,71 @@
+name: Calibration test result
+description: A JKS test gave a strange result, or worked well on hardware we haven't seen yet
+title: "[test] "
+labels: ["calibration", "field-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real printer results are the most useful thing you can send. A test that worked
+        is worth reporting too, so we can mark it as checked on your kind of printer.
+  - type: dropdown
+    id: test
+    attributes:
+      label: Which test?
+      options:
+        - Hardware check / PID
+        - Extruder (e-steps / rotation distance)
+        - Level / mesh / Z offset / Z strip
+        - Input shaper (accelerometer or printed)
+        - Speed test (auto speed)
+        - Belts / skew / size
+        - Temperature tower
+        - Pressure advance (lines, tower, smooth, adaptive)
+        - Flow / max flow / small area flow
+        - Retraction
+        - Bridging / overhang / cooling / min layer time
+        - Holes / fit tolerance / scarf seam / ironing
+        - Heat soak / flatness
+        - Drying (JKS_DRY)
+        - Motor currents
+        - Happy Hare / MMU
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How did it go?
+      options:
+        - Worked, the result looks right
+        - Worked, but the result looks off
+        - The print or moves went wrong
+        - It stopped with an error
+    validations:
+      required: true
+  - type: input
+    id: jks_version
+    attributes:
+      label: JKS version
+      placeholder: 0.5.2-macro
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer, nozzle and filament
+      placeholder: Ender 3 S1 Pro, 0.4 brass, eSun PLA+
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What JKS said, and what you measured or saw
+      description: The numbers JKS picked, and yours (calipers, eye, scale)
+    validations:
+      required: true
+  - type: textarea
+    id: photos
+    attributes:
+      label: Photos of the print
+      description: Clear, close photos help a lot, with a ruler or coin for size

@@ -154,6 +154,19 @@ secret = ('host 192.168.1.20 at aa:bb:cc:dd:ee:ff, /home/fred/klipper, me@exampl
 r = E.redact(secret)
 check(not any(x in r for x in ('192.168', 'aa:bb', 'fred', 'me@example', 'abc123', 'xyz789')), 'private details taken out: %r' % r)
 check('v0.13.0-827' in r and '127.0.0.1' in r and '210.5' in r and '/klipper' in r, 'the rest stays: %r' % r)
+more = ('webcam http://fred:hunter2@cam.example/stream, spoolman chris.tail1234.ts.net:7912, octo larry.local\n'
+        'serial: /dev/serial/by-id/usb-Klipper_stm32h723xx_1A0035001851313434373836-if00\n'
+        'v6 fe80::1c2b:3cff:fe4d:5e6f and 2001:db8:85a3:0:0:8a2e:370:7334, localhost ::1\n'
+        'time 12:30:45, Error: bad value, stepper_x: ok, sha 8146347')
+r = E.redact(more)
+check(not any(x in r for x in ('hunter2', 'fred:', 'tail1234', 'larry.local', '1A0035001851', 'fe80::1c2b', '2001:db8')), 'logins, host names, serials and IPv6 taken out: %r' % r)
+check(all(x in r for x in ('12:30:45', 'stepper_x: ok', '8146347', '::1', 'Error: bad value')), 'times, stepper names and localhost stay: %r' % r)
+boards = ('serial = /dev/serial/by-id/usb-Klipper_rp2040_E6635C469F699A2A-if00\n'
+          'serial = /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0\nserial: /dev/ttyAMA0\nserial: ABC123XYZ\n'
+          'Moonraker trusted FE80::/10, error at 0x7f3a, line 12::')
+r = E.redact(boards)
+check(not any(x in r for x in ('E6635C469F', 'ABC123XYZ')), 'board serial numbers taken out: %r' % r)
+check(all(x in r for x in ('usb-Klipper_rp2040_', '-if00', 'usb-1a86_USB_Serial-if00-port0', '/dev/ttyAMA0', '0x7f3a')), 'board type and plain ports stay: %r' % r)
 check(E.last_macro_report(['// ==== JKS diagnostics - a\n// x = 1\n// ==== end of JKS diagnostics ====', 'other'])
       == '==== JKS diagnostics - a\nx = 1\n==== end of JKS diagnostics ====', 'macro report found')
 
