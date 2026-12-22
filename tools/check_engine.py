@@ -365,8 +365,10 @@ asyncio.run(diag_file())
 
 # automatic speed test, against a pretend printer whose motors skip over their limit
 class FakeMotors:
-    def __init__(self, kin, v_max, a_max, noise=0, jump=4, stop_at=None, oneoff=None):
+    def __init__(self, kin, v_max, a_max, noise=0, jump=4, stop_at=None, oneoff=None, torque=None, all_cap=None):
         self.kin, self.v_max, self.a_max, self.noise, self.jump = kin, v_max, a_max, noise, jump
+        self.torque = torque or {}      # path -> highest clean accel at a speed (motors weaken as they spin faster)
+        self.all_cap = all_cap          # both motors together lose steps over this accel
         self.stop_at, self.oneoff = stop_at, oneoff
         self.pos, self.n, self.tries, self.name = {'stepper_x': 1000, 'stepper_y': -500}, 0, [], 't/1'
         self.logged = []
@@ -384,8 +386,11 @@ class FakeMotors:
             self.tries.append((path, v, a))
             for p, st in (('x', 'stepper_x'), ('a', 'stepper_x'), ('y', 'stepper_y'), ('b', 'stepper_y')):
                 short = path == 'short' and a > self.a_max.get(p, 1e9)
-                if (path in (p, 'all', 'infill') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p]):
+                weak = p in self.torque and a > self.torque[p](v)
+                if (path in (p, 'all', 'infill') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p] or weak):
                         self.pos[st] += 16 * self.jump
+            if path == 'all' and self.all_cap and a > self.all_cap:
+                self.pos['stepper_x'] += 16 * self.jump
             if self.oneoff == len(self.tries):
                 self.pos['stepper_x'] += 64
         return dict((k, x + (self.noise if self.n % 2 else 0)) for k, x in self.pos.items())
@@ -406,6 +411,7 @@ def speed(kin, v_max, a_max, v=350.0, a=4500.0, lengths=None, top=1.5, var=None,
     vv = {'top': top, 'lengths': lengths or {'x': 175.0, 'y': 165.2, 'a': 233.6, 'b': 233.6}}
     vv.update(var or {})
     t = E.SpeedTest(fake, cfg, vv)
+    fake.test = t
     try:
         return fake, asyncio.run(t.run())
     except E.SpeedTestOver as e:
@@ -790,6 +796,46 @@ check(abs(r['far'] + 3.0) < 0.01, 'Chris Y far end: %r' % r)
 r = E.size_result(chris, 'corexy', 'x', {'mcu': {'stepper_x': 0, 'stepper_y': 0}},
                   {'mcu': {'stepper_x': -400 * 160 + 40 * 160, 'stepper_y': -400 * 160 + 40 * 160}, 'pos': {'x': 24.0, 'y': 388.0, 'z': 10.0}})
 check(r['opt'] == 'position_max' and abs(r['far'] - 384.0) < 0.01 and r['val'] == 382.0, 'Chris X: %r' % r)
+
+
+# speed curve (0.6.0): acceleration at each speed, travel point, warm-motor check
+check(abs(E.move_time(100, 200, 4000) - (100 / 200 + 200 / 4000)) < 1e-9, 'move time, reaches top speed')
+check(abs(E.move_time(10, 500, 4000) - 2 * (10 / 4000) ** 0.5) < 1e-9, 'move time, never reaches top speed')
+pts = E.curve_points([100, 200, 300], {100: [10000, True], 200: [12000, True], 300: [0, True]}, ['x'], 1)
+check(pts == [(100, 8000, True), (200, 8000, True)], 'curve keeps 20%%, never rises with speed, stops at a failed speed: %r' % pts)
+check(E.travel_point([(100, 9000, True), (300, 5000, True), (600, 1000, True)], 300) == (300, 5000), 'travel point: middle wins')
+X = lambda v: 14000 - 16 * v
+Y = lambda v: 7000 - 8 * v
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
+             var={'mode': 'curve', 'shaper_accel': 3500}, torque={'x': X, 'y': Y})
+c = f.test.curve_result
+check(isinstance(r, dict) and r.get('curve') == 1 and c, 'curve result: %r' % (r,))
+if c:
+    check(all(a <= 0.8 * min(X(v), Y(v)) + 1 for v, a, _ in c['pts']), 'every curve point is under 80%% of the weaker motor: %r' % c['pts'])
+    check(all(c['pts'][i][1] >= c['pts'][i + 1][1] for i in range(len(c['pts']) - 1)), 'curve never rises: %r' % c['pts'])
+    check(len(c['pts']) >= 3, 'curve has several speeds: %r' % c['pts'])
+    check([c['travel'][0], c['travel'][1]] in [[q[0], q[1]] for q in c['pts']], 'travel point is on the curve')
+    check(r['v'] == c['travel'][0] and r['a'] == c['travel'][1], 'printer.cfg ceiling = travel point')
+    check(c['shaper'] == 3500, 'shaper limit saved for Orca Sync')
+    check(sum(1 for t in f.tries if t[0] == 'all') >= 8, 'warm-motor check ran 8 rounds')
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
+             var={'mode': 'curve', 'shaper_accel': 1500}, torque={'x': X, 'y': Y})
+check(isinstance(r, dict) and 'outer walls' in r['msg'], 'shaper under the travel accel: said in the result')
+# a single lost step ends a climb, even if the second try is clean
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
+             var={'mode': 'curve'}, torque={'x': X, 'y': Y}, oneoff=3)
+check(isinstance(r, dict) and r.get('curve') == 1, 'one-off loss still gives a curve: %r' % (r,))
+xs = [t for t in f.tries if t[0] == 'x']
+check(len(xs) >= 4 and xs[2][1:] == xs[3][1:] and xs[4][1] != xs[2][1], 'one-off loss counted as the limit for that speed: %r' % xs[:6])
+# both motors together fail at the best point: it falls back to a slower one
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
+             var={'mode': 'curve'}, torque={'x': X, 'y': Y}, all_cap=2500)
+c = f.test.curve_result
+check(c and c['travel'][1] <= 2500 and r['v'] > 0, 'falls back to a point both motors pass: %r' % (c,))
+# no clean point at all
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
+             var={'mode': 'curve'}, torque={'x': lambda v: 100, 'y': Y})
+check(isinstance(r, dict) and r['v'] == 0 and f.test.curve_result is None, 'nothing clean: no curve saved: %r' % (r,))
 
 # keep this the very last thing: it fails the run if any test above was skipped
 import check_guard  # noqa: E402

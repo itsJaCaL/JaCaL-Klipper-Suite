@@ -998,7 +998,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.5.5-macro', 'version in the link')
+    sim.require('jks_version=0.6.0-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -3013,6 +3013,24 @@ def scenario_speed_auto(macros, delayed):
     if me['mode'] != 'chart':
         err('[Speed auto] chart mode: %s' % me)
     sim.step('_JKS_SPEED_AUTO_STOP')
+    # speed curve (0.6.0): menu button only with an Engine that has it, shaper limit handed over, result text
+    p2, sim2, me2 = fresh(feats=('speed_test', 'cfg_write'))
+    sim2.step('_JKS_SPEED_AUTO')
+    if sim2.saw('_JKS_SPEED_CURVE'):
+        err('[Speed curve] menu button without the Engine feature')
+    p2, sim2, me2 = fresh(feats=('speed_test', 'cfg_write', 'speed_curve'))
+    sim2.step('_JKS_SPEED_AUTO')
+    sim2.require('_JKS_SPEED_CURVE', 'curve button with a new Engine')
+    p2['save_variables']['variables']['jks_shaper_auto'] = {'x': 'mzv', 'y': 'mzv', 'accel': 3500}
+    sim2.step('_JKS_SPEED_CURVE')
+    sim2.require('MODE=curve TOP=2', 'curve start')
+    sim2.step('_JKS_SPEED_AUTO_START MODE=curve TOP=2')
+    if me2['mode'] != 'curve' or me2['shaper_accel'] != 3500:
+        err('[Speed curve] start: %s' % me2)
+    sim2.log.clear()
+    sim2.step('_JKS_SPEED_AUTO_DONE V=399 A=2900 CURVE=1 TITLE="Speed curve done" MSG="curve"')
+    sim2.require('JKS Orca Sync', 'curve result points to Orca Sync')
+    sim2.require('_JKS_SPEED_CFG V=399 A=2900', 'curve result offers the printer.cfg ceiling')
     sim.step('_JKS_SPEED_AUTO_INFILL')
     sim.require('MODE=infill TOP=1 V_FROM=445 A_FROM=5700', 'infill uses the last result')
     sim.step('_JKS_SPEED_AUTO_START MODE=infill TOP=1 V_FROM=445 A_FROM=5700')

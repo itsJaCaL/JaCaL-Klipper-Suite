@@ -34,8 +34,8 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.5.3'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.6.0'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -941,6 +941,36 @@ def update_block(name, repo_path):
             % (p['update'], repo_path, p['repo']))
 
 
+def curve_points(speeds, got, paths, n):
+    """[(v, safe a, limit found)] from the climbs, 80% kept back, rounded, never rising with speed."""
+    out, last = [], None
+    for v in speeds:
+        if v not in got or got[v][0] <= 0:
+            break
+        a = int(got[v][0] * 0.8 / 100) * 100
+        if last is not None:
+            a = min(a, last)
+        if a <= 0:
+            break
+        out.append((int(v), a, bool(got[v][1])))
+        last = a
+    return out
+
+
+def move_time(length, v, a):
+    """Seconds for one straight move from still to still."""
+    if length * a >= v * v:
+        return length / v + v / a
+    return 2 * (length / a) ** 0.5
+
+
+def travel_point(pts, room, lengths=(10, 30, 80, 150)):
+    """The curve point that gets typical travel moves done soonest. (v, a) or None."""
+    ls = [x for x in lengths if x <= room] or [room]
+    best = min(pts, key=lambda q: (sum(move_time(x, q[0], q[1]) for x in ls), -q[1]), default=None)
+    return (best[0], best[1]) if best else None
+
+
 class SpeedTestOver(Exception):
     """Stopped by the user, or it can't go on. The text is for the user ('' = nothing to say)."""
 
@@ -975,6 +1005,8 @@ class SpeedTest:
         self.sync = 'motors_sync' in cfg
         self.synced = ''
         self.slipped = 0.0              # the biggest loss, in mm
+        self.shaper_accel = float(var.get('shaper_accel') or 0)
+        self.curve_result = None
 
     async def counts(self, path, v=0, a=0, again=False):
         if path != 'home':          # written before the move, so a power cut mid-move shows it
@@ -1045,6 +1077,8 @@ class SpeedTest:
             return await self.chart()
         if self.mode == 'infill':
             return await self.infill()
+        if self.mode == 'curve':
+            return await self.curve()
         res, notes, hits = {}, [], []
         for p in self.paths:
             room = 0.8 * float(self.lengths[p])          # mm to speed up and slow down in
@@ -1087,6 +1121,82 @@ class SpeedTest:
         return {'v': v, 'a': a, 'title': 'Speed test done',
                 'msg': 'No lost steps at %d mm/s and %d mm/s2, long and short moves, which leaves some room for warm motors. '
                        'Fastest clean run for each - %s.%s' % (v, a, ', '.join(notes), self.why() if self.slipped > 10 else '')}
+
+    async def climb_strict(self, path, tries):
+        """Like climb, but any lost step ends it: a loss that doesn't come back on the second try still means
+        the motor is at its edge there (the old two-in-a-row rule let Larry through, then it skipped in a print)."""
+        best = None
+        for v, a in tries:
+            if await self.lost(path, v, a):
+                await self.lost(path, v, a, again=True)     # moves the count on; the try counts as a loss either way
+                return best, True
+            best = (v, a)
+            self.passed[path] = best
+        return best, False
+
+    async def curve(self):
+        """The torque curve: at each speed, the highest acceleration with no lost steps, for every motor path.
+        Then the travel point (fastest for real move lengths, with room for warm motors) and a check of it."""
+        room = 0.8 * min(float(self.lengths[p]) for p in self.paths)
+        v_hi = min(self.v_top, (room * self.a_top) ** 0.5)
+        v_lo = min(max(60.0, self.v_cfg * 0.3), v_hi)
+        speeds = speed_steps(v_lo, v_hi, 1.35)
+        got = {}                                    # v -> [best a over paths, hit]
+        for p in self.paths:
+            cap = self.a_top
+            for v in speeds:
+                a_lo = max(self.a_from or self.a_cfg * 0.3, v * v / room)   # slower than this never reaches v
+                if a_lo >= cap:
+                    break
+                best, hit = await self.climb_strict(p, [(v, a) for a in speed_steps(a_lo, cap, 1.25)])
+                if not best:                        # lost steps at the gentlest try for this speed: the curve ends here
+                    got[v] = [0, True]
+                    break
+                g = got.setdefault(v, [best[1], hit])
+                g[0], g[1] = min(g[0], best[1]), g[1] or hit
+                if hit:                             # motors only get weaker as they spin faster
+                    cap = best[1] * 1.25
+        pts = curve_points(speeds, got, self.paths, len(self.paths))
+        if not pts:
+            return self.failed(self.paths[0], int(v_lo), int(max(self.a_from or self.a_cfg * 0.3, v_lo * v_lo / room)))
+        travel = travel_point(pts, room)
+        for _ in range(4):
+            v, a = travel
+            # Ellis's torture idea: many rounds in a row, so the motors are warm by the end (a cold pass isn't enough)
+            if await self.soaked(v, a):
+                break
+            # both motors together pull harder on the frame and the power supply: lower the whole curve 15% and pick again
+            cap = int(a * 0.85 / 100) * 100
+            pts = [(q[0], min(q[1], cap), q[2]) for q in pts if cap > 0]
+            travel = travel_point(pts, room) if pts else None
+            if not travel:
+                break
+        else:
+            travel = None
+        if not travel:
+            return {'v': 0, 'a': 0, 'title': 'No safe speed found',
+                    'msg': 'Each motor was fine alone, but they lost steps together at every point of the curve.%s' % self.why()}
+        v, a = travel
+        self.curve_result = {'pts': [[q[0], q[1], int(q[2])] for q in pts], 'travel': [v, a],
+                             'shaper': int(self.shaper_accel or 0), 't': int(time.time())}
+        words = ', '.join('%d mm/s: %d%s' % (q[0], q[1], '' if q[2] else '+') for q in pts)
+        msg = ('Safe acceleration (mm/s2) at each speed, with 20%% kept back for warm motors: %s. '
+               '(+ means no limit was found up to the top of the test.) Best for travel moves: %d mm/s at %d mm/s2, '
+               'which passed 8 rounds with both motors (warm by the end), long and short moves. That is also the ceiling for printer.cfg.'
+               % (words, v, a))
+        if self.shaper_accel and self.shaper_accel < a:
+            msg += (' Input shaper allows %d mm/s2 for clean walls, so JKS Orca Sync keeps outer walls at that.'
+                    % self.shaper_accel)
+        elif not self.shaper_accel:
+            msg += ' Run the input shaper test too, so JKS Orca Sync knows how hard outer walls can accelerate.'
+        return {'v': v, 'a': a, 'title': 'Speed curve done', 'msg': msg, 'curve': 1}
+
+    async def soaked(self, v, a, rounds=8):
+        """Both motors together, long and short moves, many times over. True if no steps were lost."""
+        for i in range(rounds):
+            if await self.lost('all', v, a, again=i > 0):
+                return False
+        return not await self.lost('short', v, a)
 
     async def chart(self):
         """The best clean acceleration at 4 speeds for each motor. Nothing saved."""
@@ -1837,6 +1947,9 @@ class PrinterSession:
             st = await self.query({'configfile': ['settings'], 'gcode_macro _JKS_SPEED_AUTO': None})
             t = SpeedTest(self, st['configfile']['settings'], st['gcode_macro _JKS_SPEED_AUTO'])
             r = await t.run()
+            if t.curve_result:
+                # sent straight to Klipper, not through a macro: plain Python text, no Jinja
+                await self.gcode('SAVE_VARIABLE VARIABLE=jks_speed_curve VALUE="%s"' % repr(t.curve_result).replace(' ', ''))
             if t.synced:
                 r['msg'] = 'Motor sync first: %s %s' % (t.synced, r['msg'])
         except SpeedTestOver as e:
@@ -1851,8 +1964,8 @@ class PrinterSession:
             r = {'v': 0, 'a': 0, 'title': 'Speed test ended', 'msg': 'Engine hit a problem and ended the test (%s).' % (str(e) or type(e).__name__)}
         log(self.name, 'speed test: ' + r['msg'])
         self.speed_log({'kind': 'done', 'v': r['v'], 'a': r['a'], 'msg': r['msg']})
-        await self.gcode('_JKS_SPEED_AUTO_DONE V=%d A=%d NOLIMIT=%d TITLE="%s" MSG="%s"'
-                         % (r['v'], r['a'], r.get('nolimit', 0), r['title'], gcode_say_text(r['msg'])))
+        await self.gcode('_JKS_SPEED_AUTO_DONE V=%d A=%d NOLIMIT=%d CURVE=%d TITLE="%s" MSG="%s"'
+                         % (r['v'], r['a'], r.get('nolimit', 0), r.get('curve', 0), r['title'], gcode_say_text(r['msg'])))
 
     async def get_position(self):
         self.position = None
