@@ -719,6 +719,32 @@ def scenario_happy_hare(macros, delayed):
     sim.require('Filament loaded and purged', 'back to the pause popup')
     p['pause_resume']['is_paused'] = False
     p['print_stats']['state'] = 'standby'
+    # a good gate load sets the loaded material from the gate (gate 3 has PETG), like a Spoolman spool does
+    sv = p['save_variables']['variables']
+    if sv.get('jks_material') != 'PETG':
+        err('[HH] a good load of a PETG gate left jks_material at %r' % sv.get('jks_material'))
+    sim.require('loaded material set to PETG', 'says the gate set the material')
+    # the Calibrate menu shows the selected gate, and offers to switch when it differs
+    sv['jks_material'] = 'PLA'
+    sim.out.clear(); sim.log.clear()
+    sim.step('JKS_CALIBRATE')
+    sim.require('Gate 3 is selected and has PETG, but the material steps would use PLA', 'Calibrate menu warns about the gate material')
+    sim.require('Use PETG (gate 3)|_JKS_SET_MATERIAL MATERIAL=PETG', 'Calibrate menu offers the gate material')
+    sv['jks_material'] = 'PETG'
+    sim.out.clear(); sim.log.clear()
+    sim.step('JKS_CALIBRATE')
+    sim.require('Gate 3 is selected (PETG)', 'Calibrate menu names the selected gate')
+    if sim.saw('Use PETG (gate 3)'):
+        err('[HH] Calibrate menu offered to switch to the material already set')
+    # spool_sets_material off: a load leaves the material alone
+    p['gcode_macro _JKS_SETTINGS']['spool_sets_material'] = False
+    sv['jks_material'] = 'PLA'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_MMU_LOADED GATE=3')
+    if sv.get('jks_material') != 'PLA' or sim.saw('loaded material set to'):
+        err('[HH] spool_sets_material off, but a gate load changed the material to %r' % sv.get('jks_material'))
+    p['gcode_macro _JKS_SETTINGS']['spool_sets_material'] = True
+    sv['jks_material'] = 'PLA'
     # a JKS test loaded the gate itself, so it unloads at the end (HH's unload_tool, default on)
     p['mmu']['filament'] = 'Loaded'
     p['gcode_macro _JKS_CAL'] = dict(p.get('gcode_macro _JKS_CAL') or {}, test='first_layer', material='PLA', vals=[], fast=0, kind='', bval=1.0)
@@ -972,7 +998,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.5.4-macro', 'version in the link')
+    sim.require('jks_version=0.5.5-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
