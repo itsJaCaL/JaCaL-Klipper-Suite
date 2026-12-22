@@ -2944,6 +2944,15 @@ def scenario_speed_auto(macros, delayed):
                 err('[Speed auto] %s goes too close to the end: %s' % (path, x))
         if 'GET_POSITION' not in log:
             err('[Speed auto] %s: no step count after' % path)
+        if path == 'xy':
+            # every fast move must move X and Y by the same amount (a pure X leg would run X 1.41x too hard)
+            pts = [tuple(float(g) for g in re.match(r'G1 X([-\d.]+) Y([-\d.]+)', x).groups()) for x in moves]
+            up = log.index(want.split(' ACCEL')[0] + [x for x in log if x.startswith(want)][0][len(want.split(' ACCEL')[0]):])
+            fast = [tuple(float(g) for g in re.match(r'G1 X([-\d.]+) Y([-\d.]+)', x).groups()) for x in log[up:] if re.match(r'G1 X', x)]
+            for (x0, y0), (x1, y1) in zip(fast, fast[1:]):
+                if abs(abs(x1 - x0) - abs(y1 - y0)) > 0.05:
+                    err('[Speed auto] xy has a move that is not a 45-degree diagonal: %s,%s to %s,%s' % (x0, y0, x1, y1))
+                    break
     xy_len = me['lengths'].get('xy')
     if not xy_len:
         err('[Speed auto] no diagonal length for Engine: %s' % me['lengths'])
