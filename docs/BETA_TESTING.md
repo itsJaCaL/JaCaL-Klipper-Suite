@@ -47,7 +47,7 @@ Upload the `jks` and `jks_user` folders into your config folder from Mainsail or
 
     ~/JaCaL-Klipper-Suite/engine/install.sh
 
-It asks for your sudo password once to set up the service. Restart Moonraker afterwards. Type `_JKS_STATUS` and it should show `+ Engine 0.4.0`.
+It asks for your sudo password once to set up the service. Restart Moonraker afterwards. Type `_JKS_STATUS` and it should show `+ Engine 0.5.3`.
 
 ## Your settings
 

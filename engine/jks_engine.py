@@ -27,13 +27,14 @@ import random
 import math
 import re
 import signal
+import socket
 import struct
 import sys
 import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.5.2'
+VERSION = '0.5.3'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -1142,8 +1143,15 @@ class SpeedTest:
 
 # ------------------------------------------------------------- one printer
 # ------------------------------------------------------------- diagnostics file
-def redact(text):
-    """Take out what nobody needs for support: addresses, home folder names, keys and passwords."""
+# host names that are also words in the logs: hiding them would hide the log itself
+HOST_WORDS = {'localhost', 'printer', 'klipper', 'moonraker', 'mainsail', 'fluidd', 'engine'}
+
+
+def redact(text, hosts=()):
+    """Take out what nobody needs for support: addresses, host names, home folder names, keys and passwords.
+    hosts: this computer's and Klipper's host names, hidden wherever they show (file names in old messages too)."""
+    for h in sorted({h for h in hosts if h and len(h) >= 4 and h.lower() not in HOST_WORDS}, key=len, reverse=True):
+        text = re.sub(r'(?i)(?<![\w-])%s(?!\w)' % re.escape(h), '(host name)', text)
     text = re.sub(r'(?i)((?:api[_-]?key|token|password|passwd|secret|authorization)["\']?\s*[:=]\s*)("[^"]*"|\'[^\']*\'|[^\s,]+)', r'\1(hidden)', text)
     text = re.sub(r'(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b', '(mac address)', text)
     text = re.sub(r'(?<![\d.])(?!127\.0\.0\.1|0\.0\.0\.0)(?:\d{1,3}\.){3}\d{1,3}(?![\d.])', '(ip address)', text)
@@ -1214,6 +1222,7 @@ class PrinterSession:
         self.name, self.host, self.port, self.api_key = name, host, int(port), api_key
         self.beat = beat
         self.data_dir = data_dir
+        self.klipper_host = ''         # Klipper's own host name (printer.info), so files never carry it
         self.ws = None
         self.next_id = 0
         self.pending = {}
@@ -2056,15 +2065,31 @@ class PrinterSession:
             r'Unknown config|must be specified|Probe triggered|No trigger', l, re.I)]
         return keep[-40:]
 
+    def file_label(self):
+        """The printer's name for file and folder names. Older installs named the printer after the
+        computer (install.sh wrote [printer $(hostname)]), and these files get attached to public bug
+        reports, so a name that is the host name becomes 'printer'. A name you chose (larry, chris) stays."""
+        hosts = {h.lower() for h in self.host_names()}
+        name = self.name if self.name.lower() not in hosts else 'printer'
+        return re.sub(r'[^\w.-]', '_', name) or 'printer'
+
+    def host_names(self):
+        """This computer's host name and Klipper's own (printer.info), short and full."""
+        names = set()
+        for h in (socket.gethostname(), self.klipper_host):
+            if h:
+                names.update((h, h.split('.')[0]))
+        return names
+
     def save_bundle(self, state, message, why, tail):
-        d = os.path.join(self.data_dir, 'crashes', re.sub(r'[^\w.-]', '_', self.name))
+        d = os.path.join(self.data_dir, 'crashes', self.file_label())
         os.makedirs(d, exist_ok=True)
         path = os.path.join(d, datetime.datetime.now().strftime('%Y%m%d-%H%M%S') + '.txt')
+        note = ['JKS Engine %s crash note for %s' % (VERSION, self.file_label()),
+                'Klipper state: %s\n\nKlipper said:\n%s\n\nWhat it means:\n%s\n' % (state, message, why),
+                '---- end of klippy.log ----'] + tail.splitlines()[-400:]
         with open(path, 'w', encoding='utf-8') as f:
-            f.write('JKS Engine %s crash note - printer %s (%s)\n' % (VERSION, self.name, self.host))
-            f.write('Klipper state: %s\n\nKlipper said:\n%s\n\nWhat it means:\n%s\n\n' % (state, message, why))
-            f.write('---- end of klippy.log ----\n')
-            f.write('\n'.join(tail.splitlines()[-400:]))
+            f.write(redact('\n'.join(note), self.host_names()) + '\n')
         return path
 
     # ---- print jobs: is there enough filament, is it the right material
@@ -2153,6 +2178,7 @@ class PrinterSession:
         report = last_macro_report([m.get('message', '') for m in store])
         console = [m.get('message', '') for m in store if '==== JKS diagnostics' not in m.get('message', '')][-80:]
         tail = await self.log_tail(400000)
+        self.klipper_host = kl.get('hostname') or self.klipper_host
         si = host.get('system_info') or {}
         cpu, dist = si.get('cpu_info') or {}, si.get('distribution') or {}
         out = ['JKS diagnostics file, %s' % datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
@@ -2172,11 +2198,11 @@ class PrinterSession:
         out += ['', '==== Last console lines ===='] + console
         out += ['', '==== End of klippy.log ===='] + tail.splitlines()[-300:]
         d = os.path.join(self.data_dir, 'diagnostics')
-        name = '%s-%s.txt' % (re.sub(r'[^\w.-]', '_', self.name), datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+        name = '%s-%s.txt' % (self.file_label(), datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
         try:
             os.makedirs(d, exist_ok=True)
             with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
-                f.write(redact('\n'.join(out)) + '\n')
+                f.write(redact('\n'.join(out), self.host_names()) + '\n')
             keep_newest(d)
         except OSError as e:
             await self.say('could not save the diagnostics file: %s' % e)

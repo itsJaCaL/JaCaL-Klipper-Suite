@@ -167,6 +167,14 @@ boards = ('serial = /dev/serial/by-id/usb-Klipper_rp2040_E6635C469F699A2A-if00\n
 r = E.redact(boards)
 check(not any(x in r for x in ('E6635C469F', 'ABC123XYZ')), 'board serial numbers taken out: %r' % r)
 check(all(x in r for x in ('usb-Klipper_rp2040_', '-if00', 'usb-1a86_USB_Serial-if00-port0', '/dev/ttyAMA0', '0x7f3a')), 'board type and plain ports stay: %r' % r)
+named = ('JKS Engine: saved Workshop-Pi-20261222-160008.txt on workshop-pi, Workshop-Pi.lan\n'
+         'Start printer at 12:00, klipper ready, myWorkshop-Pi')
+r = E.redact(named, {'Workshop-Pi', 'printer', 'pi'})
+check('saved (host name)-20261222' in r and 'workshop-pi' not in r.lower().replace('myworkshop-pi', ''),
+      'host name taken out, any case, old file names too: %r' % r)
+check(all(x in r for x in ('Start printer at 12:00', 'klipper ready', 'myWorkshop-Pi')),
+      'host-name words, short names and longer names that only contain it stay: %r' % r)
+check(E.redact('a pi b', {'pi'}) == 'a pi b', 'names under 4 letters are never hidden')
 check(E.last_macro_report(['// ==== JKS diagnostics - a\n// x = 1\n// ==== end of JKS diagnostics ====', 'other'])
       == '==== JKS diagnostics - a\nx = 1\n==== end of JKS diagnostics ====', 'macro report found')
 

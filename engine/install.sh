@@ -67,7 +67,9 @@ if [ ! -f "$CFG" ]; then
 # 0 = no heartbeat (each beat is a line in the console history)
 beat_seconds: 0
 
-[printer $(hostname)]
+# The name shows in Engine's log and in file names. Not the computer's host name:
+# diagnostics and crash files get attached to public bug reports.
+[printer printer]
 host: localhost
 port: 7125
 EOF
