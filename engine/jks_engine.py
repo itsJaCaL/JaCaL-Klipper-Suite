@@ -34,7 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.6.1'
+VERSION = '0.6.2'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -233,6 +233,24 @@ def material_family(material):
     if not base:
         return ''
     return base + '-CF' if re.search(r'(?<![A-Z])CF(?![A-Z])|CARBON', u) else base
+
+
+def used_materials(meta):
+    """The filament types a print really uses. Orca lists every filament in the project
+    ('["PLA", "ABS", "PLA"]'), so only the tools the file uses count."""
+    raw = (meta or {}).get('filament_type') or ''
+    try:
+        types = json.loads(raw) if isinstance(raw, str) and raw.strip().startswith('[') else raw
+    except ValueError:
+        types = raw
+    if isinstance(types, str):
+        types = types.strip().strip('[]').replace(';', ',').split(',')
+    types = [str(t).strip().strip('"\'') for t in types]
+    used = [int(t) for t in (meta.get('referenced_tools') or []) if str(t).isdigit()] if meta else []
+    if not used and meta:
+        used = [i for i, g in enumerate(meta.get('filament_weights') or []) if float(g or 0) > 0]
+    picked = [types[i] for i in used if i < len(types)] or types
+    return list(dict.fromkeys(t for t in picked if t))
 
 
 def grams_per_mm(spool):
@@ -2290,14 +2308,19 @@ class PrinterSession:
         if not job or not job.get('meta'):
             return
         meta = job['meta']
-        if spool and start and not job['warned_mat'] and meta.get('filament_type'):
-            want = material_family(meta.get('filament_type'))
+        # Happy Hare: the active spool can still be the last print's gate here, and JKS's print
+        # start already checks every tool the file uses against its own gate.
+        gates = self.has_mmu and self.has_jks
+        if spool and start and not gates and not job['warned_mat']:
+            types = used_materials(meta)
+            want = [material_family(t) for t in types]
             have = material_family((spool.get('filament') or {}).get('material'))
-            if want and have and want != have:
+            # a type JKS doesn't know could be the right one, so it says nothing
+            if want and have and all(want) and have not in want:
                 job['warned_mat'] = True
                 await self.warn('Wrong filament?', 'The file was sliced for %s, but the spool on the printer is %s (%s). '
                                 'Check the right spool is loaded, or set the right one in Spoolman.'
-                                % (meta.get('filament_type'), (spool.get('filament') or {}).get('material'), spool_label(spool)))
+                                % (' and '.join(types), (spool.get('filament') or {}).get('material'), spool_label(spool)))
         res = filament_check(meta, self.used_mm, spool)
         if not res or job['warned_short']:
             return

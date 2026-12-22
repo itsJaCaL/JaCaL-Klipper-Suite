@@ -998,7 +998,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.1-macro', 'version in the link')
+    sim.require('jks_version=0.6.2-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1342,6 +1342,66 @@ def scenario_other_mmus(macros, delayed):
         err('[TR] drove the extruder itself')
 
 
+SEVEN = {'0': 'abcdef', '1': 'bc', '2': 'abdeg', '3': 'abcdg', '4': 'bcfg', '5': 'acdfg', '6': 'acdefg', '7': 'abc', '8': 'abcdefg', '9': 'abcdfg'}
+
+
+def check_temp_tower(sim, p):
+    """Read the numbers back out of the moves, and check size, flow, bridges and fins."""
+    c = p['gcode_macro _JKS_CAL']
+    x0, y0, w, h, vals = c['x0'], c['y0'], c['w'], c['h'], c['vals']
+    x = y = z = 0.0
+    moves, on = [], False
+    for l in sim.log:
+        on = on or l.startswith('_JKS_CAL_DRAW')
+        if not on or not l.startswith('G1 '):
+            continue
+        a = dict((t[0], float(t[1:])) for t in l[3:].split())
+        n = (a.get('X', x), a.get('Y', y), a.get('Z', z))
+        d = ((n[0] - x) ** 2 + (n[1] - y) ** 2) ** 0.5
+        if a.get('E', 0) > 0 and d > 0:
+            moves.append((x, y, n[0], n[1], n[2], a['E'] / d))
+        elif d > 0 and a.get('E', 0) < 0:
+            err('[Temp tower] a move pulls filament back')
+        x, y, z = n
+    flow = w * h / (3.14159 * 0.875 ** 2)
+    if not moves or any(not 0.93 < m[5] / flow < 1.07 for m in moves):
+        err('[Temp tower] a line is too thick or too thin')
+    grams = sum(((m[2] - m[0]) ** 2 + (m[3] - m[1]) ** 2) ** 0.5 * m[5] for m in moves) * 3.14159 * 0.875 ** 2 / 1000 * 1.24
+    if not 10 <= grams <= 18:
+        err('[Temp tower] uses %.1f g' % grams)
+    if abs(max(m[4] for m in moves) - 70) > 0.01 or len(vals) != 7:
+        err('[Temp tower] should be 7 bands of 10mm')
+
+    def ink(px, up, line):   # is there plastic at this spot of the number, in this line (0 = on the wall, 1 = outer)?
+        zl = (int(up / h) + 1) * h
+        return any(abs(m[4] - zl) < 0.01 and abs(m[1] - (y0 - (line + 0.5) * w)) < 0.01 and m[1] == m[3]
+                   and min(m[0], m[2]) - w / 2 <= px <= max(m[0], m[2]) + w / 2 for m in moves)
+    for i, v in enumerate(vals):
+        base = 10.0 * i + 1
+        for line in (0, 1):
+            read = ''
+            for k in range(3):
+                left = x0 + 12 - 10 + k * 7.2
+                at = {'a': (2.8, 7.7), 'g': (2.8, 4.5), 'd': (2.8, 0.9), 'f': (0.6, 5.7), 'b': (5.0, 5.7), 'e': (0.6, 2.3), 'c': (5.0, 2.3)}
+                got = ''.join(sorted(s for s, (dx, up) in at.items() if ink(left + dx, base + up, line)))
+                read += next((n for n, s in SEVEN.items() if s == got), '?')
+            if read != str(int(v)):
+                err('[Temp tower] band %d line %d reads %s, should be %s' % (i + 1, line, read, v))
+        rows = [m for m in moves if abs(m[4] - (10 * i + 9.8)) < 0.01 and abs(m[2] - m[0]) > 25]
+        if len(rows) < 24 or any(min(m[0], m[2]) > x0 + 24 - 3 * w or max(m[0], m[2]) < x0 + 49 + 3 * w for m in rows):
+            err('[Temp tower] band %d bridge does not rest on both towers' % (i + 1))
+    # the outer number line and the fins never start on air more than one line wide
+    xr, last = x0 + 63, 0.0
+    for gl in range(350):
+        reach = max([max(m[0], m[2]) + w / 2 - xr for m in moves if abs(m[4] - (gl + 1) * h) < 0.01] or [0])
+        if gl > 0 and reach - last > w + 0.03:
+            err('[Temp tower] the fin jumps %.2f mm at layer %d' % (reach - last, gl))
+        last = reach
+    at = [sim.log.index('M109 S%d' % v) if 'M109 S%d' % v in sim.log else -1 for v in vals[1:]]
+    if -1 in at or at != sorted(at):
+        err('[Temp tower] temperatures not set in order: %s' % at)
+
+
 def scenario_cal(macros, delayed):
     """Calibration wizards on a BLTouch CoreXY, then a Cartographer one."""
     s = {
@@ -1627,7 +1687,9 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_TEMP GO=1')
     sim.require('EXTRUDER_TEMP=225', 'tower starts at the hottest band')
     sim.require('M109 S195', 'last band temperature')
-    sim.require('Band 7: 195C', 'temp pick popup')
+    sim.require('225C (band 1 - bottom)', 'temp pick popup, bottom')
+    sim.require('195C (band 7 - top)', 'temp pick popup, top')
+    check_temp_tower(sim, p)
     sim.step('_JKS_CAL_PICK KEY=temp VALUE=205 MATERIAL=PLA')
     if sv.get('jks_cal_pla_temp') != 205:
         err('[Calibrate] temp not saved: %s' % sv)
@@ -3980,7 +4042,7 @@ def scenario_extras(macros, delayed):
     p['print_stats']['state'] = 'standby'
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_CAL_TEMP GO=1')
-    sim.require('Band 7: 195C', 'temp tower on a 220 bed')
+    sim.require('195C (band 7 - top)', 'temp tower on a 220 bed')
     sim.step('_JKS_CAL_PICK KEY=retract VALUE=0.6 MATERIAL=PLA')
     sim.require('firmware retraction at every PLA print start', 'fw retraction explained')
     sim.out.clear(); sim.log.clear()

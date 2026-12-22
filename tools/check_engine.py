@@ -881,6 +881,40 @@ f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=40
              var={'mode': 'curve'}, torque={'x': X, 'y': Y})
 check(all(t[1] % 10 == 0 and t[2] % 100 == 0 for t in f.tries), 'every curve try is a tidy number: %r' % [t for t in f.tries if t[1] % 10 or t[2] % 100][:3])
 
+# "Wrong filament?" only looks at the filaments the print uses (false alarm on Chris, 12-22)
+ORCA12 = '["PLA", "ABS", "PLA", "ABS", "PLA"]'
+check(E.used_materials({'filament_type': ORCA12, 'referenced_tools': [1]}) == ['ABS'], 'used tool only')
+check(E.used_materials({'filament_type': ORCA12, 'filament_weights': [0.0, 8.52, 0.0, 0.0, 0.0]}) == ['ABS'], 'used by weight')
+check(E.used_materials({'filament_type': ORCA12, 'referenced_tools': [0, 1, 2]}) == ['PLA', 'ABS'], 'two used')
+check(E.used_materials({'filament_type': 'PLA;PETG', 'referenced_tools': [1]}) == ['PETG'], 'semicolon list')
+check(E.used_materials({'filament_type': 'PLA'}) == ['PLA'], 'plain single')
+check(E.used_materials({'filament_type': 'PLA', 'referenced_tools': [3]}) == ['PLA'], 'one type for all tools')
+check(E.used_materials({}) == [] and E.used_materials(None) == [], 'no metadata')
+
+
+def filament_alarm(material, mmu=False, **meta):
+    async def go():
+        s, said = E.PrinterSession('t', 'localhost'), []
+
+        async def warn(title, msg):
+            said.append((title, msg))
+        s.warn, s.has_jks, s.has_mmu = warn, True, mmu
+        s.spool = {'id': 29, 'filament': {'material': material, 'name': 'Test'}}
+        s.job = {'file': 'a.gcode', 'meta': meta, 'warned_short': False, 'warned_mat': False}
+        await s.check_job(start=True)
+        await s.check_job(start=True)
+        return said
+    return asyncio.run(go())
+
+
+check(filament_alarm('ABS', filament_type=ORCA12, referenced_tools=[1]) == [], 'Chris strap print: no false alarm')
+r = filament_alarm('PLA', filament_type=ORCA12, referenced_tools=[1])
+check(len(r) == 1 and 'sliced for ABS, but' in r[0][1], 'really wrong spool still warns, once: %r' % (r,))
+check(len(filament_alarm('PETG', filament_type='PLA')) == 1, 'single filament file still warns')
+check(filament_alarm('PLA', filament_type=ORCA12, referenced_tools=[0, 1]) == [], 'one of the used filaments is fine')
+check(filament_alarm('PLA', filament_type='Woodfill') == [], 'unknown type says nothing')
+check(filament_alarm('PLA', mmu=True, filament_type=ORCA12, referenced_tools=[1]) == [], 'MMU: left to the gate check')
+
 # keep this the very last thing: it fails the run if any test above was skipped
 import check_guard  # noqa: E402
 for prob in check_guard.structure(os.path.abspath(__file__), lambda n: n != 'check' and not n.startswith('_')):
