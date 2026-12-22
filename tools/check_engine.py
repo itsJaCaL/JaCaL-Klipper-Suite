@@ -873,6 +873,14 @@ f, r = speed('corexy', {'a': 9999, 'b': 9999}, {'a': 99999, 'b': 99999}, v=400.0
              var={'mode': 'curve'}, torque={'a': X, 'b': Y})
 check(not any(t[0] in ('xy', 'zig') for t in f.tries[:-20]) and any(t[0] == 'a' for t in f.tries), 'CoreXY climbs A and B, no diagonal')
 
+# tidy numbers on screen (user, 12-22): speeds in 10s, accelerations in 100s
+check(E.speed_steps(1050, 7000, 1.25, 100) == [1100, 1400, 1700, 2100, 2600, 3300, 4100, 5100, 6300, 7000],
+      'accel tries in 100s: %r' % E.speed_steps(1050, 7000, 1.25, 100))
+check(E.speed_steps(120, 800, 1.35, 10) == [120, 170, 220, 300, 400, 540, 730, 800], 'speed tries in 10s: %r' % E.speed_steps(120, 800, 1.35, 10))
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0, lengths=LXY,
+             var={'mode': 'curve'}, torque={'x': X, 'y': Y})
+check(all(t[1] % 10 == 0 and t[2] % 100 == 0 for t in f.tries), 'every curve try is a tidy number: %r' % [t for t in f.tries if t[1] % 10 or t[2] % 100][:3])
+
 # keep this the very last thing: it fails the run if any test above was skipped
 import check_guard  # noqa: E402
 for prob in check_guard.structure(os.path.abspath(__file__), lambda n: n != 'check' and not n.startswith('_')):

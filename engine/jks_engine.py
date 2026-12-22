@@ -523,13 +523,18 @@ def step_counts(line):
     return dict((k, int(v)) for k, v in re.findall(r'(stepper_[xy]):(-?\d+)', mo.group(1))) if mo else {}
 
 
-def speed_steps(low, high, ratio=1.2):
-    """Tries from low to high, each about 20% more, always ending on high."""
+def speed_steps(low, high, ratio=1.2, nice=1):
+    """Tries from low to high, each about 20% more, always ending on high.
+    nice: round every try to a multiple of this (10 for speeds, 100 for accelerations), so the
+    numbers on screen read 2600 mm/s2, not 2563."""
     out = []
     while low < high * 0.95:
-        out.append(int(round(low)))
+        x = int(-(-low // nice) * nice) if nice > 1 else int(round(low))   # rounded up: never under low
+        if not out or x > out[-1]:
+            out.append(x)
         low *= ratio
-    return out + [int(high)]
+    top = int(high // nice * nice) if nice > 1 else int(high)
+    return [x for x in out if x < top] + [top]
 
 
 def speed_log_summary(recs):
@@ -1144,7 +1149,7 @@ class SpeedTest:
             room = min(room, 0.8 * float(self.lengths['xy']))
         v_hi = min(self.v_top, (room * self.a_top) ** 0.5)
         v_lo = min(max(60.0, self.v_cfg * 0.3), v_hi)
-        speeds = speed_steps(v_lo, v_hi, 1.35)
+        speeds = speed_steps(v_lo, v_hi, 1.35, 10)
         got = {}                                    # v -> [best a over paths, hit]
         self.blame = {}                             # v -> motor names that lost steps first
         # bed slinger: both motors at full effort at once (diagonal moves), about half the time of one by one,
@@ -1157,7 +1162,7 @@ class SpeedTest:
                 if a_lo >= cap:
                     break
                 p = grp[0]
-                best, hit = await self.climb_strict(p, [(v, a) for a in speed_steps(a_lo, cap, 1.25)])
+                best, hit = await self.climb_strict(p, [(v, a) for a in speed_steps(a_lo, cap, 1.25, 100)])
                 if hit and p == 'xy':
                     names = {'stepper_x': 'X', 'stepper_y': 'Y'}
                     lost_on = [names[k] for k in self.who if k in names] or ['X', 'Y']
@@ -1165,7 +1170,7 @@ class SpeedTest:
                     if len(lost_on) == 1:           # only one gave up: is the other one far stronger?
                         other = 'y' if lost_on[0] == 'X' else 'x'
                         start = best[1] if best else a_lo
-                        b2, _ = await self.climb_strict(other, [(v, a) for a in speed_steps(start, cap, 1.25)][1:])
+                        b2, _ = await self.climb_strict(other, [(v, a) for a in speed_steps(start, cap, 1.25, 100)][1:])
                         self.blame[v] = lost_on + ['(%s held to %d)' % (other.upper(), (b2 or (v, start))[1])]
                 if not best:                        # lost steps at the gentlest try for this speed: the curve ends here
                     got[v] = [0, True]
