@@ -34,7 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '0.6.0'
+VERSION = '0.6.1'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -988,7 +988,8 @@ class SpeedTest:
         self.mode = str(var.get('mode') or 'limits')
         self.corexy = pr['kinematics'] != 'cartesian'
         self.paths = ['x', 'y'] if not self.corexy else ['a', 'b']
-        self.names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B'}
+        self.names = {'x': 'X motor', 'y': 'Y motor', 'a': 'motor A', 'b': 'motor B', 'xy': 'X and Y together'}
+        self.who = []                   # steppers that lost steps on the last try
         self.step = {}                  # stepper -> (counts in a full step, mm of a full step)
         for k in ('stepper_x', 'stepper_y'):
             s = cfg[k]
@@ -1046,6 +1047,7 @@ class SpeedTest:
         now = await self.counts(path, v, a, again)
         was = self.last
         steps = self.moved(now)
+        self.who = [k for k in now if abs(now[k] - was[k]) / self.step[k][0] > self.limit]
         mm = max(abs(now[k] - was[k]) / self.step[k][0] * self.step[k][1] for k in now)
         self.ps.speed_log({'kind': 'try', 'path': path, 'v': v, 'a': a, 'again': bool(again),
                            'steps': round(steps, 2), 'mm': round(mm, 2), 'lost': steps > self.limit})
@@ -1138,17 +1140,33 @@ class SpeedTest:
         """The torque curve: at each speed, the highest acceleration with no lost steps, for every motor path.
         Then the travel point (fastest for real move lengths, with room for warm motors) and a check of it."""
         room = 0.8 * min(float(self.lengths[p]) for p in self.paths)
+        if not self.corexy and self.lengths.get('xy'):
+            room = min(room, 0.8 * float(self.lengths['xy']))
         v_hi = min(self.v_top, (room * self.a_top) ** 0.5)
         v_lo = min(max(60.0, self.v_cfg * 0.3), v_hi)
         speeds = speed_steps(v_lo, v_hi, 1.35)
         got = {}                                    # v -> [best a over paths, hit]
-        for p in self.paths:
+        self.blame = {}                             # v -> motor names that lost steps first
+        # bed slinger: both motors at full effort at once (diagonal moves), about half the time of one by one,
+        # and closer to printing. The homing check tells which motor slipped; the other one climbs on alone.
+        groups = [['xy']] if not self.corexy and self.lengths.get('xy') else [[p] for p in self.paths]
+        for grp in groups:
             cap = self.a_top
             for v in speeds:
                 a_lo = max(self.a_from or self.a_cfg * 0.3, v * v / room)   # slower than this never reaches v
                 if a_lo >= cap:
                     break
+                p = grp[0]
                 best, hit = await self.climb_strict(p, [(v, a) for a in speed_steps(a_lo, cap, 1.25)])
+                if hit and p == 'xy':
+                    names = {'stepper_x': 'X', 'stepper_y': 'Y'}
+                    lost_on = [names[k] for k in self.who if k in names] or ['X', 'Y']
+                    self.blame[v] = lost_on
+                    if len(lost_on) == 1:           # only one gave up: is the other one far stronger?
+                        other = 'y' if lost_on[0] == 'X' else 'x'
+                        start = best[1] if best else a_lo
+                        b2, _ = await self.climb_strict(other, [(v, a) for a in speed_steps(start, cap, 1.25)][1:])
+                        self.blame[v] = lost_on + ['(%s held to %d)' % (other.upper(), (b2 or (v, start))[1])]
                 if not best:                        # lost steps at the gentlest try for this speed: the curve ends here
                     got[v] = [0, True]
                     break
@@ -1157,6 +1175,15 @@ class SpeedTest:
                 if hit:                             # motors only get weaker as they spin faster
                     cap = best[1] * 1.25
         pts = curve_points(speeds, got, self.paths, len(self.paths))
+        if pts and not any(q[2] for q in pts):
+            # nothing gave up anywhere: the top of the test is not a limit, so never offer it as one
+            words = ', '.join('%d mm/s' % q[0] for q in pts)
+            return {'v': 0, 'a': 0, 'nolimit': 1, 'title': 'No limit found',
+                    'msg': 'No lost steps at any speed tested (%s), right up to %d mm/s2. That only shows the motors are '
+                           'stronger than this test, not what is safe in a print, so nothing is offered for printer.cfg '
+                           'or Orca: keep your current %d mm/s and %d mm/s2. If prints still shift, look at the nozzle '
+                           'catching curled edges, belt tension and the pulley grub screws.'
+                           % (words, int(self.a_top), int(self.v_cfg), int(self.a_cfg))}
         if not pts:
             return self.failed(self.paths[0], int(v_lo), int(max(self.a_from or self.a_cfg * 0.3, v_lo * v_lo / room)))
         travel = travel_point(pts, room)
@@ -1182,8 +1209,10 @@ class SpeedTest:
         words = ', '.join('%d mm/s: %d%s' % (q[0], q[1], '' if q[2] else '+') for q in pts)
         msg = ('Safe acceleration (mm/s2) at each speed, with 20%% kept back for warm motors: %s. '
                '(+ means no limit was found up to the top of the test.) Best for travel moves: %d mm/s at %d mm/s2, '
-               'which passed 8 rounds with both motors (warm by the end), long and short moves. That is also the ceiling for printer.cfg.'
+               'which passed 8 rounds with both motors at full effort, then quick turns and zigzags like a print. That is also the ceiling for printer.cfg.'
                % (words, v, a))
+        if self.blame:
+            msg += ' Gave up first: ' + ', '.join('%d mm/s %s' % (bv, ' '.join(w)) for bv, w in sorted(self.blame.items())) + '.'
         if self.shaper_accel and self.shaper_accel < a:
             msg += (' Input shaper allows %d mm/s2 for clean walls, so JKS Orca Sync keeps outer walls at that.'
                     % self.shaper_accel)
@@ -1192,9 +1221,15 @@ class SpeedTest:
         return {'v': v, 'a': a, 'title': 'Speed curve done', 'msg': msg, 'curve': 1}
 
     async def soaked(self, v, a, rounds=8):
-        """Both motors together, long and short moves, many times over. True if no steps were lost."""
+        """Both motors together, many times over, then moves like a print: quick turns and zigzags, where the
+        bed changes direction at full acceleration again and again (long cold moves never skipped on Larry, prints
+        did). True if no steps were lost."""
+        long_path = 'xy' if not self.corexy and self.lengths.get('xy') else 'all'
         for i in range(rounds):
-            if await self.lost('all', v, a, again=i > 0):
+            if await self.lost(long_path, v, a, again=i > 0):
+                return False
+        for i in range(3):
+            if await self.lost('zig', v, a, again=i > 0):
                 return False
         return not await self.lost('short', v, a)
 

@@ -998,7 +998,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.0-macro', 'version in the link')
+    sim.require('jks_version=0.6.1-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -2923,6 +2923,30 @@ def scenario_speed_auto(macros, delayed):
                 mo = re.match(r'G1 X([-\d.]+) Y([-\d.]+)', x)
                 if mo and not all(45 <= float(g) <= 255 for g in mo.groups()):
                     err('[Speed auto] %s goes too close to the end: %s' % (path, x))
+    # 0.6.1: X+Y together (diagonal, limits x1.41 so each motor gets V and A) and print-like quick turns
+    for path in ('xy', 'zig'):
+        p, sim, me = fresh('cartesian')
+        sim.step('_JKS_SPEED_AUTO_START MODE=curve')
+        p['toolhead']['homed_axes'] = 'xyz'
+        p['toolhead']['position']['z'] = 0.2
+        sim.log.clear()
+        sim.step('_JKS_SPEED_AUTO_RUN PATH=%s V=400 A=4000' % path)
+        log = list(sim.log)
+        want = 'SET_VELOCITY_LIMIT VELOCITY=565.7 ACCEL=5657.0' if path == 'xy' else 'SET_VELOCITY_LIMIT VELOCITY=400.0 ACCEL=4000.0'
+        if not any(x.startswith(want) for x in log):
+            err('[Speed auto] %s: wrong limits: %s' % (path, [x for x in log if x.startswith('SET_VELOCITY_LIMIT')][:2]))
+        moves = [x for x in log if re.match(r'G1 X', x)]
+        if len(moves) < (16 if path == 'xy' else 100):
+            err('[Speed auto] %s: only %d moves' % (path, len(moves)))
+        for x in moves:
+            mo = re.match(r'G1 X([-\d.]+) Y([-\d.]+)', x)
+            if mo and not all(45 <= float(g) <= 255 for g in mo.groups()):
+                err('[Speed auto] %s goes too close to the end: %s' % (path, x))
+        if 'GET_POSITION' not in log:
+            err('[Speed auto] %s: no step count after' % path)
+    xy_len = me['lengths'].get('xy')
+    if not xy_len:
+        err('[Speed auto] no diagonal length for Engine: %s' % me['lengths'])
     # not homed any more: no fast move
     p['toolhead']['homed_axes'] = ''
     sim.log.clear()

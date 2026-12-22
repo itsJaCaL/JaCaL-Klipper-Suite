@@ -365,10 +365,11 @@ asyncio.run(diag_file())
 
 # automatic speed test, against a pretend printer whose motors skip over their limit
 class FakeMotors:
-    def __init__(self, kin, v_max, a_max, noise=0, jump=4, stop_at=None, oneoff=None, torque=None, all_cap=None):
+    def __init__(self, kin, v_max, a_max, noise=0, jump=4, stop_at=None, oneoff=None, torque=None, all_cap=None, zig_cap=None):
         self.kin, self.v_max, self.a_max, self.noise, self.jump = kin, v_max, a_max, noise, jump
         self.torque = torque or {}      # path -> highest clean accel at a speed (motors weaken as they spin faster)
         self.all_cap = all_cap          # both motors together lose steps over this accel
+        self.zig_cap = zig_cap          # Y loses steps on print-like quick turns over this accel
         self.stop_at, self.oneoff = stop_at, oneoff
         self.pos, self.n, self.tries, self.name = {'stepper_x': 1000, 'stepper_y': -500}, 0, [], 't/1'
         self.logged = []
@@ -387,9 +388,11 @@ class FakeMotors:
             for p, st in (('x', 'stepper_x'), ('a', 'stepper_x'), ('y', 'stepper_y'), ('b', 'stepper_y')):
                 short = path == 'short' and a > self.a_max.get(p, 1e9)
                 weak = p in self.torque and a > self.torque[p](v)
-                if (path in (p, 'all', 'infill') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p] or weak):
+                if (path in (p, 'all', 'infill', 'xy', 'zig') or short) and p in self.v_max and (v > self.v_max[p] or a > self.a_max[p] or weak):
                         self.pos[st] += 16 * self.jump
-            if path == 'all' and self.all_cap and a > self.all_cap:
+            if path == 'zig' and self.zig_cap and a > self.zig_cap:
+                self.pos['stepper_y'] += 16 * self.jump
+            if path in ('all', 'xy') and self.all_cap and a > self.all_cap:
                 self.pos['stepper_x'] += 16 * self.jump
             if self.oneoff == len(self.tries):
                 self.pos['stepper_x'] += 64
@@ -836,6 +839,39 @@ check(c and c['travel'][1] <= 2500 and r['v'] > 0, 'falls back to a point both m
 f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
              var={'mode': 'curve'}, torque={'x': lambda v: 100, 'y': Y})
 check(isinstance(r, dict) and r['v'] == 0 and f.test.curve_result is None, 'nothing clean: no curve saved: %r' % (r,))
+
+# 0.6.1: bed slinger climbs X and Y together, says which gave up, print-like check, no ceiling without a limit
+LXY = {'x': 175.0, 'y': 165.2, 'a': 233.6, 'b': 233.6, 'xy': 165.2}
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0, lengths=LXY,
+             var={'mode': 'curve'}, torque={'x': X, 'y': Y})
+c = f.test.curve_result
+check(isinstance(r, dict) and r.get('curve') == 1 and c, 'X+Y together gives a curve: %r' % (r,))
+check(any(t[0] == 'xy' for t in f.tries) and not any(t[0] == 'y' for t in f.tries), 'climbs on the diagonal, Y never alone (Y is weaker)')
+check(any(t[0] == 'x' for t in f.tries), 'X climbs on alone after Y gave up')
+check(f.test.blame and all(w[0] == 'Y' for w in f.test.blame.values()), 'Y named as the one that gave up: %r' % f.test.blame)
+check('Gave up first' in r['msg'] and 'Y' in r['msg'], 'result says which motor gave up')
+if c:
+    check(all(a <= 0.8 * Y(v) + 1 for v, a, _ in c['pts']), 'curve under the weaker motor (Y): %r' % c['pts'])
+check(any(t[0] == 'zig' for t in f.tries), 'final check includes print-like quick turns')
+n_try = len(f.tries)
+f2, r2 = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0,
+               var={'mode': 'curve'}, torque={'x': X, 'y': Y})
+check(n_try < len(f2.tries), 'together takes fewer tries than one by one (%d vs %d)' % (n_try, len(f2.tries)))
+# quick turns fail where long moves don't: the travel point drops until it passes them
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0, lengths=LXY,
+             var={'mode': 'curve'}, torque={'x': X, 'y': Y}, zig_cap=2000)
+c = f.test.curve_result
+check(c and c['travel'][1] <= 2000, 'travel lowered until print-like turns pass: %r' % (c,))
+# nothing gives up (Larry 2026-12-22): no ceiling, no curve for Orca, keep current values
+f, r = speed('cartesian', {'x': 9999, 'y': 9999}, {'x': 99999, 'y': 99999}, v=400.0, a=3500.0, top=2.0, lengths=LXY,
+             var={'mode': 'curve'})
+check(isinstance(r, dict) and r['v'] == 0 and r.get('nolimit') == 1 and f.test.curve_result is None,
+      'no limit: nothing offered: %r' % (r,))
+check('keep your current 400 mm/s and 3500' in r['msg'], 'no limit: says keep current values')
+# CoreXY unchanged: one motor path at a time
+f, r = speed('corexy', {'a': 9999, 'b': 9999}, {'a': 99999, 'b': 99999}, v=400.0, a=3500.0, top=2.0, lengths=LXY,
+             var={'mode': 'curve'}, torque={'a': X, 'b': Y})
+check(not any(t[0] in ('xy', 'zig') for t in f.tries[:-20]) and any(t[0] == 'a' for t in f.tries), 'CoreXY climbs A and B, no diagonal')
 
 # keep this the very last thing: it fails the run if any test above was skipped
 import check_guard  # noqa: E402
