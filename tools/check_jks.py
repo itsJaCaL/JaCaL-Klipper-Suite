@@ -768,6 +768,40 @@ def scenario_happy_hare(macros, delayed):
     sim.step('_JKS_CAL_FIRST_LAYER GO=1 FILE=1')
     sim.require('MMU_START_SETUP INITIAL_TOOL=', 'HH print setup from a test file')
     sim.require('MMU_START_CHECK', 'HH gate check from a test file')
+    sim.require('_JKS_PRINT_START BED_TEMP=', 'a passed gate check starts the test')
+    if '_JKS_CAL_GATE_STOP' in sim.timers:
+        err('[HH] a passed gate check must not stop the test')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    # the test's tool gets its own temperature and material, not T0
+    st = p['gcode_macro _JKS_STATE']
+    p['mmu'].update({'tool': 2, 'print_state': 'printing'})
+    p['print_stats']['state'] = 'printing'
+    st['phase'] = 'idle'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_TEMP GO=1 FILE=1 MATERIAL=ABS START=260 STEP=5')
+    sim.require('REFERENCED_TOOLS=2 TOOL_COLORS=FFFFFF,FFFFFF,FFFFFF TOOL_TEMPS=260,260,260 '
+                'TOOL_MATERIALS=ABS,ABS,ABS FILAMENT_NAMES=ABS,ABS,ABS', 'HH lists reach the tool under test')
+    # the gate check failed: Happy Hare is paused, but the rest of the macro still runs
+    for state in ('pause_locked', 'paused'):
+        p['mmu'].update({'print_state': state, 'reason_for_pause': 'Could not pick up "ABS"\nat gate 2.'})
+        p['print_stats']['state'] = 'paused'
+        st['phase'] = 'idle'
+        sim.timers.pop('_JKS_CAL_GATE_STOP', None)
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_CAL_TEMP GO=1 FILE=1 MATERIAL=ABS START=260 STEP=5')
+        sim.require("gate check failed, so the test was stopped", 'says the gate check stopped it (%s)' % state)
+        for bad in ('_JKS_PRINT_START BED_TEMP=', 'SET_HEATER_TEMPERATURE', 'MMU_CHANGE_TOOL', '_JKS_PURGE_LINE'):
+            if sim.saw(bad):
+                err('[HH] %s ran after a failed gate check (%s)' % (bad, state))
+        sim.step('_JKS_CAL_RUN LINES=400')
+        if sim.saw('_JKS_CAL_STEP'):
+            err('[HH] the file drew something after a failed gate check')
+        if '_JKS_CAL_GATE_STOP' not in sim.timers:
+            err('[HH] nothing cancels the test after a failed gate check')
+        sim.fire('_JKS_CAL_GATE_STOP')
+        sim.require('JKS_CANCEL_PRINT', 'the test is cancelled')
+        sim.require("gate check: Could not pick up 'ABS' at gate 2.", 'the popup says why')
+    p['mmu'].update({'print_state': 'ready', 'reason_for_pause': ''})
     p['print_stats']['state'] = 'standby'
 
 
@@ -998,7 +1032,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.2-macro', 'version in the link')
+    sim.require('jks_version=0.6.3-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
