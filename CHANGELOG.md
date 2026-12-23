@@ -2,6 +2,16 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.4 (Macro)
+
+- **Retraction test you can read.** Same style as the temperature tower: 10 mm bands with the retraction in mm printed on the front of each, and an open 25 mm window that shows the strings. It pulls back only for the trips over the window. About 13 g and 50 minutes with a 0.4 mm nozzle, and it needs about 80 mm of Z.
+- **Retraction speed test** is redone the same way, with the speed on each band. About 11 g and 45 minutes.
+- The popups for both now start with the value, like `0.6mm (band 3)`.
+
+After updating: restart Klipper. No settings to change.
+
+Not run on a real printer yet.
+
 ## 0.6.3 (Macro)
 
 - **A failed Happy Hare gate check now stops a test.** Tests sent as a file carried on after Happy Hare paused them: they heated up, loaded and drew the purge line, then sat there with the nozzle at Happy Hare's default 200C. JKS now cancels the test before anything heats and says why. Sliced prints were not affected.

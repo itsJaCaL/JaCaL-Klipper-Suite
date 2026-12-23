@@ -1032,7 +1032,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.3-macro', 'version in the link')
+    sim.require('jks_version=0.6.4-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1436,6 +1436,76 @@ def check_temp_tower(sim, p):
         err('[Temp tower] temperatures not set in order: %s' % at)
 
 
+def check_retract_tower(sim, p, texts):
+    """The retraction towers: every number readable, one pull back per trip over an open window."""
+    c = p['gcode_macro _JKS_CAL']
+    x0, y0, w, h, vals = c['x0'], c['y0'], c['w'], c['h'], c['vals']
+    speed = c['test'] == 'retract_speed'
+    name = '[%s tower]' % c['test']
+    left, right = x0 + 24, x0 + 49          # the window
+    x = y = z = 0.0
+    owed, on, trips, moves = None, False, {}, []
+    for l in sim.log:
+        on = on or l.startswith('_JKS_CAL_DRAW')
+        if on and l.startswith('_JKS_CAL_END'):
+            break
+        if not on or not l.startswith('G1 '):
+            continue
+        a = dict((t[0], float(t[1:])) for t in l[3:].split())
+        n = (a.get('X', x), a.get('Y', y), a.get('Z', z))
+        d = ((n[0] - x) ** 2 + (n[1] - y) ** 2) ** 0.5
+        band = min(max(int((n[2] - h / 2) / 10), 0), len(vals) - 1)
+        length, fr = (c['rt'], vals[band] * 60) if speed else (vals[band], 2100)
+        if 'E' in a and d == 0:
+            if owed is None:        # the purge line left it pulled back
+                owed = -a['E']
+            back = -owed            # push back exactly what was pulled, also from the band below
+            owed += a['E']
+            if a['E'] > 0 and abs(a['E'] - back) > 1e-6:
+                err('%s pushes %s after pulling %.2f at %.2f mm' % (name, a['E'], back, n[2]))
+            if a['E'] < 0 and abs(-a['E'] - length) > 1e-6 or abs(a['F'] - fr) > 1:
+                err('%s band %d moves the filament %s at F%s, should be %s at F%s' % (name, band + 1, a['E'], a['F'], length, fr))
+        elif 'E' in a:
+            moves.append((x, y, n[0], n[1], n[2], a['E'] / d))
+        elif min(x, n[0]) < left - 3 * w and max(x, n[0]) > right - w / 2 and abs(n[0] - x) > 25:
+            if n[2] > h * 1.5 and abs(owed + length) > 1e-6:
+                err('%s a trip over the window at %.2f mm is not pulled back (%.2f)' % (name, n[2], owed))
+            trips[band] = trips.get(band, 0) + 1
+        x, y, z = n
+    flow = w * h / (3.14159 * 0.875 ** 2)
+    if not moves or any(not 0.93 < m[5] / flow < 1.07 for m in moves):
+        err('%s a line is too thick or too thin' % name)
+    if len(vals) != len(texts) or abs(max(m[4] for m in moves) - 10 * len(texts)) > 0.01:
+        err('%s should be %d bands of 10mm' % (name, len(texts)))
+    if any(trips.get(b, 0) < 40 for b in range(len(vals))):
+        err('%s too few trips over the window to show strings: %s' % (name, trips))
+    stroke, places = max(1.2, 1.5 * w), {'a': (2.8, 7.7), 'g': (2.8, 4.5), 'd': (2.8, 0.9), 'f': (0.6, 5.7), 'b': (5.0, 5.7), 'e': (0.6, 2.3), 'c': (5.0, 2.3)}
+    for i, want in enumerate(texts):
+        wide = sum(stroke if ch == '.' else 5.6 for ch in want) + 1.6 * (len(want) - 1)
+        for line in (0, 1):
+            at, read = x0 + 12 - wide / 2, ''
+
+            def ink(dx, up):
+                zl = (int((10 * i + 1 + up) / h) + 1) * h
+                return any(abs(m[4] - zl) < 0.01 and abs(m[1] - (y0 - (line + 0.5) * w)) < 0.01 and m[1] == m[3]
+                           and min(m[0], m[2]) - w / 2 <= at + dx <= max(m[0], m[2]) + w / 2 for m in moves)
+            for ch in want:
+                if ch == '.':
+                    read += '.' if ink(stroke / 2, 0.9) and not ink(stroke / 2, 2.3) else '?'
+                    at += stroke + 1.6
+                else:
+                    got = ''.join(sorted(s for s, (dx, up) in places.items() if ink(dx, up)))
+                    read += next((n for n, s in SEVEN.items() if s == got), '?')
+                    at += 5.6 + 1.6
+            if read != want:
+                err('%s band %d line %d reads %s, should be %s' % (name, i + 1, line, read, want))
+        # nothing but the bridge may cross the window
+        for m in moves:
+            if 10 * i < m[4] - h / 2 < 10 * (i + 1) and min(m[0], m[2]) < left + 1 and max(m[0], m[2]) > right - 1 and m[4] < 10 * (i + 1) - 1.5 * h:
+                err('%s something is printed across the window at %.2f mm' % (name, m[4]))
+                break
+
+
 def scenario_cal(macros, delayed):
     """Calibration wizards on a BLTouch CoreXY, then a Cartographer one."""
     s = {
@@ -1731,7 +1801,14 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_RETRACT GO=1 START=0.2 STEP=0.2')
     sim.require('EXTRUDER_TEMP=205', 'retraction test uses the picked temperature')
     sim.require('G1 E-1.4 F2100', 'last retraction band')
-    sim.require('Band 7: 1.4mm', 'retract pick popup')
+    sim.require('0.2mm (band 1 - bottom)', 'retract pick popup, bottom')
+    sim.require('1.4mm (band 7 - top)', 'retract pick popup, top')
+    check_retract_tower(sim, p, ['0.2', '0.4', '0.6', '0.8', '1.0', '1.2', '1.4'])
+    for start, step, texts in ((0.65, 0.05, ['0.65', '0.7', '0.75', '0.8', '0.85', '0.9', '0.95']),
+                               (1, 1, ['1.0', '2.0', '3.0', '4.0', '5.0', '6.0', '7.0'])):
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_CAL_RETRACT GO=1 START=%s STEP=%s' % (start, step))
+        check_retract_tower(sim, p, texts)
     sim.step('_JKS_CAL_PICK KEY=retract VALUE=0.6 MATERIAL=PLA')
     if sv.get('jks_cal_pla_retract') != 0.6:
         err('[Calibrate] retract not saved: %s' % sv)
@@ -1867,7 +1944,8 @@ def scenario_cal_more(macros, delayed):
             sim.require(want, '%s pick popup' % test)
         return g
 
-    printed('_JKS_CAL_RETRACT_SPEED GO=1', 'retract_speed', 1, 8, 29, 31, ['Band 6: 70 mm/s'])
+    printed('_JKS_CAL_RETRACT_SPEED GO=1', 'retract_speed', 8, 15, 59, 61, ['20 mm/s (band 1 - bottom)', '70 mm/s (band 6 - top)'])
+    check_retract_tower(sim, p, ['20', '30', '40', '50', '60', '70'])
     sim.require('G1 E-0.6 F4200', 'retract speed band 6 at 70 mm/s with the saved length')
     sim.step('_JKS_CAL_PICK KEY=retract_speed VALUE=40 MATERIAL=PLA')
     printed('_JKS_CAL_PA_TOWER GO=1 START=0 STEP=0.01', 'pa_tower', 2, 12, 54, 56, ['Band 11: PA 0.100'])
