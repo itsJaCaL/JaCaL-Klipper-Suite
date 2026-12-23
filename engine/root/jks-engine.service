@@ -1,0 +1,16 @@
+# JKS Engine service for a Klipper host where everything runs as root (some hacked Sonic Pads).
+# install_root.sh fills in the @...@ paths. Not run on a real pad yet.
+[Unit]
+Description=JKS Engine - JaCaL Klipper Suite helper
+After=network-online.target moonraker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ENGINE@
+ExecStart=@PY@ @ENGINE@/jks_engine.py --config @ENGINE@/jks_engine.cfg --data @LOGS@
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

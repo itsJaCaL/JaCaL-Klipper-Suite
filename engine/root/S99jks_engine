@@ -1,0 +1,47 @@
+#!/bin/sh
+# JKS Engine service for rooted Creality printers with init.d scripts (K1 family, Nebula Pad).
+# install_root.sh fills in the @...@ paths. Not run on a real printer or pad yet.
+# Engine waits for Moonraker by itself, so the start order does not matter.
+PY=@PY@
+ENGINE=@ENGINE@
+LOGS=@LOGS@
+PIDFILE="${JKS_PIDFILE:-/var/run/jks_engine.pid}"
+LOG="$LOGS/jks_engine.log"
+
+running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+# keeps Engine alive; stopping this stops Engine too
+keep() {
+    CHILD=""
+    trap '[ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null; exit 0' TERM INT
+    while :; do
+        "$PY" "$ENGINE/jks_engine.py" --config "$ENGINE/jks_engine.cfg" --data "$LOGS" &
+        CHILD=$!
+        wait "$CHILD"
+        sleep 10 &
+        CHILD=$!
+        wait "$CHILD"
+    done
+}
+
+start() {
+    if running; then echo "jks_engine is already running"; return 0; fi
+    # the printer's storage is small: start a fresh log past 1 MB
+    if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1048576 ]; then mv -f "$LOG" "$LOG.old"; fi
+    keep </dev/null >> "$LOG" 2>&1 &
+    echo $! > "$PIDFILE"
+    echo "jks_engine started"
+}
+
+stop() {
+    if running; then kill "$(cat "$PIDFILE")"; echo "jks_engine stopped"; else echo "jks_engine was not running"; fi
+    rm -f "$PIDFILE"
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart|reload) stop; sleep 1; start ;;
+    status) if running; then echo running; else echo stopped; exit 1; fi ;;
+    *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac

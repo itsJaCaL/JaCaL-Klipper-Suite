@@ -19,8 +19,10 @@ import base64
 import configparser
 import datetime
 import difflib
+import errno
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -33,18 +35,31 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import zlib
 
-VERSION = '0.6.2'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+import jks_page
+import jks_slicer
+
+VERSION = '0.6.7'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
-TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
+TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
 
 def log(name, msg):
-    print('%s [%s] %s' % (time.strftime('%H:%M:%S'), name, msg), flush=True)
+    line = '%s [%s] %s' % (time.strftime('%H:%M:%S'), name, msg)
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:          # a name this console can't show must not stop anything
+        print(line.encode('ascii', 'backslashreplace').decode('ascii'), flush=True)
 
 
 # ------------------------------------------------------------- websocket
+SILENCE = 60            # seconds without a word from Moonraker before Engine asks if it is still there
+SLICE_WAIT = 10         # seconds between looks while a print runs
+SLICE_MAX = 2700        # seconds one STL may take, on a slow pad
+
+
 class WsClosed(Exception):
     pass
 
@@ -95,13 +110,19 @@ class WebSocket:
     async def send(self, text):
         await self._send_frame(0x1, text.encode('utf-8'))
 
+    async def ping(self):
+        await self._send_frame(0x9, b'jks')
+
     async def recv(self):
+        try:
+            return await self._recv()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            raise WsClosed()
+
+    async def _recv(self):
         parts, first_op = [], None
         while True:
-            try:
-                b1, b2 = await self.reader.readexactly(2)
-            except (asyncio.IncompleteReadError, ConnectionError):
-                raise WsClosed()
+            b1, b2 = await self.reader.readexactly(2)
             fin, op, n = b1 & 0x80, b1 & 0x0F, b2 & 0x7F
             if n == 126:
                 n = struct.unpack('!H', await self.reader.readexactly(2))[0]
@@ -117,7 +138,7 @@ class WebSocket:
                 await self._send_frame(0xA, data)
                 continue
             if op == 0xA:
-                continue
+                return ''                       # an answer to ping(): still there
             if op != 0x0:
                 first_op, parts = op, []
             parts.append(data)
@@ -279,7 +300,7 @@ def filament_check(meta, used_mm, spool):
 
 def clean(text):
     """Text that is safe inside a G-code MSG="..." / LABEL="..." value."""
-    return re.sub(r'[#;*"\\|]', '', str(text or '')).replace('\n', ' ').strip()
+    return re.sub(r'[\x00-\x1f\x7f]+', ' ', re.sub(r'[#;*"\\|]', '', str(text or ''))).strip()
 
 
 # ------------------------------------------------------------- slicer settings
@@ -620,7 +641,7 @@ def edit_section(text, section, new, note):
     end = next((i for i in range(start + 1, end_all) if lines[i].startswith('[')), end_all)
     changes = []
     for opt, val in new.items():
-        rx = re.compile(r'^%s\s*[:=]\s*(.*?)\s*$' % re.escape(opt))
+        rx = re.compile(r'^%s\s*[:=]\s*(.*?)\s*$' % re.escape(opt), re.I)     # Klipper reads Max_Accel too
         at = next((i for i in range(start + 1, end) if rx.match(lines[i])), None)
         if at is None:                  # Klipper's default was in use: add it under the header
             lines[start + 1:start + 1] = ['# %s - added %s' % (note, opt), '%s: %s' % (opt, val)]
@@ -630,7 +651,7 @@ def edit_section(text, section, new, note):
         old = re.split(r'\s[#;]', rx.match(lines[at]).group(1))[0].strip()
         if old == str(val):
             continue
-        if at >= 2 and lines[at - 2].startswith('# JKS') and lines[at - 1].lstrip('#').startswith(opt):
+        if at >= 2 and lines[at - 2].startswith('# JKS') and lines[at - 1].lstrip('#').lower().startswith(opt.lower()):
             lines[at] = '%s: %s' % (opt, val)          # changed by JKS before: keep the first old line
             lines[at - 2] = '# %s - %s, the line under this is how it was before JKS' % (note, opt)
         else:
@@ -638,6 +659,118 @@ def edit_section(text, section, new, note):
             end += 2
         changes.append((opt, old, val))
     return '\n'.join(lines), changes
+
+
+class Pick(str):
+    """Why it can't slice yet, with the materials to choose from."""
+    materials = ()
+
+    @classmethod
+    def of(cls, why, materials):
+        p = cls(why)
+        p.materials = tuple(materials)
+        return p
+
+
+def between(v, lo, hi, other):
+    """v as a number when it makes sense, else other. Saved values and settings can be edited by hand."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return other
+    return v if lo <= v <= hi else other
+
+
+def slice_cfg(name, cfg, saved, st, db, pick=''):
+    """Settings for the little slicer from what the printer and JKS know: (settings, '') or (None, what is missing).
+    cfg: printer.cfg as Klipper read it. st: toolhead and mmu state. db: JKS materials. pick: the material the user chose.
+    A name is no proof: PC and PA are normal words too. When it does not match what is loaded, the user picks."""
+    words = [w.upper() for w in re.split(r'[^A-Za-z0-9-]+', os.path.splitext(os.path.basename(name))[0].replace('_', ' '))]
+    mmu = st.get('mmu') or {}
+    tool = None
+    material = pick or next((w for w in words if w in db), '')
+    if mmu.get('gate_status') is not None:
+        tool = next((int(w[1:]) for w in words if re.match(r'T\d+$', w)), mmu.get('tool', -1))
+        ttg = mmu.get('ttg_map') or []
+        if tool is None or not 0 <= tool < len(ttg):
+            return None, 'Select a tool first, or put it in the file name, like part_T2.stl.'
+        gates = mmu.get('gate_material') or []
+        in_gate = str(gates[ttg[tool]] if ttg[tool] < len(gates) else '').upper().replace(' ', '-')
+        if material and in_gate and material != in_gate:
+            return None, Pick.of('The file name says %s, but T%d holds %s.' % (material, tool, in_gate), [in_gate])
+        material = material or in_gate
+    loaded = str(saved.get('jks_material') or '').upper()
+    if material and loaded and material != loaded and not pick and tool is None:
+        return None, Pick.of('The file name says %s, but %s is loaded.' % (material, loaded), [loaded, material])
+    material = material or loaded
+    if not material:
+        return None, 'JKS does not know what is loaded. Put it in the file name, like part_PETG.stl.'
+    mat = db.get(material) or db.get(material.split('-')[0])
+    if not isinstance(mat, dict):
+        return None, 'JKS has no settings for %s.' % material
+    pre = 'jks_cal_%s_' % material.lower().replace('-', '_')
+
+    def cal(key):
+        v = saved.get(pre + key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    e, th, pr = cfg.get('extruder') or {}, st.get('toolhead') or {}, cfg.get('printer') or {}
+    lo, hi = th.get('axis_minimum') or [0, 0, 0], th.get('axis_maximum') or [220, 220, 250]
+    round_bed = pr.get('kinematics') in ('delta', 'rotary_delta', 'polar', 'deltesian')
+    # the nozzle can often go past the bed, and below 0. The bed mesh is where there surely is a bed.
+    mesh = cfg.get('bed_mesh') or {}
+    bed = [q if q < -30 else max(0.0, q) for q in lo[:2]] + [hi[0], hi[1]]      # far below 0: X0 Y0 is the middle
+    if round_bed:
+        r = float(pr.get('print_radius') or pr.get('delta_radius') or min(hi[0], hi[1]))
+        bed = [-r, -r, r, r]
+    elif mesh.get('mesh_min') and mesh.get('mesh_max'):
+        a, b = mesh['mesh_min'], mesh['mesh_max']
+        pad = 15                    # a mesh stays off the edge by about this much
+        bed = [max(bed[0], a[0] - pad), max(bed[1], a[1] - pad), min(bed[2], b[0] + pad), min(bed[3], b[1] + pad)]
+    flow = between(cal('max_flow'), 0.5, 100, None)
+    out = {'material': material, 'name': os.path.basename(name), 'tool': tool,
+           'nozzle': between(saved.get('jks_nozzle'), 0.1, 2, between(e.get('nozzle_diameter'), 0.1, 2, 0.4)),
+           'nozzle_type': re.sub(r'[^a-z_]', '', str(saved.get('jks_nozzle_type') or '')),
+           'nozzle_temp': int(round(between(cal('temp'), 150, 500, between(mat.get('nozzle'), 150, 500, 210)))), 'bed_temp': int(between(mat.get('bed'), 0, 200, 0)),
+           'chamber': int(between(mat.get('chamber'), 0, 120, 0)) if cfg.get('heater_generic chamber') else 0,
+           'fan_min': between(mat.get('fan_min'), 0, 100, 100), 'fan_max': between(mat.get('fan_max'), 0, 100, 100),
+           'max_flow': flow or min(between(mat.get('flow'), 1, 100, 10.0) * 0.7, 10.0),
+           'retract': between(cal('retract'), 0, 15, None), 'retract_speed': between(cal('retract_speed'), 1, 200, None),
+           'bridge_flow': between(cal('bridge_flow'), 0.3, 2, None),
+           'bridge_speed': between(cal('bridge_speed'), 1, 300, None), 'min_layer_time': between(cal('min_layer_time'), 0, 120, None), 'shrink': cal('shrink'),
+           'elephant_foot': cal('elephant_foot'), 'filament': between(e.get('filament_diameter'), 1, 3.2, 1.75),
+           'accel': between(th.get('max_accel'), 50, 100000, 3000.0), 'bed': bed, 'round': round_bed, 'height': hi[2] - max(0.0, lo[2]),
+           'supports': not {'NOSUPPORT', 'NOSUPPORTS'} & set(words)}
+    if out['nozzle_temp'] > float(e.get('max_temp') or 999) - 5:
+        return None, '%s needs %dC and this hotend stops at %s.' % (material, out['nozzle_temp'], e.get('max_temp'))
+    return {k: v for k, v in out.items() if v is not None}, ''
+
+
+# What the printer can't know: what the part is for. [(key, label, [(choice, slicer settings)])], the first is the normal one
+SLICE_SETS = [
+    ('strength', 'Strength', [('normal', {}), ('strong', {'walls': 4, 'infill': 0.34}), ('light', {'walls': 2, 'infill': 0.1})]),
+    ('layers', 'Layers', [('normal', {}), ('fine', {'layer': 0.3}), ('thick', {'layer': 0.65})]),       # layer: parts of the nozzle
+    ('brim', 'Brim', [('automatic', {}), ('on', {'brim': 5}), ('off', {'brim': 0})]),
+    ('supports', 'Supports', [('automatic', {}), ('off', {'supports': False})]),
+]
+
+
+def slice_sets(cfg, chosen):
+    """cfg with the choices from the popup put in: {'strength': 'strong'}."""
+    out = dict(cfg)
+    for key, _, choices in SLICE_SETS:
+        out.update(dict(choices).get(chosen.get(key), {}))
+    if 0 < out.get('layer', 0):
+        out['layer'] = max(0.08, round(out['layer'] * out['nozzle'], 2))
+    return out
+
+
+def slice_name(path, root='gcodes'):
+    """part.stl -> part_jks.gcode, safe to put in a command. A name that had to be changed, or that is not in the main
+    G-code folder, gets a short code from its full path, so two STLs never share one G-code file."""
+    base = re.sub(r'[^A-Za-z0-9.-]+', '_', os.path.splitext(os.path.basename(path))[0]).strip('_.-')[:60] or 'part'
+    if root != 'gcodes' or path != base + '.stl':
+        base += '_%08x' % (zlib.crc32(('%s/%s' % (root, path)).encode('utf-8', 'surrogatepass')) & 0xffffffff)
+    return base + '_jks.gcode'
 
 
 def position_report(line):
@@ -827,6 +960,41 @@ def psd_peaks(d, lo=10.0):
         if all(abs(f - k[0]) > 12 for k in keep):
             keep.append((f, h))
     return keep
+
+
+ACCEL_NOISE = re.compile(r'Axes noise for (\S+)-axis accelerometer: ([\d.]+) \(x\), ([\d.]+) \(y\), ([\d.]+) \(z\)')
+ACCEL_VALUES = re.compile(r'accelerometer values \(x, y, z\): (-?[\d.]+), (-?[\d.]+), (-?[\d.]+)')
+ACCEL_CHIPS = ('adxl345', 'lis2dw', 'lis3dh', 'mpu9250', 'icm20948')      # the ones ACCELEROMETER_QUERY works on
+
+
+def accel_query(tester):
+    """[resonance_tester] settings -> the ACCELEROMETER_QUERY lines for its chips (none for a probe's own chip)."""
+    chips = []
+    for k in ('accel_chip', 'accel_chip_x', 'accel_chip_y'):
+        c = str(tester.get(k) or '').strip()
+        if c and c.split()[0].lower() in ACCEL_CHIPS and c not in chips:
+            chips.append(c)
+    return ['ACCELEROMETER_QUERY' + (' CHIP=' + c.split(None, 1)[1] if ' ' in c else '') for c in chips]
+
+
+def accel_health(lines):
+    """Console lines of MEASURE_AXES_NOISE / ACCELEROMETER_QUERY -> (reason to stop or '', note or '')."""
+    noise = 0.0
+    for ln in lines:
+        m = ACCEL_VALUES.search(ln)
+        if m:
+            g = sum(float(v) ** 2 for v in m.groups()) ** 0.5
+            # standing still it feels gravity and nothing else, whichever way up it is mounted
+            if not 7300 <= g <= 12300:
+                return ('The accelerometer reads %d mm/s2 standing still. It should read about 9800 (gravity), so the shaper test would only '
+                        'measure a sensor fault. Check its wiring and that the chip in printer.cfg is the one you have, then run it again.' % g, '')
+        m = ACCEL_NOISE.search(ln)
+        if m:
+            noise = max([noise] + [float(v) for v in m.groups()[1:]])
+    if noise >= 100:
+        return '', ('The accelerometer was noisy standing still (%d, under 100 is good), so treat these numbers with care. The usual causes are a '
+                    'fan running, a loose sensor or long wires.' % noise)
+    return '', ''
 
 
 def shaper_summary(fits, psd=None, max_accel=0):
@@ -1406,6 +1574,13 @@ class PrinterSession:
         self.ack_due = False
         self.http = 'http://%s:%d' % (host, self.port)
         self.features = list(FEATURES)
+        self.slicing, self.slice_todo, self.slice_task = True, [], None
+        self.slice_opts = {}           # sliced file name -> what was chosen under Settings
+        self.slice_after = False       # it waited for a print
+        self.slice_again = set()       # STLs that changed while they were being sliced
+        self.slice_crc = 0             # which version was sliced last
+        self.slice_tries = 0           # times in a row the connection got in the way
+        self.sliced = {}               # sliced file name -> the STL it came from, to turn it over later
         self.spoolman = False
         self.has_mmu = False
         self.spool = None              # the active spool, as Spoolman gives it
@@ -1420,6 +1595,9 @@ class PrinterSession:
         self.klipper_busy = False      # Klipper is running G-code, print or not
         self.sensors = []              # temperature_sensor objects, for the soak history
         self.state_macro = ''          # _JKS_STATE as Klipper spells it
+        self.cal_macro = ''            # and _JKS_CAL
+        self.cal_known = None          # the calibration results the history already has
+        self.page_seen = ({}, {})      # what the JKS page showed last, for when Klipper is down
         self.soak = None               # the soak history record of this print
         self.soak_task = None
         self.speed_steps = None        # step counts of the last speed test try
@@ -1439,8 +1617,8 @@ class PrinterSession:
         msg = {'jsonrpc': '2.0', 'method': method, 'id': rid}
         if params is not None:
             msg['params'] = params
-        await self.ws.send(json.dumps(msg))
         try:
+            await asyncio.wait_for(self.ws.send(json.dumps(msg)), timeout)       # a dead line can hold this up too
             return await asyncio.wait_for(fut, timeout)
         finally:
             self.pending.pop(rid, None)
@@ -1455,6 +1633,8 @@ class PrinterSession:
         try:
             await self.call('printer.gcode.script', {'script': script}, timeout)
             return True
+        except asyncio.CancelledError:         # an Exception like any other before Python 3.8
+            raise
         except Exception as e:
             log(self.name, 'gcode refused (%s): %s' % (script.split()[0], e))
             return False
@@ -1472,13 +1652,15 @@ class PrinterSession:
     async def run(self):
         delay = 2
         while True:
+            t0 = time.time()
             try:
                 await self.session()
-                delay = 2
             except (WsClosed, ConnectionError, OSError, asyncio.TimeoutError) as e:
                 log(self.name, 'not connected (%s) - trying again in %ds' % (e or type(e).__name__, delay))
             except Exception as e:
                 log(self.name, 'error: %r - trying again in %ds' % (e, delay))
+            if time.time() - t0 > 60:           # it worked for a while, so this is a new problem
+                delay = 2
             for t in (self.ready_task, self.beat_task, self.speed_task):
                 if t:
                     t.cancel()
@@ -1514,10 +1696,26 @@ class PrinterSession:
 
     async def read_loop(self):
         while True:
-            raw = await self.ws.recv()
+            # Moonraker says something every few seconds. When the network goes away without a goodbye it just
+            # goes quiet, and Engine would wait forever.
+            got = asyncio.ensure_future(self.ws.recv())
+            try:
+                for asked in (False, True):
+                    await asyncio.wait([got], timeout=SILENCE)
+                    if got.done():
+                        break
+                    if asked:
+                        raise ConnectionError('Moonraker went quiet')
+                    await asyncio.wait_for(self.ws.ping(), 10)
+                raw = got.result()
+            finally:
+                if not got.done():
+                    got.cancel()
             try:
                 msg = json.loads(raw)
             except ValueError:
+                continue
+            if not isinstance(msg, dict):
                 continue
             if 'id' in msg and msg['id'] in self.pending:
                 fut = self.pending[msg['id']]
@@ -1552,6 +1750,11 @@ class PrinterSession:
             elif method == 'notify_filelist_changed':
                 for ch in params or []:
                     item = ch.get('item') or {}
+                    if (ch.get('action') in ('create_file', 'modify_file') and item.get('root') in ('gcodes', 'config')
+                            and re.search(r'(^|/)[^./][^/]*\.stl$', item.get('path', ''), re.I)):
+                        if not item['path'].startswith('JKS_tests/'):       # ours: an update must not slice them
+                            await self.slice_ask(item['root'], item['path'])
+                        continue
                     if ch.get('action') in ('create_file', 'modify_file') and item.get('root') == 'gcodes':
                         await asyncio.sleep(2)      # let Moonraker / Happy Hare finish with the file
                         await self.slicer_check(item.get('path', ''), 'upload')
@@ -1584,16 +1787,33 @@ class PrinterSession:
             self.beat_task.cancel()
 
     async def on_ready(self):
-        await asyncio.sleep(3)          # let JKS boot (_JKS_BOOT runs at 1 s)
+        """Set everything up. A busy printer can miss a question, so try until it works."""
+        wait = 3                        # let JKS boot (_JKS_BOOT runs at 1 s)
+        while self.state == 'ready':
+            await asyncio.sleep(wait)
+            try:
+                await self.set_up()
+                return
+            except asyncio.CancelledError:         # an Exception like any other before Python 3.8
+                raise
+            except Exception as e:
+                wait = min(wait * 2, 60)
+                log(self.name, 'could not set up yet (%s) - trying again in %ds' % (e or type(e).__name__, wait))
+
+    async def set_up(self):
         objs = (await self.call('printer.objects.list')).get('objects', [])
         want = {'webhooks': ['state', 'state_message'], 'print_stats': ['state', 'filename', 'filament_used'],
                 'idle_timeout': ['state']}
         for o in objs:
             if o.lower() in TEST_MACROS:
                 want[o] = ['running']
-            elif o.lower() == 'gcode_macro _jks_state':
+            if o.lower() == 'gcode_macro _jks_state':
                 want[o] = ['phase', 'stage']
                 self.state_macro = o
+            elif o.lower() == 'gcode_macro _jks_cal':
+                self.cal_macro = o
+            elif o == 'save_variables':
+                want[o] = ['variables']
         self.sensors = sorted(o for o in objs if o.startswith('temperature_sensor '))
         sub = await self.call('printer.objects.subscribe', {'objects': want})
         self.tests.clear()
@@ -1620,8 +1840,8 @@ class PrinterSession:
             self.spoolman = False      # no [spoolman] in moonraker.conf
         self.features = list(FEATURES) + (['spoolman'] if self.spoolman else [])
         if self.has_hello:
-            await self.gcode('_JKS_ENGINE_HELLO VERSION=%s FEATURES=%s'
-                             % (VERSION, ','.join(self.features)))
+            if not await self.gcode('_JKS_ENGINE_HELLO VERSION=%s FEATURES=%s' % (VERSION, ','.join(self.features))):
+                raise RuntimeError('JKS did not get the hello')
         if self.spoolman:
             await self.load_active_spool(announce=False)
         try:
@@ -1649,6 +1869,8 @@ class PrinterSession:
 
     # ---- what the JKS macros are doing (and whether Klipper is busy)
     async def on_macro_status(self, st):
+        if (st.get('save_variables') or {}).get('variables'):
+            self.cal_history(st['save_variables']['variables'])
         if 'idle_timeout' in st:
             self.klipper_busy = st['idle_timeout'].get('state') == 'Printing'
         for obj, vals in st.items():
@@ -1734,6 +1956,251 @@ class PrinterSession:
         if st.get('zs'):
             self.soak_save(dict(st, kind='soak_test', t=int(time.time()), engine=VERSION))
 
+    # ---- calibration history and the JKS page
+    def cal_path(self):
+        return os.path.join(self.data_dir, 'calibrations', re.sub(r'[^\w.-]', '_', self.name) + '.jsonl')
+
+    def cal_history(self, variables):
+        """Write down every calibration result that is new or changed, with the time."""
+        path = self.cal_path()
+        first = False
+        if self.cal_known is None:
+            first = not os.path.exists(path)      # results from before Engine kept a history: no date
+            self.cal_known = {rec['var']: rec['v'] for rec in jks_page.read_history(path)}
+        for var, _, _, v, old in jks_page.changes(self.cal_known, variables):
+            rec = {'t': int(time.time()), 'var': var, 'v': v, 'old': old}
+            if first:
+                rec['first'] = True
+            try:
+                add_history(path, rec, sync=True)
+            except (OSError, ValueError) as e:
+                log(self.name, 'could not save the calibration history: %s' % e)
+                return
+
+    # ---- the little slicer: an STL in the G-code or config folder becomes a print
+    async def slice_ask(self, root, path, side=0, material=''):
+        if not self.slicing or not self.has_hello or self.dry_run:
+            return
+        if (root, path, side, material) not in self.slice_todo:
+            self.slice_todo.append((root, path, side, material))
+        else:
+            self.slice_again.add((root, path))      # maybe a newer version of the one that is being sliced
+        if self.busy():
+            await self.say('%s gets sliced when the print or test is done.' % os.path.basename(path))
+        if not self.slice_task or self.slice_task.done():
+            self.slice_task = asyncio.ensure_future(self.slice_loop())
+
+    async def slice_loop(self):
+        while self.slice_todo:
+            if self.state != 'ready' or self.busy():
+                self.slice_after = self.slice_after or self.busy()
+                await asyncio.sleep(SLICE_WAIT)
+                continue
+            root, path, side, material = self.slice_todo[0]
+            name = os.path.basename(path)
+            try:
+                done = await self.slice_one(root, path, side, material)
+            except jks_slicer.Refuse as e:
+                done = True
+                await self.say('%s was not sliced: %s.' % (name, str(e).rstrip('.')))
+                if getattr(e, 'sides', None):
+                    await self.slice_refused(name, slice_name(path, root), str(e), e.sides)
+                elif getattr(e, 'materials', None):
+                    await self.slice_material(name, slice_name(path, root), str(e), e.materials, side)
+            except asyncio.CancelledError:         # an Exception like any other before Python 3.8
+                raise
+            except Exception as e:
+                log(self.name, 'slicing %s: %r' % (path, e))
+                code = getattr(e, 'code', 0)
+                full = getattr(e, 'errno', 0) == errno.ENOSPC or 'No space left' in str(e)
+                self.slice_tries += 1
+                away = (isinstance(e, (WsClosed, OSError, asyncio.TimeoutError, http.client.HTTPException))
+                        or self.state != 'ready' or 'Klippy' in str(e))
+                if away and not full and code != 404 and self.slice_tries < 6:
+                    await asyncio.sleep(SLICE_WAIT)             # Moonraker is restarting, or the network is away
+                    continue
+                done = True
+                await self.say('%s was not sliced: %s.' % (name, 'the disk is full. Delete some files and upload it again' if full else
+                                                           'it is not there any more' if code == 404 else 'Engine hit a problem (%s)' % (str(e) or type(e).__name__)))
+            if done and not await self.slice_newer(root, path):
+                self.slice_tries = 0
+                self.slice_todo.remove((root, path, side, material))
+        self.slice_after = False
+
+    async def slice_fetch(self, root, path):
+        return await asyncio.get_event_loop().run_in_executor(
+            None, self._http_bytes, '/server/files/%s/%s' % (root, urllib.parse.quote(path)), jks_slicer.MAX_BYTES + 1)
+
+    async def slice_newer(self, root, path):
+        """Did another version come in while this one was sliced? Moonraker can tell one upload twice, so look."""
+        if (root, path) not in self.slice_again:
+            return False
+        self.slice_again.discard((root, path))
+        try:
+            return zlib.crc32(await self.slice_fetch(root, path)) != self.slice_crc
+        except Exception as e:                      # gone, or no connection: slicing it again finds out
+            return getattr(e, 'code', 0) != 404
+
+    async def slice_one(self, root, path, side=0, material=''):
+        """True when it is dealt with, False to try again later because a print started."""
+        loop = asyncio.get_event_loop()
+        name = os.path.basename(path)
+        objs = {o.lower(): o for o in (await self.call('printer.objects.list'))['objects']}
+        mats = [objs[o] for o in ('gcode_macro _jks_materials', 'gcode_macro _jks_user_materials') if o in objs]
+        want = {'configfile': ['settings'], 'toolhead': ['axis_minimum', 'axis_maximum', 'max_accel']}
+        want.update({m: ['db'] for m in mats})
+        want.update({o: None for o in ('save_variables', 'mmu', 'print_stats') if o in objs})
+        st = await self.query(want)
+        db = {}
+        for m in mats:
+            db.update((st.get(m) or {}).get('db') or {})
+        cfg, missing = slice_cfg(name, st['configfile']['settings'], (st.get('save_variables') or {}).get('variables') or {}, st, db, material)
+        self.sliced[slice_name(path, root)] = (root, path, material)
+        self.slice_again.discard((root, path))
+        if not cfg:
+            e = jks_slicer.Refuse(missing)
+            e.materials = getattr(missing, 'materials', ())
+            raise e
+        cfg = slice_sets(cfg, self.slice_opts.get(slice_name(path, root)) or {})
+        cfg['side'] = side
+        # after a print, that part can still be on the bed
+        after = self.slice_after or (st.get('print_stats') or {}).get('state') in ('complete', 'cancelled', 'error')
+        data = await self.slice_fetch(root, path)
+        self.slice_crc = zlib.crc32(data)
+        folder = os.path.join(self.data_dir, 'slicer')
+        os.makedirs(folder, exist_ok=True)
+        base = os.path.join(folder, re.sub(r'[^\w.-]', '_', self.name))
+        stl, out = base + '.stl', base + '.gcode'
+        proc = None
+        try:
+            with open(stl, 'wb') as f:
+                f.write(data)
+            await self.say('slicing %s for %s...' % (name, cfg['material']))
+            proc = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(jks_slicer.__file__), stl, out, json.dumps(cfg),
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            wait = asyncio.ensure_future(proc.communicate())
+            t0 = time.time()
+            while not wait.done():
+                await asyncio.wait([wait], timeout=2)
+                if not wait.done() and (self.busy() or self.state != 'ready'):
+                    return False                    # the printer comes first
+                if not wait.done() and time.time() - t0 > SLICE_MAX:
+                    raise jks_slicer.Refuse('it took longer than %d minutes. It is too detailed for this printer' % (SLICE_MAX // 60))
+            text, err = wait.result()
+            try:
+                info = json.loads(text.decode('utf-8'))
+            except ValueError:
+                raise RuntimeError((err.decode('utf-8', 'replace').strip().splitlines() or ['no answer from the slicer'])[-1])
+            if 'refused' in info:
+                e = jks_slicer.Refuse(info['refused'])
+                e.sides = info.get('sides') or []
+                raise e
+            with open(out, encoding='ascii') as f:
+                gcode = f.read()
+        finally:
+            if proc and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass                            # it just finished
+                await proc.wait()
+            for p in (stl, out, out + '.part'):
+                if os.path.exists(p):
+                    os.remove(p)
+        if self.busy():
+            return False
+        if await self.slice_newer(root, path):
+            return False
+        target = slice_name(path, root)
+        await loop.run_in_executor(None, lambda: self._http_upload(target, gcode, 'gcodes'))
+        await self.slice_done(name, target, cfg, info, after)
+        return True
+
+    @staticmethod
+    def side_buttons(target, sides):
+        """One popup button for each other way to lay the part down."""
+        return ['_JKS_PROMPT_BUTTON LABEL="Turn it: %d x %d down, %d tall%s" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d"'
+                % (q['size'][0], q['size'][1], q['size'][2], ', no overhangs' if q['hang'] < 0.05 else ', %s cm2 hangs' % q['hang'], target, q['side'])
+                for q in sides[:3]]
+
+    async def slice_settings(self, target, key, side):
+        """The Settings popup. Every press of a button goes to its next choice, and Slice it uses them."""
+        chosen = self.slice_opts.setdefault(target, {})
+        for k, _, choices in SLICE_SETS:
+            if k == key:
+                names = [q[0] for q in choices]
+                at = names.index(chosen.get(k, names[0]))
+                chosen[k] = names[(at + 1) % len(names)]
+        lines = ['_JKS_PROMPT_OPEN TITLE="Settings: %s"' % clean(os.path.basename(self.sliced[target][1])),
+                 '_JKS_PROMPT_TEXT MSG="Press one to change it. Temperature, flow, retraction and the bed come from your printer and your JKS tests."']
+        for k, label, choices in SLICE_SETS:
+            lines.append('_JKS_PROMPT_BUTTON LABEL="%s: %s" CMD="_JKS_SLICE_SET FILE=%s SIDE=%d SET=%s"'
+                         % (label, chosen.get(k, choices[0][0]), target, side, k))
+        lines += ['_JKS_PROMPT_BUTTON LABEL="Slice it" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d" STYLE=primary' % (target, side),
+                  '_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+        await self.gcode('\n'.join(lines))
+
+    async def slice_material(self, name, target, why, materials, side):
+        await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="%s: which material?"' % clean(name), '_JKS_PROMPT_TEXT MSG="%s"' % clean(why)]
+                                   + ['_JKS_PROMPT_BUTTON LABEL="Slice it for %s" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d MATERIAL=%s"' % (m, target, side, m)
+                                      for m in materials if re.match(r'[A-Z0-9+-]+$', m)]
+                                   + ['_JKS_PROMPT_BUTTON LABEL="Cancel" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
+
+    async def slice_refused(self, name, target, why, sides):
+        await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="%s was not sliced"' % clean(name), '_JKS_PROMPT_TEXT MSG="%s."' % clean(why).rstrip('.'),
+                                    '_JKS_PROMPT_TEXT MSG="It may work lying on another side."'] + self.side_buttons(target, sides)
+                                   + ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
+
+    async def slice_done(self, name, target, cfg, info, after=False):
+        h, m = divmod(int(info['seconds'] * 1.1) // 60 + 1, 60)     # its times are a little short
+        lines = ['_JKS_PROMPT_OPEN TITLE="%s is sliced"' % clean(name),
+                 '_JKS_PROMPT_TEXT MSG="%s%s, %sC, bed %sC. %s x %s x %s mm, %s mm layers. About %s g and %s."'
+                 % (cfg['material'], ' on T%d' % cfg['tool'] if cfg.get('tool') is not None else '', cfg['nozzle_temp'], cfg['bed_temp'],
+                    info['size'][0], info['size'][1], info['size'][2], info['layer'], info['grams'], '%d h %d min' % (h, m) if h else '%d min' % m)]
+        chosen = self.slice_opts.get(target) or {}
+        extra = ['%s %s' % (label.lower(), chosen[k]) for k, label, choices in SLICE_SETS if chosen.get(k, choices[0][0]) != choices[0][0]]
+        if extra:
+            lines.append('_JKS_PROMPT_TEXT MSG="Your settings: %s."' % ', '.join(extra))
+        if info['brim']:
+            lines.append('_JKS_PROMPT_TEXT MSG="It gets a %d mm brim so it stays put."' % info['brim'])
+        if info.get('supports'):
+            lines.append('_JKS_PROMPT_TEXT MSG="It has supports, to snap off after. To go without, press Settings."')
+        lines += ['_JKS_PROMPT_TEXT MSG="Note: %s."' % clean(w) for w in info['warn']]
+        if info.get('sides'):
+            lines.append('_JKS_PROMPT_TEXT MSG="Lying on another side it needs less support. Turning it slices it again."')
+        if after:
+            lines.append('_JKS_PROMPT_TEXT MSG="Is the bed clear? Take the last print off before you press Print it."')
+        lines += ['_JKS_PROMPT_TEXT MSG="The first time, look at %s in the G-code viewer before you print it."' % target,
+                  '_JKS_PROMPT_BUTTON LABEL="Print it" CMD="_JKS_SLICE_PRINT FILE=%s" STYLE=%s' % (target, 'warning' if info['warn'] or after else 'primary'),
+                  *self.side_buttons(target, info.get('sides') or []),
+                  '_JKS_PROMPT_BUTTON LABEL="Settings" CMD="_JKS_SLICE_SET FILE=%s SIDE=%d"' % (target, cfg.get('side') or 0),
+                  '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+        tries = 0
+        for _ in range(60):             # Klipper may just be restarting: the popup waits for it
+            if self.state == 'ready':
+                tries += 1
+                if await self.gcode('\n'.join(lines)) or tries == 3 and self.state == 'ready':
+                    break
+            await asyncio.sleep(SLICE_WAIT)
+
+    async def newest_stl(self):
+        got = await self.call('server.files.get_directory', {'path': 'gcodes'})
+        files = [f for f in got.get('files') or [] if f.get('filename', '').lower().endswith('.stl')]
+        return max(files, key=lambda f: f.get('modified') or 0)['filename'] if files else ''
+
+    async def page_model(self):
+        if self.state == 'ready':
+            try:
+                want = {'save_variables': ['variables']}
+                if self.cal_macro:
+                    want[self.cal_macro] = ['machine', 'names']
+                st = await self.query(want)
+                self.page_seen = ((st.get('save_variables') or {}).get('variables') or {}, st.get(self.cal_macro) or {})
+            except Exception as e:
+                log(self.name, 'could not read the results for the JKS page: %s' % e)
+        return jks_page.model(self.name, self.page_seen[0], self.page_seen[1],
+                              jks_page.read_history(self.cal_path()), self.state)
+
     def soak_save(self, rec):
         path = os.path.join(self.data_dir, 'soak', re.sub(r'[^\w.-]', '_', self.name) + '.jsonl')
         try:
@@ -1764,11 +2231,22 @@ class PrinterSession:
         with urllib.request.urlopen(req, timeout=15) as r:
             return r.read().decode('utf-8')
 
-    def _http_upload(self, path, text):
+    def _http_bytes(self, path, most):
+        req = urllib.request.Request(self.http + path)
+        if self.api_key:
+            req.add_header('X-Api-Key', self.api_key)
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(most)
+            size = r.headers.get('Content-Length', '')
+        if size.isdigit() and len(data) < min(int(size), most):
+            raise ConnectionError('the download stopped halfway')
+        return data
+
+    def _http_upload(self, path, text, root='config'):
         folder, name = os.path.split(path)
         bnd = '----jks%d' % random.randint(10 ** 8, 10 ** 9)
         parts = []
-        for k, v in (('root', 'config'), ('path', folder)):
+        for k, v in (('root', root), ('path', folder)):
             parts.append('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (bnd, k, v))
         parts.append('--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n'
                      'Content-Type: application/octet-stream\r\n\r\n' % (bnd, name))
@@ -1791,9 +2269,39 @@ class PrinterSession:
         await asyncio.get_event_loop().run_in_executor(None, self._http_upload, path, text)
 
     async def set_printer_cfg(self, section, new, why):
+        """_set_printer_cfg, but a failed upload or a dropped connection is told to the user, not lost."""
+        try:
+            return await self._set_printer_cfg(section, new, why)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log(self.name, 'printer.cfg: %r' % e)
+            await self.say('printer.cfg was not changed: Engine hit a problem (%s).' % (str(e) or type(e).__name__))
+            return False
+
+    async def _put_back(self, path, old, backup, why, restart=False):
+        """The change failed half way: put the old file back, and say so either way."""
+        log(self.name, 'printer.cfg (%s): %s' % (path, why))
+        try:
+            await self.cfg_write(path, old)
+            ok = await self.cfg_read(path) == old
+        except Exception as e:
+            log(self.name, 'printer.cfg (%s): %r' % (path, e))
+            ok = False
+        if restart:                     # Klipper is down: it can't show a message until it is back up
+            await self.call('machine.services.restart', {'service': 'klipper'})
+            await asyncio.sleep(15)
+        if ok:
+            await self.say('%s, so the old %s is back.' % (why, path))
+        else:
+            await self.say('%s, and JKS could not put the old %s back. Copy %s over it before you restart Klipper.' % (why, path, backup))
+        return False
+
+    async def _set_printer_cfg(self, section, new, why):
         """Change options in printer.cfg (or the file it includes that has the section), then restart Klipper."""
         if self.busy():
-            return await self.say("printer.cfg was not changed: the printer is busy. Try again when it is idle.")
+            await self.say("printer.cfg was not changed: the printer is busy. Try again when it is idle.")
+            return False
         info = await self.call('printer.info')
         root = os.path.basename(info.get('config_file') or 'printer.cfg')
         files = [f['path'] for f in (await self.call('server.files.list', {'root': 'config'}) or [])]
@@ -1817,26 +2325,37 @@ class PrinterSession:
                     todo.extend(sorted(f for f in files if fnmatch.fnmatchcase(f, full)) if any(c in full for c in '*?[') else [full])
         where = find_section(files, root, section, lambda p: cache.get(p))
         if len(where) != 1:
-            return await self.say('printer.cfg was not changed: [%s] is in %s, so JKS could not tell which one to change. Set %s by hand.'
+            await self.say('printer.cfg was not changed: [%s] is in %s, so JKS could not tell which one to change. Set %s by hand.'
                                   % (section, ', '.join(where) or 'no file Klipper reads', ', '.join('%s: %s' % kv for kv in new.items())))
+            return False
         path, old = where[0], cache[where[0]]
         stamp = time.strftime('%Y%m%d_%H%M%S')
         text, changes = edit_section(old, section, new, 'JKS %s %s' % (why, time.strftime('%d %b %Y')))
         if not changes:
-            return await self.say('printer.cfg already has those numbers - nothing to change.')
+            await self.say('printer.cfg already has those numbers - nothing to change.')
+            return True
         backup = '%s.jks-%s.bak' % (path, stamp)        # .bak, so an [include *.cfg] never picks it up
         await self.cfg_write(backup, old)
         if await self.cfg_read(backup) != old:
-            return await self.say('printer.cfg was not changed: the backup copy could not be saved.')
-        await self.cfg_write(path, text)
-        if await self.cfg_read(path) != text:
-            await self.cfg_write(path, old)
-            return await self.say('printer.cfg was not changed: the new file did not save properly, so the old one is back.')
+            await self.say('printer.cfg was not changed: the backup copy could not be saved.')
+            return False
+        try:
+            await self.cfg_write(path, text)
+            saved = await self.cfg_read(path) == text
+        except Exception as e:
+            log(self.name, 'printer.cfg: %r' % e)
+            saved = False
+        if not saved:
+            return await self._put_back(path, old, backup, 'printer.cfg was not changed: the new file did not save properly')
         said = ', '.join('%s %s to %s' % (o, a if a is not None else '(not set)', b) for o, a, b in changes)
         log(self.name, 'printer.cfg (%s): %s, backup %s' % (path, said, backup))
         await self.say('changed %s in %s. The old lines are kept as comments, and a full copy is in %s. Restarting Klipper...'
                        % (said, path, backup))
-        await self.call('machine.services.restart', {'service': 'klipper'})
+        try:
+            await self.call('machine.services.restart', {'service': 'klipper'})
+        except Exception as e:
+            log(self.name, 'restart klipper: %r' % e)
+            return await self._put_back(path, old, backup, 'Klipper could not be restarted with the change')
         for _ in range(45):             # did Klipper like it?
             await asyncio.sleep(2)
             try:
@@ -1846,11 +2365,7 @@ class PrinterSession:
             if st == 'ready':
                 return True
             if st == 'error':
-                await self.cfg_write(path, old)
-                await self.call('machine.services.restart', {'service': 'klipper'})
-                await asyncio.sleep(15)
-                await self.say("Klipper would not start with the change, so JKS put the old printer.cfg back.")
-                return False
+                return await self._put_back(path, old, backup, 'Klipper would not start with the change', restart=True)
         return None
 
     async def install_plugin_safe(self, name):
@@ -2055,6 +2570,13 @@ class PrinterSession:
             cfg_accel = int(float(st['configfile']['settings'].get('printer', {}).get('max_accel', 0) or 0))
             self.sync_lines = []
             try:
+                # is the sensor itself fine? A command this Klipper lacks just leaves its line out
+                for cmd in accel_query(st['configfile']['settings'].get('resonance_tester', {})) + ['MEASURE_AXES_NOISE']:
+                    await self.gcode(cmd, timeout=60)
+                await asyncio.sleep(0.5)
+                stop, note = accel_health(self.sync_lines)
+                if stop:
+                    return await self.shaper_done('Input shaper not started', stop)
                 ok = await self.gcode('SHAPER_CALIBRATE', timeout=1200)
                 await asyncio.sleep(0.5)
             finally:
@@ -2068,6 +2590,8 @@ class PrinterSession:
                     with open(a['file'], encoding='utf-8') as f:
                         psd[ax] = read_psd(f.read())
             r = shaper_summary(fits, psd, cfg_accel)
+            if note and fits:
+                r['msg'] = note + ' | ' + r['msg']
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -2202,11 +2726,13 @@ class PrinterSession:
         trans = [l for l in tail.splitlines() if 'Transition to shutdown state:' in l][-1:]
         why = explain(message) or explain('\n'.join(trans)) or explain('\n'.join(recent)) or \
             'Klipper stopped (%s). Look at the lines saved in the crash file.' % (message.split('\n')[0] or state)
-        path = self.save_bundle(state, message, why, tail)
+        self.crash_note = why           # first: saving can fail on a full disk
         log(self.name, 'CRASH %s: %s' % (state, message.split('\n')[0]))
         log(self.name, 'WHY   ' + why)
-        log(self.name, 'saved ' + path)
-        self.crash_note = why
+        try:
+            log(self.name, 'saved ' + self.save_bundle(state, message, why, tail))
+        except OSError as e:
+            log(self.name, 'could not save the crash file: %s' % e)
 
     async def log_tail(self, size=120000):
         loop = asyncio.get_event_loop()
@@ -2289,18 +2815,23 @@ class PrinterSession:
             self.soak_finish(self.print_state)
 
     async def job_loop(self):
-        try:
-            self.job['meta'] = await self.call('server.files.metadata', {'filename': self.job['file']})
-        except Exception as e:
-            log(self.name, 'no metadata for %s: %s' % (self.job['file'], e))
-            return
         first = True
         while self.job and self.print_state in ('printing', 'paused'):
-            if self.spoolman:
-                if not first:
-                    await self.load_active_spool(announce=False)
-                await self.check_job(start=first)
-            first = False
+            try:
+                if not self.job['meta']:
+                    self.job['meta'] = await self.call('server.files.metadata', {'filename': self.job['file']})
+                if self.spoolman:
+                    if not first:
+                        await self.load_active_spool(announce=False)
+                    await self.check_job(start=first)
+                first = False
+            except asyncio.CancelledError:         # an Exception like any other before Python 3.8
+                raise
+            except (WsClosed, OSError, asyncio.TimeoutError) as e:      # the connection: look again later
+                log(self.name, 'could not check the filament: %s' % (e or type(e).__name__))
+            except Exception as e:
+                log(self.name, 'no filament check for %s: %s' % (self.filename, e))
+                return
             await asyncio.sleep(120)
 
     async def check_job(self, start):
@@ -2521,7 +3052,25 @@ class PrinterSession:
     async def do_remote(self, params):
         action = str(params.get('action', 'ping')).lower()
         args = params.get('args') or {}
-        if action == 'ping':
+        if action == 'slice':
+            path, side = str(args.get('file') or ''), args.get('side')
+            root, material = 'gcodes', ''
+            if side is not None:
+                root, path, material = self.sliced.get(path, ('', '', ''))
+                material = str(args.get('material') or material).upper()
+            elif not path:
+                path = await self.newest_stl()
+            if not self.slicing:
+                await self.say('slicing is off. Take slice_stl: 0 out of jks_engine.cfg and restart Engine.')
+            elif side is not None and not path:
+                await self.say('Engine restarted since, so slice the STL again with JKS_SLICE.')
+            elif not path.lower().endswith('.stl'):
+                await self.say('there is no STL file in the G-code folder. Put one there, or in the config folder.')
+            elif 'set' in args:
+                await self.slice_settings(str(args.get('file')), str(args['set']), int(side) if re.match(r'\d$', str(side)) else 0)
+            else:
+                await self.slice_ask(root, path, int(side) if re.match(r'\d$', str(side)) else 0, material)
+        elif action == 'ping':
             await self.say('Engine %s is answering, with: %s.' % (VERSION, ', '.join(self.features)))
         elif action in ('spool_set', 'spoolman_sync') and not self.spoolman:
             await self.say("Moonraker on this printer isn't connected to Spoolman. Add a [spoolman] section to moonraker.conf.")
@@ -2604,25 +3153,81 @@ def parse_printer(text, i):
     return (name or ('printer%d' % i if i else host)), host, int(port or 7125)
 
 
+def read_config(path):
+    """jks_engine.cfg, also when someone made a mistake in it: Engine should start, and say what is wrong."""
+    cp = configparser.ConfigParser(strict=False, interpolation=None)
+    try:
+        return cp if cp.read(path, encoding='utf-8-sig') else None
+    except (configparser.Error, UnicodeDecodeError, OSError) as e:
+        log('engine', 'jks_engine.cfg can not be read, so everything in it is off: %s' % str(e).replace('\n', ' '))
+        return None
+
+
+def whole(section, key, fallback):
+    try:
+        return int(section.get(key, fallback))
+    except ValueError:
+        log('engine', 'jks_engine.cfg: %s has to be a whole number, not %r. Using %s.' % (key, section.get(key), fallback))
+        return fallback
+
+
 def load_config(path):
-    cp = configparser.ConfigParser()
-    if not cp.read(path, encoding='utf-8'):
+    cp = read_config(path)
+    if not cp:
         return None, []
     eng = cp['engine'] if cp.has_section('engine') else {}
-    beat = int(eng.get('beat_seconds', 0))
+    beat = whole(eng, 'beat_seconds', 0)
     printers = []
     for sec in cp.sections():
         if sec.lower().startswith('printer'):
             s = cp[sec]
             name = sec.split(None, 1)[1] if ' ' in sec else 'printer'
-            printers.append((name, s.get('host', 'localhost'), int(s.get('port', 7125)),
+            printers.append((name, s.get('host', 'localhost'), whole(s, 'port', 7125),
                              s.get('api_key', ''), beat))
     return beat, printers
 
 
+def slicing_on(path):
+    """slice_stl in [engine]: 0 switches the little slicer off."""
+    cp = read_config(path) or configparser.ConfigParser()
+    return cp.get('engine', 'slice_stl', fallback='1').strip().lower() not in ('0', 'off', 'no', 'false')
+
+
+def page_port(path):
+    """page_port in [engine]: where the JKS page is. 0 or missing = no page."""
+    cp = read_config(path) or configparser.ConfigParser()
+    try:
+        port = cp.getint('engine', 'page_port', fallback=0)
+        if 0 <= port < 65536:
+            return port
+    except ValueError:
+        pass
+    log('page', 'page_port in jks_engine.cfg has to be a port number, like 7130. The JKS page is off.')
+    return 0
+
+
+def code_time():
+    """Changes when an update replaces one of Engine's files."""
+    return [os.path.getmtime(os.path.abspath(f)) for f in (__file__, jks_page.__file__, jks_slicer.__file__)]
+
+
+def code_whole():
+    """No restart into half an update (the power went off, or git is still writing): without systemd nobody starts Engine again."""
+    try:
+        for f in (__file__, jks_page.__file__, jks_slicer.__file__):
+            with open(os.path.abspath(f), encoding='utf-8') as fh:
+                text = fh.read()
+            if not text.strip():
+                return False
+            compile(text, f, 'exec')
+    except (OSError, ValueError, SyntaxError):
+        return False
+    return True
+
+
 def code_restart_ok(sessions):
-    """An updated Engine may restart now: no printer it looks after is printing or in a test."""
-    return not any(s.busy() for s in sessions)
+    """An updated Engine may restart now: no printer it looks after is printing or in a test, and nothing is being sliced."""
+    return not any(s.busy() or s.slice_todo for s in sessions)
 
 
 def main():
@@ -2643,6 +3248,8 @@ def main():
     if not printers:
         printers = [('printer', 'localhost', 7125, '', beat)]
     sessions = [PrinterSession(n, h, p, k, beat, a.data, a.dry_run) for n, h, p, k, _ in printers]
+    for s in sessions:
+        s.slicing = slicing_on(a.config)
     log('engine', 'JKS Engine %s looking after %s' % (VERSION, ', '.join(
         '%s (%s:%d)' % (s.name, s.host, s.port) for s in sessions)))
     loop = asyncio.new_event_loop()
@@ -2655,21 +3262,25 @@ def main():
         # jks-engine service for the [update_manager jks] entry, so Engine starts itself
         # again, but never in the middle of a print or a test.
         try:
-            t0 = os.path.getmtime(os.path.abspath(__file__))
+            t0 = code_time()
         except OSError:
             return
+        before = t0
         while True:
             await asyncio.sleep(30)
             try:
-                changed = os.path.getmtime(os.path.abspath(__file__)) != t0
+                now = code_time()
             except OSError:
-                changed = False
-            if changed and code_restart_ok(sessions):
+                continue
+            still, before = now == before, now      # the same as 30 seconds ago: the update is done
+            if now != t0 and still and code_restart_ok(sessions) and code_whole():
                 log('engine', 'my code was updated - restarting to load it')
                 updated.append(True)
                 await stop()
                 return
     asyncio.ensure_future(watch_code(), loop=loop)
+    port = page_port(a.config)
+    page = loop.run_until_complete(jks_page.serve(sessions, port, log)) if port else None    # noqa: F841 (keeps it open)
 
     async def stop():
         # say BYE so JKS stops handing buttons to an Engine that isn't there
@@ -2677,6 +3288,10 @@ def main():
             await asyncio.wait_for(asyncio.gather(*(s.bye() for s in sessions), return_exceptions=True), 4)
         except Exception:
             pass
+        for s in sessions:              # its slicer would go on without it
+            if s.slice_task and not s.slice_task.done():
+                s.slice_task.cancel()
+                await asyncio.wait([s.slice_task], timeout=3)
         main_task.cancel()
     try:
         loop.add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(stop()))

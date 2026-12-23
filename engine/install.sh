@@ -60,12 +60,14 @@ uninstall() {
 say "using $("$PY" --version 2>&1) at $PY"
 
 # ---- settings
-if [ ! -f "$CFG" ]; then
-    cat > "$CFG" <<EOF
+if [ ! -s "$CFG" ]; then             # empty: the disk was full, or the power went off, the last time
+    cat > "$CFG.new" <<EOF
 # JKS Engine settings - see jks_engine.cfg.example for everything you can set.
 [engine]
 # 0 = no heartbeat (each beat is a line in the console history)
 beat_seconds: 0
+# the JKS page, http://<this printer>:7130 (read only, no password). 0 = off
+page_port: 7130
 
 # The name shows in Engine's log and in file names. Not the computer's host name:
 # diagnostics and crash files get attached to public bug reports.
@@ -73,6 +75,7 @@ beat_seconds: 0
 host: localhost
 port: 7125
 EOF
+    mv "$CFG.new" "$CFG"
     say "made $CFG (this printer, localhost:7125)."
 else
     say "keeping your $CFG."
@@ -116,7 +119,7 @@ EOF
     say "service running. Its output: journalctl -u $SERVICE -f"
 else
     warn "no systemd here - starting Engine from crontab @reboot instead."
-    ( crontab -l 2>/dev/null | grep -v "jks_engine.py"; echo "@reboot sleep 30; $CMD >> $NOTES/jks_engine.log 2>&1" ) | crontab -
+    ( crontab -l 2>/dev/null | grep -v "jks_engine.py" || true; echo "@reboot sleep 30; $CMD >> $NOTES/jks_engine.log 2>&1" ) | crontab -
     pkill -f "$HERE/jks_engine.py" || true
     nohup $CMD >> "$NOTES/jks_engine.log" 2>&1 &
     say "running now, and after every reboot. Its output: $NOTES/jks_engine.log"

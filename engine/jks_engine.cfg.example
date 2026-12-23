@@ -7,6 +7,11 @@
 # each button within 10 s, so it needs no heartbeat. Set this (seconds) only
 # if you want one anyway: every beat is a line in the console history.
 beat_seconds: 0
+# The JKS page (results per material, history, next step) in a browser at
+# http://<this computer>:7130 and in Mainsail's side menu. It only shows things and has no
+# password, so anyone on your network can read it. 0 = off.
+page_port: 7130
+# slice_stl: 0          # 1 = an STL in the G-code or config folder gets sliced (small, single colour). 0 = off
 
 # One section per printer. Engine can run on the printer's own host, or on any
 # computer on the same network and look after several printers at once.

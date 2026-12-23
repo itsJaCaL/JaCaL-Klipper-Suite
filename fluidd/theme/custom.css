@@ -1,0 +1,60 @@
+/* JKS look for Fluidd (dark mode). A skin only: Fluidd itself is not changed.
+   Installed and removed by tools/jks_fluidd.py. Colours: JaCaL pink, neon green, black. */
+:root {
+    --jks-pink: #ff2e93;
+    --jks-green: #3dff7a;
+    --jks-black: #0b0b0d;
+    --jks-panel: #161618;
+    --jks-line: #ff2e9340;
+}
+
+/* follow the main colour picked in Fluidd's own settings, without installing again */
+.v-application {
+    --jks-pink: var(--v-primary-base, #ff2e93);
+    --jks-line: color-mix(in srgb, var(--jks-pink) 25%, transparent);
+}
+
+.theme--dark.v-application {
+    background: var(--jks-black) !important;
+}
+
+/* cards: black, with a thin pink line under each title */
+.theme--dark.v-card.collapsable-card {
+    background-color: var(--jks-panel) !important;
+    border: 1px solid #ffffff14 !important;
+}
+.theme--dark .collapsable-card > .card-heading,
+.theme--dark.collapsable-card > .card-heading {
+    background-color: #1d1d1f !important;
+    border-bottom: 1px solid var(--jks-line);
+}
+.theme--dark .collapsable-card .v-data-table,
+.theme--dark .collapsable-card .v-list,
+.theme--dark .collapsable-card .v-expansion-panel {
+    background-color: transparent !important;
+}
+
+/* side bar and top bar */
+.theme--dark.v-navigation-drawer,
+.theme--dark.v-app-bar.v-toolbar {
+    background-color: var(--jks-black) !important;
+}
+.theme--dark.v-navigation-drawer {
+    border-right: 1px solid var(--jks-line);
+}
+.theme--dark.v-app-bar.v-toolbar {
+    border-bottom: 1px solid var(--jks-line) !important;
+}
+.theme--dark.v-navigation-drawer .v-list-item--active {
+    border-left: 3px solid var(--jks-green);
+}
+
+/* keyboard users can see where they are */
+.theme--dark .v-btn:focus-visible {
+    outline: 2px solid var(--jks-green);
+    outline-offset: 1px;
+}
+
+html {
+    scrollbar-color: #ff2e9380 var(--jks-black);
+}

@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.6.5 and JKS Engine 0.6.2, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.6.10 and JKS Engine 0.6.7, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -63,6 +63,86 @@ It points your config folder's `jks/` at the clone, copies `jks_user/` in if you
 
 Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It uses the same update entry.
 
+## Rooted Creality printers and pads (K1, K2, Nebula Pad, Sonic Pad)
+
+**Early test version: it has only run on fake printer folders, not on a real printer or pad yet.** Keep a way back to stock firmware.
+
+**Not rooted yet, or want help with it?** On your PC (Python 3 and ssh, both are on Windows 11 or a click away), in the JKS folder:
+
+```
+python tools/jks_root.py 192.168.1.50
+```
+
+Creality has a root switch on the screen of these printers. The guide shows where it is, says what it can cost you, looks at the printer, saves your config on your PC, then sends JKS over and installs it. It asks before each change, and your PC's own ssh asks for the password. Run it again any time, it carries on from what is there. `--check` only looks, `--backup` only saves, `--restore FILE` puts your config back. It does not flash firmware, and it does not make a printer.cfg.
+
+**By hand instead:**
+
+Copy the JKS folder to the big partition (`/usr/data` on a K1 or Nebula Pad, `/mnt/UDISK` on a K2 or Sonic Pad), start Klipper, then:
+
+    sh install_root.sh --check     # looks only, changes nothing
+    sh install_root.sh             # macros and JKS Engine (--no-engine for macros only)
+
+`--check` also names the macros your firmware already has, so you know which JKS alias files to leave off. `--uninstall` takes JKS out again and keeps your settings.
+
+It asks the running Klipper where its config is, so a Sonic Pad on Creality's firmware, one moved to the newer folder layout and one set up by hand all work. More than one printer on the pad? It lists them, and you pick one with `--config=/path/to/its/config/folder`. If Klipper on your pad runs as a normal user (a Debian Sonic Pad does), it sends you to `install.sh`.
+
+## JKS look and buttons in Mainsail
+
+A skin on the real Mainsail, not a different one, so Mainsail keeps updating as normal:
+
+    python3 tools/jks_mainsail.py              # on the printer
+    python3 tools/jks_mainsail.py --host IP    # or from a PC
+
+It adds the JKS colours and logo, two button groups (**JKS** when idle and **JKS print** during a print), and a **JKS page** in the side menu: the next calibration step, results per material, and when each value changed. Use `--only theme`, `--only buttons` or `--only page` for one of them, `--dry-run` to see what would change, and `--undo` to put everything back. Reload the page afterwards. The look is for dark mode.
+
+The page comes from JKS Engine 0.6.4 or newer. New Engine installs have it on. On an older one, add `page_port: 7130` under `[engine]` in `engine/jks_engine.cfg` and restart Engine. It only shows things, but it has no password, so anyone on your network can read it. It can't show inside a Mainsail you open over https, or from outside your network. If Engine runs on another computer, add `--page-url http://THAT-IP:7130/name`.
+
+## JKS look and buttons in Fluidd
+
+```bash
+python3 tools/jks_fluidd.py --host 192.168.1.50 --dry-run    # says what it would change
+python3 tools/jks_fluidd.py --host 192.168.1.50
+```
+
+Dark theme in the JKS colours, and the main JKS macros in a category of their own. Calibrate, dry and the other idle-only buttons are off during a print. Your logo, own macros and own `custom.css` are kept, and `--undo` puts everything back. Fluidd can't add a page to its menu, so `--only page` shows the JKS page in a camera card instead (it needs `page_port`, see above). Other apps that list your cameras show it too.
+
+## Your own colours
+
+Pink and black is only the default. For the Mainsail and Fluidd looks, run the same tool with your colours, and again without them after an update: it keeps what you picked.
+
+```bash
+python3 tools/jks_mainsail.py --color 00aaff --accent ffb000 --background 101418
+python3 tools/jks_fluidd.py --color 00aaff --accent ffb000 --background 101418
+```
+
+`default` instead of a colour puts the JKS one back. The main colour can also be picked in Mainsail's or Fluidd's own settings, and the look follows it. The small browser tab icon stays pink.
+
+## What JKS needs
+
+| Part | Size on disk | Memory |
+|---|---|---|
+| Macros | 0.8 MB | part of Klipper |
+| Test files and ready-made STLs | 1.4 MB | none |
+| JKS Engine | 0.3 MB | about 30 MB |
+| Slicing a cube / a Benchy | the G-code: 0.2 / 3 MB | about 15 / 50 MB more, only while it slices |
+
+Klipper and Moonraker have to run already. Engine needs Python 3.7 or newer and no extra packages. Any Pi 3 or newer should be fine. The memory was measured on a PC, and a pad or a Pi Zero 2 (512 MB) should have room, but nobody has timed slicing on one yet. The macros work without Engine.
+
+## Print a small STL without a slicer
+
+Put an STL in the G-code or config folder, or type `JKS_SLICE` and pick one. JKS Engine slices it for the loaded material with your calibrated temperature, max flow, retraction and the rest, then asks **Print it** or **Not now**. It never starts a print by itself. In Mainsail and Fluidd, upload the STL on the page with your config files.
+
+- For small, simple, single-colour parts: as big as your bed (a big detailed one can take long, and it stops after 45 minutes), 3 walls, 15% infill, 0.2 mm layers with a 0.4 nozzle, a brim when the part needs one. The part goes in the middle of the bed, the way it lies in the file. If another side down needs clearly less support, or only fits that way, the popup has a "Turn it" button that slices it again on that side.
+- **Settings** in the popup changes what the printer can't know: strength (walls and infill), layer height, brim and supports. It counts for that STL until Engine restarts. Everything else comes from your config and your tests.
+- Supports go in by themselves where a part hangs over more than about 55 degrees. They are thin walls that snap off, with a small gap to the part. Put `nosupport` in the file name to leave them out: `hook_nosupport.stl`.
+- Narrow walls get narrower or wider lines, so a wall of 0.6 mm is as full as one of 3 mm. The thinnest it prints is half a line: about 0.23 mm with a 0.4 nozzle.
+- It refuses a part with holes in the model, one that doesn't fit, or one that starts in mid-air where no support fits, and says why.
+- Ready-made ones to try: a 20 mm cube, a scraper and a Benchy. Type `JKS_SLICE` and pick one.
+- Another material: put it in the file name, like `clip_PETG.stl`. If something else is loaded, a popup asks which one you mean. On Happy Hare it uses the selected tool, or the one in the name: `clip_T2.stl`.
+- It waits for a print or test to end, and stops slicing when a print starts.
+- Look at the result in the G-code viewer before the first few prints. For anything that matters, use a real slicer.
+- `slice_stl: 0` under `[engine]` in `jks_engine.cfg` switches it off.
+
 ## Install by hand (no SSH, no updates)
 
 1. Upload the **`jks`** folder and the **`jks_user`** folder into your config folder, next to `printer.cfg`. In Mainsail: Machine → upload folder. In Fluidd: Configuration → upload.
@@ -78,7 +158,7 @@ Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It u
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.6.5-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.6.10-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -92,6 +172,7 @@ By default JKS uses its own names (`_JKS_PRINT_START`, `JKS_PAUSE`...) so it nev
 
 Two more opt-in files, same idea:
 - `slicer_aliases.cfg` - G-codes other slicers and printers send: `M900 K` (pressure advance), `M141` / `M191` (chamber), `M201` / `M203` / `M205` (limits), `G27` (park), `M701` / `M702` (load / unload), `M601` / `M602` (pause / resume), `M420 S1` / `S0` (load / clear the saved mesh). Also `LAZY_HOME`.
+- `slicer_aliases_no_chamber.cfg` - the same without `M141` / `M191`, for printers whose firmware has its own (Creality K2). Use one or the other, not both.
 - `beeper_aliases.cfg` - `M300` beeps on an `[output_pin beeper]`, or stays quiet without one. Skip it if your config already has an `M300` macro.
 - `scaling_aliases.cfg` - wraps `M104` / `M109` / `M140` / `M190` / `M106` so `_JKS_TEMP_OFFSET` and `_JKS_FAN_SCALE` change what the slicer asks for.
 
@@ -145,6 +226,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_PRINT_START` / `_JKS_PRINT_END` | Called by OrcaSlicer |
 | `JKS_PAUSE` / `JKS_RESUME` / `JKS_CANCEL_PRINT` | Pause menu, reheat and prime on resume |
 | `JKS_HELP` | Lists the commands. `JKS_HELP FIND=word` searches all of them and copes with typos, `JKS_HELP ALL=1` shows the hidden ones too. |
+| `JKS_SLICE` | Slice a small STL with your calibrated settings, `FILE=part.stl`, or a popup with your newest one, a cube, a scraper and a Benchy. Needs JKS Engine. |
 | `JKS_LOAD` / `JKS_UNLOAD` / `_JKS_M600` | Filament. On an MMU (Happy Hare, AFC, Trad Rack) they hand over to the MMU's own load and unload, and `JKS_LOAD` asks which gate (or `JKS_LOAD GATE=n`). |
 | `JKS_COLD_PULL` | Guided nozzle cleaning |
 | `JKS_DRY` | Dry a spool on the heated bed under a box (or see the dryer temperature and time for it). `JKS_DRY STOP=1` stops it |
@@ -189,7 +271,7 @@ jks/                     <- replaced by updates
   maintenance/           <- build plates, diagnostics, nozzle wear, swaps, flow guard
   profiles/              <- built-in materials
   aliases/               <- opt-in START_PRINT / PAUSE / LOAD_FILAMENT names, slicer G-codes, scaling
-test_files/              <- each Calibrate test as a G-code file (linked to gcodes/JKS_tests)
+test_files/              <- each Calibrate test as a G-code file, and ready-made STLs (linked to gcodes/JKS_tests)
 jks_user/                <- YOURS, never touched
   jks_user_config.cfg
   jks_user_materials.cfg
@@ -205,7 +287,7 @@ python tools/check_jks.py
 python tools/check_engine.py
 ```
 
-`check_engine.py` tests Engine's slicer reader on made-up files.
+`check_engine.py` tests Engine. `check_buttons.py` presses random JKS buttons on made-up printers and looks for anything that fails, moves during a print or heats too far, and then plays whole print files with pauses, runouts and cancels in them. `check_chaos.py` runs Engine against a Moonraker that drops out, goes silent and fills its disk. `check_slicer.py` (the little slicer), `check_mainsail.py`, `check_fluidd.py`, and on Linux `check_rootguide.py` and `check_root.sh` do the same for the other parts. Two more for Linux: `check_install.py` cuts the installers off after every command and fills the disk, and `check_klipper.py /path/to/klipper` runs the macros, the test prints and sliced files inside the real Klipper code, without a printer (it needs a Klipper folder, gcc and Klipper's Python packages).
 
 ## Calibration notes
 

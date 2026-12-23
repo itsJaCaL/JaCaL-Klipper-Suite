@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""JKS root guide for Creality printers and pads: K1 and K2 families, Ender-3 V3 family, Nebula Pad,
+Sonic Pad. Run it on your PC, next to the printer:
+
+    python tools/jks_root.py 192.168.1.50              guide me through it
+    python tools/jks_root.py 192.168.1.50 --check      only look, change nothing
+    python tools/jks_root.py 192.168.1.50 --backup     only save a backup to this PC
+    python tools/jks_root.py 192.168.1.50 --restore jks-root-backups/FILE.tar.gz
+
+Root is a setting on the screen that Creality made. This shows you where it is and what it can cost you,
+then: looks at the printer, saves your config on this PC, sends JKS over and installs it. It asks before
+every change. Run it again any time: it looks at what is there and carries on from that.
+
+Your PC's own ssh asks for the password, once for each step. This tool never sees it.
+It does not flash firmware, does not use exploits and does not edit your printer.cfg.
+
+STATUS: tested on fake printers only, not on a real printer or pad yet.
+"""
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SEND = ('install_root.sh', 'LICENSE', 'README.md', 'CHANGELOG.md', 'jks', 'jks_user', 'test_files', 'engine', 'tools')
+TEXT = ('.sh', '.py', '.cfg', '.md', '.procd', '.service', '.example', '.json', '.gcode', '.css')
+HELPER = 'https://guilouz.github.io/Creality-Helper-Script-Wiki/'
+# name, where the setting is, the way back
+KINDS = [
+    ('K1, K1C, K1 Max, K1 SE', 'Settings > Root account information', 'k1'),
+    ('K2, K2 Plus, K2 Pro', 'Settings > Root account information', 'k2'),
+    ('Ender-3 V3, V3 KE, V3 Plus, or a Nebula Pad', 'Settings > Root account information', 'k1'),
+    ('Sonic Pad', 'Configure > Other settings > Root account', 'sonic'),
+]
+BACK = {
+    'k1': "Switching root on changes nothing by itself. A full factory reset (see 'Reset Factory Settings' and "
+          "'Firmware Recovery' on %s) goes back to stock, also for a printer that no longer starts." % HELPER,
+    'k2': "Switching root on changes nothing by itself. To go back: factory reset on the screen, or put the firmware file "
+          "from Creality's site on a USB stick.",
+    'sonic': "Switching root on changes nothing by itself. To go back to stock, Creality has a guide and the files on "
+             "https://www.creality.com/pages/download-creality-sonic-pad",
+}
+
+
+def say(msg=''):
+    print(('JKS: ' + msg) if msg else '')
+
+
+def ask(question):
+    return input('JKS: ' + question + ' ').strip()
+
+
+def yes(question):
+    return ask(question + ' [y/N]').lower() in ('y', 'yes')
+
+
+class Stop(Exception):
+    pass
+
+
+def port_open(host, port, wait=3):
+    try:
+        with socket.create_connection((host, port), wait):
+            return True
+    except OSError:
+        return False
+
+
+def moonraker(host, port, path):
+    try:
+        with urllib.request.urlopen('http://%s:%s%s' % (host, port, path), timeout=5) as f:
+            return json.loads(f.read().decode('utf-8'))['result']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+class Remote:
+    def __init__(self, host, user, port):
+        self.old_keys = False
+        self.host, self.user, self.port = host, user, port
+
+    def cmd(self, line):
+        ssh = os.environ.get('JKS_SSH')                 # only for the tests
+        base = json.loads(ssh) if ssh else ['ssh', '-p', str(self.port), '-o', 'ConnectTimeout=10']
+        if self.old_keys and not ssh:
+            base += ['-o', 'HostKeyAlgorithms=+ssh-rsa']
+        return base + ['%s@%s' % (self.user, self.host), line]
+
+    def run(self, line, give=None, take=None):
+        """One ssh call. give: bytes to send in. take: an open file for what comes back, or None to get it as text."""
+        with tempfile.TemporaryFile() as f, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            f.write(give or b'')
+            f.seek(0)
+            r = subprocess.run(self.cmd(line), stdin=f, stdout=take or out, stderr=err)
+            out.seek(0)
+            err.seek(0)
+            text, bad = out.read().decode('utf-8', 'replace'), err.read().decode('utf-8', 'replace').strip()
+        if r.returncode == 255 and 'no matching host key type' in bad and not self.old_keys:
+            say('this one only speaks an older kind of ssh key. Using that, for this printer only.')
+            self.old_keys = True
+            if take:
+                take.seek(0)
+                take.truncate()
+            return self.run(line, give, take)
+        if r.returncode == 255:
+            if 'IDENTIFICATION HAS CHANGED' in bad:
+                raise Stop('ssh says this is not the machine it knew at this address. Normal after a factory reset or new firmware. '
+                           'If that is what happened, run:  ssh-keygen -R %s' % self.host)
+            raise Stop('ssh did not get in: %s' % ((bad.splitlines() or ['no reason given'])[-1]))
+        return r.returncode, text, bad
+
+
+def unix(data):
+    return data.replace(b'\r\n', b'\n')
+
+
+def look(remote, conf):
+    """What install_root.sh sees, without putting a file on the printer."""
+    with open(os.path.join(REPO, 'install_root.sh'), 'rb') as f:
+        script = unix(f.read())
+    code, text, bad = remote.run('sh -s -- --facts%s' % (' ' + quote('--config=' + conf) if conf else ''), script)
+    facts = {'klipper': []}
+    for line in text.splitlines():
+        m = re.match(r'JKSFACT (\w+)=(.*)$', line)
+        if m and m.group(1) == 'klipper':
+            facts['klipper'].append(m.group(2))
+        elif m:
+            facts[m.group(1)] = m.group(2)
+    if 'end' not in facts:
+        raise Stop('could not look at the printer: %s' % ((bad or text).strip()[-300:] or 'no answer'))
+    return facts
+
+
+def quote(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def is_printing(host, facts):
+    """True, False, or None when nobody can say."""
+    got = moonraker(host, facts.get('port') or 7125, '/printer/objects/query?print_stats')
+    try:
+        return got['status']['print_stats']['state'] in ('printing', 'paused')
+    except (TypeError, KeyError):
+        return None
+
+
+def not_printing(host, facts):
+    p = is_printing(host, facts)
+    if p:
+        raise Stop('it is printing (or paused). Run this again when the print is done.')
+    if p is None and not yes("I can't see if it is printing. Is it idle?"):
+        raise Stop('nothing was changed.')
+
+
+def guide(host):
+    """ssh is closed: show how to switch root on, and wait for it."""
+    say("ssh is closed on %s, so root is not switched on yet (or this is not the printer's address)." % host)
+    say('Which one is it?')
+    for i, k in enumerate(KINDS, 1):
+        say('  %d. %s' % (i, k[0]))
+    n = ask('Number:')
+    if n not in ('1', '2', '3', '4'):
+        raise Stop('nothing was changed.')
+    name, where, kind = KINDS[int(n) - 1]
+    say()
+    say('Before you do it:')
+    say('  - Root lets you change anything, so it also lets you break it. Creality may refuse warranty for that.')
+    say('  - Anyone on your network who knows the password can get in. The standard passwords are public.')
+    say('  - A factory reset switches root off again and removes what you installed.')
+    say('  - %s' % BACK[kind])
+    say()
+    say('On the screen of your %s:' % name)
+    say('  1. %s' % where)
+    say('  2. Read it, tick the box, wait about 30 seconds, press OK.')
+    say('  3. Write down the user and password it shows.')
+    say('No such menu? Then the firmware is too old. Update it on the screen first, then look again.')
+    while True:
+        if ask("Press Enter when it's done, or type stop:").lower() == 'stop':
+            raise Stop('nothing was changed.')
+        if port_open(host, 22):
+            return
+        say("ssh is still closed. Check the address on the printer's network screen, or restart the printer once.")
+
+
+def report(host, facts):
+    say('looks like:      %s' % facts.get('family', 'unknown'))
+    if facts.get('firmware'):
+        say('firmware:        %s' % facts['firmware'])
+    say('config folder:   %s' % (facts.get('conf') or 'not found'))
+    say('free space:      %s MB' % (facts.get('free') or '?'))
+    say('JKS:             %s' % ('installed' if facts.get('jks') == '1' else 'not installed'))
+    up = moonraker(host, facts.get('port') or 7125, '/server/info')
+    facts['moonraker'] = '1' if up else ''
+    say('Moonraker:       %s' % ('answers on port %s' % facts.get('port') if up else 'does not answer on port %s' % facts.get('port')))
+
+
+def check_ok(facts):
+    if len(facts['klipper']) > 1 and not facts.get('conf'):
+        say('More than one printer runs on it:')
+        for k in facts['klipper']:
+            say('  %s' % k)
+        raise Stop('say which one with --config=FOLDER')
+    if not facts.get('conf'):
+        raise Stop('no Klipper config found. Is Klipper running? Or say where it is with --config=FOLDER')
+    if facts.get('notroot') == '1':
+        raise Stop('Klipper runs as a normal user here, like on a Raspberry Pi. You do not need root: log in as that user '
+                   'and use install.sh (see README, "Install with updates").')
+
+
+def backup(remote, facts, folder):
+    conf = facts['conf']
+    top, name = conf.rsplit('/', 1)
+    names = [name] + (['database'] if name == 'config' and facts.get('database') == '1' else [])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, '%s-%s.tar.gz' % (re.sub(r'[^\w.-]', '_', remote.host), time.strftime('%Y%m%d-%H%M%S')))
+    part = path + '.part'
+    say('saving %s to this PC' % ' and '.join(names))
+    try:
+        with open(part, 'w+b') as f:
+            # tar would save a folder that is a link as just the link, so then it gets what is in the folder
+            _, _, bad = remote.run('cd %s && set -- && for d in %s; do if [ -L "$d" ]; then for f in "$d"/* "$d"/.[!.]*; do '
+                                   'if [ -e "$f" ] || [ -L "$f" ]; then set -- "$@" "$f"; fi; done; else set -- "$@" "$d"; fi; done; tar cf - "$@" | gzip -c'
+                                   % (quote(top or '/'), ' '.join(quote(n) for n in names)), take=f)
+        try:
+            with tarfile.open(part, 'r:gz') as t:
+                have = [m.name for m in t if m.isfile() or m.issym() or m.islnk()]
+        except (tarfile.TarError, OSError, EOFError):
+            raise Stop('the backup came over damaged, so it was thrown away. Nothing was changed. %s' % bad[-200:])
+        got = len([h for h in have if h.startswith(name + '/')])
+        want = int(facts.get('files') or 0)
+        if name + '/printer.cfg' not in have or got < want:
+            raise Stop('the backup is not complete (%d of %d files), so it was thrown away. Nothing was changed. %s' % (got, want, bad[-200:]))
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    say('backup: %s (%d files, checked)' % (path, len(have)))
+    say('It can hold passwords and keys from your config, so keep it to yourself.')
+    return path
+
+
+def restore(remote, facts, path):
+    name = facts['conf'].rsplit('/', 1)[1]
+    try:
+        with tarfile.open(path, 'r:gz') as t:
+            members = t.getmembers()
+    except (tarfile.TarError, OSError, EOFError) as e:
+        raise Stop("can't read %s (%s)" % (path, e))
+    for m in members:
+        parts = m.name.split('/')
+        if (m.name.startswith('/') or '..' in parts or parts[0] not in (name, 'database')
+                or m.islnk() and (not m.linkname.startswith(parts[0] + '/') or '..' in m.linkname.split('/'))):
+            raise Stop('that file is not a backup of this printer (%s in it). Nothing was changed.' % m.name)
+    if not any(m.name == name + '/printer.cfg' for m in members):
+        raise Stop('there is no %s/printer.cfg in that file. Nothing was changed.' % name)
+    if not yes('Put back %d files over what is in %s now?' % (len([m for m in members if m.name.startswith(name + '/') and (m.isfile() or m.issym() or m.islnk())]), facts['conf'])):
+        raise Stop('nothing was changed.')
+    return name
+
+
+def do_restore(remote, facts, path):
+    # only the config: writing into Moonraker's database while it runs breaks it
+    name = facts['conf'].rsplit('/', 1)[1] + '/'
+    buf = io.BytesIO()
+    with tarfile.open(path, 'r:gz') as src, tarfile.open(fileobj=buf, mode='w:gz', format=tarfile.GNU_FORMAT) as t:
+        for m in src:
+            if not m.name.startswith(name):
+                continue
+            inside = src.extractfile(m) if m.isfile() else None
+            m.name = m.name[len(name):]             # unpacked inside the folder, so a folder that is a link stays one
+            if m.islnk():
+                m.linkname = m.linkname[len(name):]
+            m.pax_headers = {}
+            t.addfile(m, inside)
+    code, out, bad = remote.run('cd %s && gzip -dc | tar xf -' % quote(facts['conf']), buf.getvalue())
+    if code:
+        raise Stop('putting it back failed: %s' % (bad or out)[-300:])
+    say('your config is back. Restart Klipper. Files made since the backup are still there.')
+    say("Moonraker's own data (history, UI settings) is in the backup but was not put back.")
+
+
+def bundle():
+    """JKS as a tar, with Linux line ends also when this PC has Windows ones."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz', format=tarfile.USTAR_FORMAT) as t:
+        for top in SEND:
+            full = os.path.join(REPO, top)
+            paths = [full] if os.path.isfile(full) else [os.path.join(d, f) for d, _, fs in os.walk(full) for f in fs]
+            for p in sorted(paths):
+                rel = os.path.relpath(p, REPO).replace(os.sep, '/')
+                if '__pycache__' in rel or rel.startswith('engine/data') or rel == 'engine/jks_engine.cfg':
+                    continue            # this PC's own Engine settings and data stay here
+                with open(p, 'rb') as f:
+                    data = f.read()
+                if rel.endswith(TEXT) or '.' not in os.path.basename(rel):
+                    data = unix(data)
+                info = tarfile.TarInfo(rel)
+                info.size, info.mtime = len(data), int(time.time())
+                info.mode = 0o755 if data[:2] == b'#!' else 0o644
+                t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def home_for(facts):
+    conf = facts['conf']
+    for d in ('/mnt/UDISK', '/usr/data'):
+        if conf.startswith(facts.get('sys', '') + d + '/'):
+            return facts.get('sys', '') + d + '/JaCaL-Klipper-Suite'
+    return conf.rsplit('/', 2)[0] + '/JaCaL-Klipper-Suite'
+
+
+def install(remote, facts):
+    data = bundle()
+    if facts.get('free', '').isdigit() and int(facts['free']) < 50:
+        raise Stop('only %s MB free on the printer. Make room first (old G-code files).' % facts['free'])
+    where = home_for(facts)
+    conf = quote('--config=' + facts['conf'])
+    say('sending JKS to %s (%d KB) and having its installer look around' % (where, len(data) // 1024))
+    code, out, bad = remote.run('d=%s; if [ -d "$d/.git" ]; then echo JKSGIT; exit 0; fi; mkdir -p "$d" && cd "$d" && gzip -dc | tar xf - '
+                                '&& sh ./install_root.sh --check %s' % (quote(where), conf), data)
+    if 'JKSGIT' in out:
+        raise Stop('%s was made with git. Update it there with: git pull --ff-only, then: sh install_root.sh' % where)
+    print(out.rstrip())
+    if code:
+        raise Stop('that did not work, so JKS was not installed. %s' % bad[-300:])
+    if not yes('Install JKS now?'):
+        raise Stop('JKS is on the printer in %s but not installed. Your config was not touched.' % where)
+    code, out, bad = remote.run('cd %s && sh ./install_root.sh %s' % (quote(where), conf))
+    print(out.rstrip())
+    if code:
+        raise Stop('the installer stopped. %s' % bad[-300:])
+
+
+def go(a):
+    say('JKS root guide. Tested on fake printers only so far, so stay with the printer.')
+    if not shutil.which('ssh') and not os.environ.get('JKS_SSH'):
+        raise Stop('this PC has no ssh. Windows: Settings > System > Optional features > OpenSSH Client.')
+    host = a.host or ask("The printer's address (on its network screen, like 192.168.1.50):")
+    if not re.match(r'^[A-Za-z0-9][A-Za-z0-9.:_-]*$', host):
+        raise Stop('that is not an address.')
+    if not port_open(host, a.ssh_port):
+        if a.check or a.backup or a.restore:
+            raise Stop('ssh is closed on %s. Run this without options and it shows how to switch root on.' % host)
+        guide(host)
+    say('ssh is open. Log in with the user "%s" and the password the screen showed. You type it into ssh, once for each step.' % a.user)
+    remote = Remote(host, a.user, a.ssh_port)
+    facts = look(remote, a.config)
+    report(host, facts)
+    check_ok(facts)
+    if a.check:
+        say('only looked, nothing was changed.')
+        return 0
+    if a.restore:
+        restore(remote, facts, a.restore)
+        not_printing(host, facts)
+        backup(remote, facts, a.folder)
+        do_restore(remote, facts, a.restore)
+        return 0
+    if a.backup:
+        backup(remote, facts, a.folder)
+        return 0
+    if not facts['moonraker']:
+        say('Without Moonraker the macros work, but there is no Mainsail or Fluidd, and JKS Engine has nothing to talk to.')
+        say('K1, Ender-3 V3 and Nebula Pad: the Creality Helper Script installs it, %s' % HELPER)
+        if not yes('Go on with JKS anyway?'):
+            raise Stop('nothing was changed. Run this again after installing it, it carries on from there.')
+    not_printing(host, facts)
+    if not yes('Save a backup on this PC, then send JKS over?'):
+        raise Stop('nothing was changed.')
+    path = backup(remote, facts, a.folder)
+    install(remote, facts)
+    say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % (host, path))
+    if facts.get('included') != '1':
+        say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg as shown above, then restart Klipper.')
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('host', nargs='?', default='')
+    ap.add_argument('--check', action='store_true')
+    ap.add_argument('--backup', action='store_true')
+    ap.add_argument('--restore', default='', metavar='FILE')
+    ap.add_argument('--config', default='', help='the folder printer.cfg is in, if it finds the wrong one')
+    ap.add_argument('--user', default='root')
+    ap.add_argument('--ssh-port', type=int, default=22)
+    ap.add_argument('--folder', default='jks-root-backups', help='where backups go on this PC')
+    a = ap.parse_args(argv)
+    try:
+        return go(a)
+    except Stop as e:
+        say('STOPPED - %s' % e)
+    except (KeyboardInterrupt, EOFError):
+        print()
+        say('STOPPED - you ended it.')
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

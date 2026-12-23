@@ -196,9 +196,27 @@ check(not E.code_restart_ok([_S('paused')]), 'updated Engine waits for a paused 
 check(not E.code_restart_ok([_S('standby', tests=['gcode_macro _jks_cal'])]), 'updated Engine waits for a JKS test')
 check(not E.code_restart_ok([_S('standby', busy=True)]), 'updated Engine waits while Klipper is busy')
 
+import tempfile  # noqa: E402
+
+def _half(text):
+    """Is Engine's code whole when the slicer's file looks like this?"""
+    d = tempfile.mkdtemp()
+    f, was = os.path.join(d, 'jks_slicer.py'), E.jks_slicer.__file__
+    if text is not None:
+        with open(f, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+    E.jks_slicer.__file__ = f
+    try:
+        return E.code_whole()
+    finally:
+        E.jks_slicer.__file__ = was
+
+
+check(E.code_whole(), 'Engine may restart into its own code')
+check(_half('x = 1\n') and not _half('def run(stl, gcode,\n') and not _half('') and not _half(None), 'but not into half an update')
+
 # [update_manager jks]: managed_services only what Moonraker allows
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
 _tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jks_update_entry.py')
 
 
@@ -219,6 +237,12 @@ t = _entry('[server]\n', 'jks-engine')
 check('[update_manager jks]' in t and 'managed_services' not in t, 'Engine-only entry: no services: %r' % t)
 t = _entry(old.replace('jks-engine klipper', 'jks-engine'))
 check('managed_services' not in t, 'only jks-engine listed: line removed: %r' % t)
+t = _entry('[update_manager jks]\ntype: git_repo\nmanaged_services:\n  klipper\n  jks-engine\npath: /x\n\n[server]\n', 'klipper')
+check(t == '[update_manager jks]\ntype: git_repo\nmanaged_services: klipper\npath: /x\n\n[server]\n', 'services over several lines: one line, klipper once: %r' % t)
+t = _entry('[update_manager jks]\nmanaged_services: klipper\n  klipper\n', 'klipper')
+check(t == '[update_manager jks]\nmanaged_services: klipper\n', 'an entry an older JKS doubled is put right: %r' % t)
+t = _entry('[update_manager jks]\ntype: git_repo\n\n# my server\n[server]\n', 'klipper')
+check(t == '[update_manager jks]\ntype: git_repo\nmanaged_services: klipper\n\n# my server\n[server]\n', 'services go under the entry, not under the next note: %r' % t)
 
 # a cleared spool: said without an MMU, quiet when Happy Hare clears it on unload
 import asyncio  # noqa: E402
@@ -569,6 +593,55 @@ check(E.shaper_summary({})['title'] == 'Input shaper: no result', 'no result')
 check(E.shaper_fits(['// Recommended shaper_type_x = mzv, shaper_freq_x = 30.0 Hz'])['x']['pick'] == 'mzv', 'pick without fit lines')
 check('Under 30 Hz' in E.shaper_summary(E.shaper_fits(['// Recommended shaper_type_y = mzv, shaper_freq_y = 24.0 Hz']))['msg'], 'low frequency noted')
 check('shaper' in E.FEATURES, 'shaper feature listed')
+
+# is the accelerometer itself fine, before the shaper (0.6.3)
+QUIET = '// Axes noise for xy-axis accelerometer: 57.200000 (x), 45.300000 (y), 40.100000 (z)'
+UPRIGHT = '// accelerometer values (x, y, z): 470.719200, 941.438400, 9728.196800'
+check(E.accel_health([UPRIGHT, QUIET]) == ('', ''), 'healthy sensor says nothing')
+check(E.accel_health(['// accelerometer values (x, y, z): 35.0, -9700.0, 120.0']) == ('', ''), 'mounted on its side is fine')
+check('reads 0 mm/s2' in E.accel_health(['// accelerometer values (x, y, z): 0.000000, 0.000000, 0.000000'])[0], 'dead sensor stops it')
+check('reads 19612' in E.accel_health(['// accelerometer values (x, y, z): 0.0, 0.0, 19612.0'])[0], 'wrong chip type (double gravity) stops it')
+noisy = E.accel_health([UPRIGHT, QUIET.replace('45.3', '378.3')])
+check(noisy[0] == '' and '(378, under 100 is good)' in noisy[1], 'noise is a note, not a stop: %r' % (noisy,))
+check(E.accel_health([]) == ('', ''), 'nothing read, nothing said')
+check(E.accel_query({'accel_chip': 'adxl345'}) == ['ACCELEROMETER_QUERY'], 'one chip')
+check(E.accel_query({'accel_chip_x': 'adxl345 hotend', 'accel_chip_y': 'lis2dw bed'}) ==
+      ['ACCELEROMETER_QUERY CHIP=hotend', 'ACCELEROMETER_QUERY CHIP=bed'], 'a chip per axis')
+check(E.accel_query({'accel_chip': 'cartographer'}) == [] and E.accel_query({}) == [], "a probe's own chip is not queried")
+
+
+def shaper_session(replies):
+    """shaper_run with a stand-in printer. replies: {command: console lines, or None for refused} -> (commands sent, result)."""
+    sent, done = [], []
+
+    class S:
+        name, sync_lines = 't', None
+
+        async def query(self, what):
+            return {'configfile': {'settings': {'printer': {'max_accel': 3000}, 'resonance_tester': {'accel_chip': 'adxl345'}}}}
+
+        async def gcode(self, cmd, timeout=60):
+            sent.append(cmd)
+            self.sync_lines += replies.get(cmd) or []
+            return replies.get(cmd) is not None
+
+        async def shaper_done(self, title, msg, extra=''):
+            done.append((title, msg, extra))
+    s = S()
+    asyncio.run(E.PrinterSession.shaper_run(s))
+    check(s.sync_lines is None, 'shaper: stops listening to the console')
+    return sent, done
+
+
+GOOD = {'ACCELEROMETER_QUERY': [UPRIGHT], 'MEASURE_AXES_NOISE': [QUIET], 'SHAPER_CALIBRATE': SHP}
+sent, done = shaper_session(GOOD)
+check(sent[-1] == 'SHAPER_CALIBRATE' and len(done) == 1 and done[0][1].startswith('X rings') and 'ACCEL=5000' in done[0][2], 'healthy run: %r' % (done,))
+sent, done = shaper_session(dict(GOOD, ACCELEROMETER_QUERY=['// accelerometer values (x, y, z): 0.0, 0.0, 0.0']))
+check('SHAPER_CALIBRATE' not in sent and done[0][0] == 'Input shaper not started', 'dead sensor: the printer is not shaken')
+sent, done = shaper_session(dict(GOOD, MEASURE_AXES_NOISE=[QUIET.replace('45.3', '378.3')]))
+check('was noisy standing still' in done[0][1] and 'X rings' in done[0][1], 'noisy: still runs, with a note')
+sent, done = shaper_session({'SHAPER_CALIBRATE': SHP})
+check(done[0][1].startswith('X rings'), 'both checks refused: carries on as before')
 check(E.cfg_pairs({'opt': 'position_max', 'val': '385'}) == {'position_max': '385'}, 'cfg one setting')
 check(E.cfg_pairs({'set': 'position_endstop:-21.0,position_min:-21.0,position_max:388.0'}) == {'position_endstop': '-21.0', 'position_min': '-21.0', 'position_max': '388.0'}, 'cfg several settings')
 for bad in ({'set': 'position_max:1;rm'}, {'set': 'a:1,b:2,c:3,d:4,e:5'}, {'opt': 'x y', 'val': '1'}, {'set': 'position_max'}, {'opt': 'position_max', 'val': '1.2.3'}):
@@ -761,9 +834,284 @@ for s in said:
         except Exception as e:
             check(False, 'Engine sends a SAVE_VARIABLE Klipper would crash on: %s (%r)' % (mo.group(1), e))
 ps, disk, said, calls = asyncio.run(cfg_flow('error'))
-check(disk['printer.cfg'] == CFG and calls.count('machine.services.restart') == 2 and any('put the old printer.cfg back' in s for s in said),
+check(disk['printer.cfg'] == CFG and calls.count('machine.services.restart') == 2 and any('would not start with the change, so the old printer.cfg is back' in s for s in said),
       'Klipper would not start: old file back: %r' % said)
 E.asyncio.sleep = real_sleep
+
+# ---- printer.cfg changes that go wrong half way: always said, and the old file back
+async def cfg_fault(fail=None, cfg=CFG, state='', extra=None):
+    ps = E.PrinterSession('t/1', 'nowhere')
+    ps.has_hello, ps.state, ps.print_state = True, 'ready', state
+    disk = {'printer.cfg': cfg}
+    disk.update(extra or {})
+    said, writes, restarts = [], [], []
+
+    async def call(method, params=None, timeout=30):
+        if method == 'machine.services.restart':
+            restarts.append(1)
+            if fail == 'restart':
+                raise E.WsClosed()
+        if method == 'printer.info':
+            if fail == 'info':
+                raise RuntimeError('no answer')
+            return {'config_file': 'printer.cfg', 'state': 'ready'}
+        if method == 'server.files.list':
+            return [{'path': p} for p in disk]
+        if method == 'printer.gcode.script':
+            said.append(params['script'])
+        return 'ok'
+
+    async def read(p):
+        return disk.get(p)
+
+    async def write(p, t):
+        writes.append(p)
+        if fail == 'backup' and p.endswith('.bak'):
+            disk[p] = t[:20]
+        elif fail == 'upload' and p == 'printer.cfg' and writes.count(p) == 1:
+            disk[p] = t[:50]                 # cut short, then the connection drops
+            raise OSError('connection reset')
+        elif fail == 'short' and p == 'printer.cfg' and writes.count(p) == 1:
+            disk[p] = t[:50]
+        elif fail == 'dead' and p == 'printer.cfg':
+            disk[p] = t[:50]
+            raise OSError('connection reset')
+        else:
+            disk[p] = t
+    ps.call, ps.cfg_read, ps.cfg_write = call, read, write
+    E.asyncio.sleep = fast_sleep
+    try:
+        r = await ps.set_printer_cfg('printer', {'max_velocity': 445, 'max_accel': 5700}, 'test')
+    finally:
+        E.asyncio.sleep = real_sleep
+    return r, disk, ' '.join(said), len(restarts)
+
+
+for why, words, restarted in (('upload', 'the new file did not save properly, so the old printer.cfg is back', 0),
+                              ('short', 'the new file did not save properly, so the old printer.cfg is back', 0),
+                              ('backup', 'the backup copy could not be saved', 0),
+                              ('restart', 'could not be restarted with the change, so the old printer.cfg is back', 1),
+                              ('info', 'Engine hit a problem (no answer)', 0)):
+    r, disk, said, n = asyncio.run(cfg_fault(why))
+    check(r is not True and disk['printer.cfg'] == CFG and words in said and n == restarted, 'cfg %s failed: %r restarts %d said %r' % (why, r, n, said))
+r, disk, said, n = asyncio.run(cfg_fault('dead'))
+check('could not put the old printer.cfg back' in said and '.bak over it' in said and n == 0, 'cfg could not be put back: %r' % said)
+r, disk, said, n = asyncio.run(cfg_fault(state='printing'))
+check(disk == {'printer.cfg': CFG} and 'busy' in said and n == 0, 'no printer.cfg change during a print: %r' % said)
+r, disk, said, n = asyncio.run(cfg_fault(cfg='[include b.cfg]\n' + CFG, extra={'b.cfg': '[printer]\nmax_accel: 1\n'}))
+check(len(disk) == 2 and 'could not tell which one' in said and n == 0, 'section in two files: %r' % said)
+t, ch = E.edit_section('[printer]\nMax_Accel: 3000\n', 'printer', {'max_accel': 5700}, 'JKS test')
+check(ch == [('max_accel', '3000', 5700)] and len(re.findall(r'(?im)^max_accel', t)) == 1, 'an option written with capitals: %r' % t)
+sc = '[printer]\nx: 1\n\n#*# <---------------------- SAVE_CONFIG ---------------------->\n#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.\n#*#\n#*# [extruder]\n#*# control = pid\n'
+for lead in ('', '#*# =====\n'):
+    src = sc.replace('#*# <', lead + '#*# <', 1)
+    t = E.add_section(src, '[motors_sync]\naxes: x,y\n', 'added by JKS')
+    check(t.endswith(src[src.index('#*#'):]) and 0 < t.index('[motors_sync]') < t.index('#*#'), 'SAVE_CONFIG block stays whole and last: %r' % t)
+
+
+async def busy_measure():
+    ps = E.PrinterSession('t/1', 'nowhere')
+    ps.has_hello, ps.state, ps.print_state = True, 'ready', 'printing'
+    said, ran = [], []
+
+    async def gcode(script, timeout=60):
+        said.append(script)
+        return True
+
+    async def measure(ax, pt):
+        ran.append(ax)
+    ps.gcode, ps.measure_axis = gcode, measure
+    await ps.do_remote({'action': 'measure_axis', 'args': {'axis': 'x', 'point': 'far'}})
+    await asyncio.sleep(0)
+    return ran, ' '.join(said)
+
+
+r = asyncio.run(busy_measure())
+check(r[0] == [] and 'busy' in r[1], 'nothing is measured during a print: %r' % (r,))
+
+
+# ---- a fake Moonraker on this computer: ping, a dropped connection, and coming back
+async def fake_moonraker():
+    import base64
+    import hashlib
+    import json
+    import struct
+    log = {'conns': 0, 'pong': [], 'idents': 0}
+    writers = []
+
+    async def frame(r):
+        b1, b2 = await r.readexactly(2)
+        n = b2 & 0x7F
+        if n == 126:
+            n = struct.unpack('!H', await r.readexactly(2))[0]
+        mask = await r.readexactly(4)
+        return b1 & 0x0F, bytes(b ^ mask[i % 4] for i, b in enumerate(await r.readexactly(n)))
+
+    def send(w, op, data):
+        w.write(bytes([0x80 | op]) + (bytes([len(data)]) if len(data) < 126 else bytes([126]) + struct.pack('!H', len(data))) + data)
+
+    async def serve(r, w):
+        log['conns'] += 1
+        writers.append(w)
+        try:
+            head = (await r.readuntil(b'\r\n\r\n')).decode()
+            key = re.search(r'(?i)sec-websocket-key: (\S+)', head).group(1)
+            acc = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+            w.write(('HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: %s\r\n\r\n' % acc).encode())
+            send(w, 0x9, b'hello?')
+            while True:
+                op, data = await frame(r)
+                if op == 0xA:
+                    log['pong'].append(data)
+                elif op == 0x1:
+                    m = json.loads(data)
+                    if m['method'] == 'never.answers':
+                        continue
+                    log['idents'] += m['method'] == 'server.connection.identify'
+                    res = {'klippy_state': 'ready'} if m['method'] == 'server.info' else {}
+                    send(w, 0x1, json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': res}).encode())
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+
+    async def until(what, secs=10):
+        for _ in range(int(secs * 50)):
+            if what():
+                return True
+            await asyncio.sleep(0.02)
+        return False
+    srv = await asyncio.start_server(serve, '127.0.0.1', 0)
+    ps = E.PrinterSession('t/ws', '127.0.0.1', srv.sockets[0].getsockname()[1])
+    readies = []
+
+    async def on_ready():
+        readies.append(1)
+    ps.on_ready = on_ready
+    main = asyncio.ensure_future(ps.run())
+    out = {'up': await until(lambda: readies), 'pong': await until(lambda: log['pong'] == [b'hello?'])}
+    ps.speed_task = asyncio.ensure_future(asyncio.sleep(60))
+    waiting = asyncio.ensure_future(ps.call('never.answers', timeout=60))
+    await asyncio.sleep(0.05)
+    writers[0].close()                       # Moonraker goes away
+    out['task_stopped'] = await until(lambda: ps.speed_task.cancelled(), 5)
+    out['call_ended'] = await until(lambda: waiting.done(), 1) and isinstance(waiting.exception(), E.WsClosed)
+    out['state_forgotten'] = ps.state == ''
+    out['back'] = await until(lambda: log['conns'] == 2 and len(readies) == 2, 8)
+    task = ps.speed_task = asyncio.ensure_future(asyncio.sleep(60))
+
+    async def crash(*a):
+        pass
+    ps.on_crash = crash
+    await ps.on_state('shutdown', '')
+    await asyncio.sleep(0)
+    out['shutdown_stops_test'] = task.cancelled()
+    for x in (main, waiting, task):
+        x.cancel()
+    for w in writers:
+        w.close()
+    srv.close()
+    return out
+
+r = asyncio.run(fake_moonraker())
+for what, ok in r.items():
+    check(ok, 'fake Moonraker: %s (%r)' % (what, r))
+
+# the calibration history and the JKS page (0.6.4)
+P = E.jks_page
+check(P.split_var('jks_cal_petg_cf_retract_speed') == ('PETG-CF', 'retract_speed'), 'material with a dash')
+check(P.split_var('jks_cal_pla_bridge_flow') == ('PLA', 'bridge_flow'), 'longest key wins')
+check(P.split_var('jks_cal_pla_pa') == ('PLA', 'pa') and P.split_var('jks_cal_done') is None
+      and P.split_var('jks_cal_pending') is None and P.split_var('jks_scv') is None and P.split_var('jks_cal_pa') is None, 'what is a result')
+check(P.shown('flow', 0.9) == '90 %' and P.shown('pa', 0.045) == '0.045' and P.shown('temp', 215.0) == '215 \u00b0C', 'values as people read them')
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'jks', 'core', 'engine_bridge.cfg'), encoding='utf-8') as fh:
+    macro_keys = re.findall(r"'(\w+)'", re.search(r"set keys = \[(.*?)\]", fh.read()).group(1))
+check(sorted(macro_keys) == sorted(P.KEYS), 'the page knows every key the macros save: %r' % (set(macro_keys) ^ set(P.KEYS)))
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'jks', 'calibrations', 'cal_wizard.cfg'), encoding='utf-8') as fh:
+    menu = re.search(r"set info = \{(.*?)\n    \} %\}", fh.read(), re.S).group(1)
+menu_steps = re.findall(r"^\s*'(\w+)': \['([^']*)'", menu, re.M)
+check([k for k, _ in menu_steps] == [k for k, _ in P.STEPS], 'same steps in the same order as JKS_CALIBRATE')
+check(all(P_l[1].split(' (')[0] == m_l[1].split(' (')[0] for P_l, m_l in zip(P.STEPS, menu_steps)), 'same step names: %r' % (menu_steps,))
+
+
+async def page_flow():
+    import tempfile
+    out = {}
+    with tempfile.TemporaryDirectory() as d:
+        VARS = {'jks_material': 'PETG', 'jks_cal_pla_flow': 0.9, 'jks_cal_petg_pa': 0.045, 'jks_cal_done': ['hardware', 'pid', 'pa'],
+                'jks_dry_done': ['PETG'], 'jks_cal_pending': {}, 'jks_speed_use': {'v': 400, 'a': 9000}, 'jks_nozzle': 0.4,
+                'jks_nozzle_type': 'hardened_steel', 'jks_shaper_auto': {'x': 'mzv 52.4', 'y': 'ei 40.2', 'accel': 7100}}
+        s = E.PrinterSession('chris', 'localhost', data_dir=d)
+        s.state, s.cal_macro = 'ready', 'gcode_macro _JKS_CAL'
+
+        async def query(objs):
+            return {'save_variables': {'variables': VARS}, 'gcode_macro _JKS_CAL':
+                    {'machine': ['hardware', 'pid', 'extruder', 'level'], 'names': {'pa': 'pressure advance'}}}
+        s.query = query
+        await s.on_macro_status({'save_variables': {'variables': dict(VARS)}})
+        out['old results are marked as undated'] = [r.get('first') for r in P.read_history(s.cal_path())] == [True, True]
+        VARS['jks_cal_pla_flow'] = 0.92
+        await s.on_macro_status({'save_variables': {'variables': dict(VARS)}})
+        await s.on_macro_status({'save_variables': {'variables': dict(VARS)}})
+        out['one change, one line'] = len(P.read_history(s.cal_path())) == 3
+        VARS['jks_cal_pla_temp'] = 215.0           # saved while Engine was off
+        s2 = E.PrinterSession('chris', 'localhost', data_dir=d)
+        await s2.on_macro_status({'save_variables': {'variables': dict(VARS)}})
+        h = P.read_history(s.cal_path())
+        out['a change while Engine was off is found'] = len(h) == 4 and h[-1]['var'] == 'jks_cal_pla_temp' and 'first' not in h[-1]
+        with open(s.cal_path(), 'a', encoding='utf-8') as fh:
+            fh.write('{"t": 1, "var": "jks_cal_p')
+        out['a half written line is skipped'] = len(P.read_history(s.cal_path())) == 4
+        m = await s.page_model()
+        steps = {x['key']: x for x in m['steps']}
+        out['next step'] = m['next'] == '3. Extruder' and steps['extruder']['next'] and steps['pid']['done']
+        out['a step this printer lacks'] = not steps['skew']['here'] and steps['dry']['done'] and not steps['dry']['next']
+        out['materials'] = [x['name'] for x in m['materials']] == ['PETG', 'PLA'] and m['materials'][0]['loaded']
+        out['value and date'] = m['materials'][1]['values']['flow']['text'] == '92 %' and m['materials'][1]['values']['flow']['since'] > 0
+        out['no made up date'] = m['materials'][0]['values']['pa']['since'] is None
+        out['newest first'] = m['history'][0]['what'] == 'Nozzle temperature' and m['history'][1]['old'] == '90 %'
+        out['this printer'] = m['printer'][0][1] == '400 mm/s, 9000 mm/s\u00b2' and ['Nozzle', '0.4 mm hardened steel'] in m['printer']
+        VARS['jks_cal_pending'] = {'test': 'pa'}
+        out['pending result'] = (await s.page_model())['pending'] == 'pressure advance'
+        s.state = 'shutdown'
+        m = await s.page_model()
+        out['Klipper down: the last known results'] = m['state'] == 'shutdown' and m['jks'] and len(m['materials']) == 2
+        s3 = E.PrinterSession('new one', 'localhost', data_dir=d)
+        m = await s3.page_model()
+        out['nothing known yet'] = not m['jks'] and m['materials'] == [] and m['history'] == [] and m['next'] == ''
+
+        srv = await P.serve([s, s3], 0, lambda *a: None, '127.0.0.1')
+        port = srv.sockets[0].getsockname()[1]
+
+        async def get(line, raw=None):
+            r, w = await asyncio.open_connection('127.0.0.1', port)
+            w.write(raw or (line + ' HTTP/1.1\r\nHost: x\r\n\r\n').encode())
+            data = (await asyncio.wait_for(r.read(), 5)).decode('utf-8')
+            w.close()
+            return data.partition('\r\n\r\n')[::2]
+        head, body = await get('GET /')
+        out['the page'] = '200 OK' in head and body.startswith('<!DOCTYPE html>') and "connect-src 'self'" in head and 'Allow-Origin' not in head
+        out['length is right'] = int(re.search(r'Content-Length: (\d+)', head).group(1)) == len(body.encode())
+        out['the data'] = json.loads((await get('GET /data/chris.json'))[1])['name'] == 'chris'
+        out['a name with a space'] = json.loads((await get('GET /data/new%20one.json'))[1])['name'] == 'new one' and '200' in (await get('GET /new%20one'))[0]
+        out['the list'] = json.loads((await get('GET /printers.json'))[1]) == {'jks_page': 1, 'printers': ['chris', 'new one']}
+        out['HEAD has no body'] = (await get('HEAD /'))[1] == ''
+        out['nothing can be sent'] = all(['405' in (await get(x + ' /data/chris.json'))[0] for x in ('POST', 'DELETE', 'PUT')])
+        out['no files'] = all(['404' in (await get('GET ' + x))[0] for x in ('/../jks_engine.cfg', '/data/..%2fx.json', '/data/nobody.json', '/jks_engine.cfg')])
+        out['rubbish is dropped'] = (await get('', b'\x00' * 20000 + b'\r\n\r\n'))[0] == '' and '200' in (await get('GET /'))[0]
+        said = []
+        out['port taken: says so'] = await P.serve([s], port, lambda n, t: said.append(t), '127.0.0.1') is None and 'page_port' in said[0]
+        srv.close()
+        cfg = os.path.join(d, 'e.cfg')
+        ports = []
+        for text in ('[engine]\npage_port: 7130\n', '[engine]\nbeat_seconds: 0\n', '', '[engine]\npage_port: yes\n', '[engine]\npage_port: 99999\n'):
+            with open(cfg, 'w', encoding='utf-8') as fh:
+                fh.write(text)
+            ports.append(E.page_port(cfg))
+        out['page_port'] = ports == [7130, 0, 0, 0, 0]
+    return out
+
+r = asyncio.run(page_flow())
+for what, ok in r.items():
+    check(ok, 'JKS page: %s' % what)
 
 # chart and infill test
 f, r = speed('cartesian', {'x': 480, 'y': 400}, {'x': 6000, 'y': 4000}, top=2.0, var={'mode': 'chart'})
@@ -914,6 +1262,308 @@ check(len(filament_alarm('PETG', filament_type='PLA')) == 1, 'single filament fi
 check(filament_alarm('PLA', filament_type=ORCA12, referenced_tools=[0, 1]) == [], 'one of the used filaments is fine')
 check(filament_alarm('PLA', filament_type='Woodfill') == [], 'unknown type says nothing')
 check(filament_alarm('PLA', mmu=True, filament_type=ORCA12, referenced_tools=[1]) == [], 'MMU: left to the gate check')
+
+# the little slicer: settings from what the printer knows
+import re                                               # noqa: E402
+DB = {'PLA': {'nozzle': 210, 'bed': 60, 'chamber': 0, 'fan_min': 100, 'fan_max': 100, 'flow': 15},
+      'PETG': {'nozzle': 240, 'bed': 80, 'chamber': 0, 'fan_min': 30, 'fan_max': 60, 'flow': 12},
+      'PETG-CF': {'nozzle': 250, 'bed': 80, 'chamber': 0, 'fan_min': 30, 'fan_max': 60, 'flow': 10}}
+CFG1 = {'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75, 'max_temp': 300}, 'printer': {'kinematics': 'corexy'},
+        'bed_mesh': {'mesh_min': (30, 20), 'mesh_max': (200, 210)}}
+TH = {'toolhead': {'axis_minimum': [-5, -8, -2, 0], 'axis_maximum': [235, 240, 270, 0], 'max_accel': 5000}}
+SV = {'jks_material': 'PETG', 'jks_cal_petg_temp': 245, 'jks_cal_petg_max_flow': 14.5, 'jks_cal_petg_retract': 0.6, 'jks_cal_pla_temp': 215,
+      'jks_cal_petg_cf_temp': 255, 'jks_nozzle': 0.6, 'jks_nozzle_type': 'hardened_steel', 'jks_cal_petg_min_layer_time': 7}
+c, why = E.slice_cfg('part.stl', CFG1, SV, TH, DB)
+check(c and (c['material'], c['nozzle_temp'], c['bed_temp'], c['max_flow'], c['retract'], c['nozzle'], c['min_layer_time'])
+      == ('PETG', 245, 80, 14.5, 0.6, 0.6, 7), 'saved values are used: %r %r' % (c, why))
+check(c['bed'] == [15, 5, 215, 225] and c['height'] == 270 and not c['round'], 'the bed is where the mesh is, not where the nozzle reaches: %r' % (c['bed'],))
+check('chamber' in c and c['chamber'] == 0 and 'tool' not in c, 'no chamber heater, no MMU')
+c, why = E.slice_cfg('box_PLA_v2.stl', CFG1, SV, TH, DB)
+check(c is None and why.materials == ('PETG', 'PLA') and 'says PLA, but PETG is loaded' in why, 'name and loaded material differ: you pick: %r' % why)
+check(E.slice_cfg('box_PLA_v2.stl', CFG1, SV, TH, DB, 'PETG')[0]['material'] == 'PETG', 'picked: the loaded one')
+check(E.slice_cfg('box_PETG.stl', CFG1, SV, TH, DB)[0]['material'] == 'PETG', 'same as loaded: no question')
+check(E.slice_cfg('box_PLA.stl', CFG1, {}, TH, DB)[0]['material'] == 'PLA', 'nothing loaded: the name counts')
+c, why = E.slice_cfg('box_PLA_v2.stl', CFG1, SV, TH, DB, 'PLA')
+check(c['material'] == 'PLA' and c['nozzle_temp'] == 215 and c['max_flow'] == 10, 'material from the file name, careful flow without a test: %r' % c)
+check(E.slice_cfg('box_petg-cf.stl', CFG1, dict(SV, jks_material='PETG-CF'), TH, DB)[0]['nozzle_temp'] == 255, 'PETG-CF is not PETG')
+check(E.slice_cfg('display.stl', CFG1, SV, TH, DB)[0]['material'] == 'PETG', 'PLA inside a word is no material')
+check(c['supports'] and not E.slice_cfg('hook_nosupport.stl', CFG1, SV, TH, DB)[0]['supports'], 'nosupport in the file name')
+check('does not know what is loaded' in E.slice_cfg('part.stl', CFG1, {}, TH, DB)[1], 'nothing loaded: asks')
+check('no settings for' in E.slice_cfg('part.stl', CFG1, {'jks_material': 'WOOD'}, TH, DB)[1], 'unknown material')
+check('stops at' in E.slice_cfg('part.stl', dict(CFG1, extruder={'max_temp': 240}), SV, TH, DB)[1], 'hotter than the hotend')
+c = E.slice_cfg('p.stl', dict(CFG1, printer={'kinematics': 'delta', 'print_radius': 100}), SV, TH, DB)[0]
+check(c['round'] and c['bed'] == [-100, -100, 100, 100], 'round bed')
+MM = dict(TH, mmu={'tool': 1, 'gate_status': [1, 1, 1], 'gate_material': ['PLA', 'PETG', 'ABS'], 'ttg_map': [0, 1, 2]})
+c = E.slice_cfg('p.stl', CFG1, dict(SV, jks_material='PLA'), MM, DB)[0]
+check(c['tool'] == 1 and c['material'] == 'PETG', 'MMU: the selected tool and what its gate holds')
+check(E.slice_cfg('p_T0.stl', CFG1, SV, MM, DB)[0]['material'] == 'PLA', 'MMU: tool from the file name')
+why = E.slice_cfg('p_PLA.stl', CFG1, SV, MM, DB)[1]
+check('holds PETG' in why and why.materials == ('PETG',), 'MMU: name and gate disagree: only what is in the gate')
+check(E.slice_cfg('p_PLA.stl', CFG1, SV, MM, DB, 'PETG')[0]['material'] == 'PETG', 'MMU: picked what the gate holds')
+check(E.slice_cfg('p_PETG.stl', CFG1, dict(SV, jks_material='PLA'), MM, DB)[0]['material'] == 'PETG', 'MMU: the gate counts, not the saved material')
+MM['mmu']['tool'] = -1
+check('Select a tool' in E.slice_cfg('p.stl', CFG1, SV, MM, DB)[1], 'MMU: no tool, no guess')
+check('Select a tool' in E.slice_cfg('p_T9.stl', CFG1, SV, MM, DB)[1], 'MMU: a tool that is not there')
+names = ['part.stl', 'my part.stl', 'my_part.stl', 'old/my part.stl', 'old/part.stl', 'part.STL', '\u00e9.stl', '\u4e2d\u6587.stl', '\u0414\u0435.stl',
+         '";M112.stl', 'a' * 70 + '.stl', 'a' * 71 + '.stl', '\udce9.stl']
+got = [E.slice_name(n) for n in names] + [E.slice_name('part.stl', 'config')]
+check(got[0] == 'part_jks.gcode' and got[2] == 'my_part_jks.gcode', 'a plain name stays plain: %r' % got)
+check(len(set(got)) == len(got), 'two STLs never share a G-code file: %r' % got)
+check(all(re.match(r'[A-Za-z0-9._-]+_jks\.gcode$', g) for g in got), 'safe file names: %r' % got)
+check(E.slice_name('my part.stl') == got[1], 'the same STL keeps its G-code name')
+
+
+# values someone broke by hand: a sane number, or a reason. Never an exception
+for bad in (-5, 0, 'x', float('nan'), 1e9, None, [], {}):
+    c, why = E.slice_cfg('a.stl', dict(CFG1, extruder={'nozzle_diameter': bad, 'filament_diameter': bad, 'max_temp': 300}),
+                         dict(SV, jks_nozzle=bad, jks_cal_petg_temp=bad, jks_cal_petg_max_flow=bad, jks_cal_petg_retract=bad,
+                              jks_cal_petg_retract_speed=bad, jks_cal_petg_bridge_speed=bad, jks_cal_petg_bridge_flow=bad),
+                         {'toolhead': dict(TH['toolhead'], max_accel=bad)}, DB)
+    check(c and c['nozzle'] == 0.4 and c['nozzle_temp'] == 240 and 1 < c['max_flow'] <= 10 and c['filament'] == 1.75 and c['accel'] == 3000
+          and 'retract_speed' not in c and 'bridge_speed' not in c and 'bridge_flow' not in c, 'broken saved values %r: %r %r' % (bad, c, why))
+    c, why = E.slice_cfg('a.stl', CFG1, {'jks_material': 'ODD'}, TH, {'ODD': dict.fromkeys(('nozzle', 'bed', 'flow', 'fan_min', 'fan_max'), bad)})
+    check(c and c['nozzle_temp'] == 210 and c['bed_temp'] == 0 and 0 <= c['fan_min'] <= 100, 'broken material %r: %r' % (bad, c))
+check('no settings' in E.slice_cfg('a.stl', CFG1, {'jks_material': 'ODD'}, TH, {'ODD': 210})[1], 'a material that is just a number')
+check(E.clean('a\rG28\x01 b\x7f\nc') == 'a G28  b c', 'no control characters in a popup: %r' % E.clean('a\rG28\x01 b\x7f\nc'))
+
+
+c = E.slice_sets({'nozzle': 0.4, 'supports': False}, {'strength': 'strong', 'layers': 'thick', 'brim': 'off', 'supports': 'automatic'})
+check(c == {'nozzle': 0.4, 'supports': False, 'walls': 4, 'infill': 0.34, 'layer': 0.26, 'brim': 0}, 'settings to slicer values, nosupport in the name stays: %r' % c)
+check(E.slice_sets({'nozzle': 0.2}, {'layers': 'fine'})['layer'] == 0.08 and E.slice_sets({'nozzle': 0.4}, {}) == {'nozzle': 0.4}, 'no layers thinner than 0.08')
+
+
+def cube_stl(size, holes=False):
+    import struct
+    v = [(x, y, z) for z in (0, size) for y in (0, size) for x in (0, size)]
+    f = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
+    f = f[2:-1] if holes else f
+    return b'\0' * 80 + struct.pack('<I', len(f)) + b''.join(struct.pack('<12fH', 0, 0, 0, *v[a], *v[b], *v[c], 0) for a, b, c in f)
+
+
+def slice_run(data, busy_for=0, notify=('gcodes', 'cube.stl'), slow=False, off=False, status=200, file=None, last='standby'):
+    """A dropped STL, all the way to the popup, with the real slicer. Returns what was said, sent and uploaded."""
+    async def go():
+        s = E.PrinterSession('t/1', 'nowhere')
+        s.has_hello, s.state, s.data_dir, s.slicing = True, 'ready', tempfile.mkdtemp(), not off
+        said, sent, up, runs = [], [], {}, []
+
+        async def call(method, params=None, timeout=30):
+            if method == 'printer.objects.list':
+                return {'objects': ['gcode_macro _JKS_MATERIALS', 'save_variables', 'toolhead', 'print_stats']}
+            if method == 'server.files.get_directory':
+                return {'files': [{'filename': 'old.stl', 'modified': 1}, {'filename': 'new.STL', 'modified': 2}, {'filename': 'x.gcode', 'modified': 3}]}
+            return {'status': dict(TH, print_stats={'state': last}, configfile={'settings': CFG1}, save_variables={'variables': SV}, **{'gcode_macro _JKS_MATERIALS': {'db': DB}})}
+
+        async def say(m):
+            said.append(m)
+
+        async def gcode(m, timeout=60):
+            sent.append(m)
+            return True
+
+        def fetch(path, most):
+            runs.append(path)
+            if status != 200:
+                raise OSError('HTTP Error %d' % status)
+            if slow and len(runs) == 1:
+                s.print_state = 'printing'          # a print starts while it is being sliced
+                asyncio.get_event_loop_policy()
+                loop.call_soon_threadsafe(loop.call_later, 3, lambda: setattr(s, 'print_state', 'standby'))
+            return data
+        loop = asyncio.get_event_loop()
+        s.call, s.say, s.gcode, s._http_bytes = call, say, gcode, fetch
+        s._http_upload = lambda p, t, root='config': up.update({(root, p): t})
+        E.SLICE_WAIT = 0.05
+        if busy_for:
+            s.print_state = 'printing'
+            loop.call_later(busy_for, lambda: setattr(s, 'print_state', 'standby'))
+        if notify:
+            await s.on_notify('notify_filelist_changed', [{'action': 'create_file', 'item': {'root': notify[0], 'path': notify[1]}}])
+        else:
+            await s.do_remote({'action': 'slice', 'args': {'file': file} if file else {}})
+        if s.slice_task:
+            await asyncio.wait_for(s.slice_task, 40)
+        left = os.path.join(s.data_dir, 'slicer')
+        return said, sent, up, runs, os.listdir(left) if os.path.isdir(left) else []
+    return asyncio.run(go())
+
+
+def flat_stl(tris):
+    import struct
+    return b'\0' * 80 + struct.pack('<I', len(tris)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *c, 0) for a, b, c in tris)
+
+
+async def turned():
+    """An L upside down: supports, buttons to turn it, and a button press slices it lying well."""
+    p, n = [(0, 0), (40, 0), (40, 4), (4, 4), (4, 20), (0, 20)], 6
+    t = []
+    for i in range(n):
+        a, b = p[i], p[(i + 1) % n]
+        t += [((*a, 0), (*b, 0), (*b, 30)), ((*a, 0), (*b, 30), (*a, 30))]
+        if 0 < i < n - 1:
+            t += [((*p[0], 30), (*a, 30), (*b, 30)), ((*p[0], 0), (*b, 0), (*a, 0))]
+    data = flat_stl(E.jks_slicer.lay_down(t, (0.0, 1.0, 0.0)))
+    s = E.PrinterSession('t/1', 'nowhere')
+    s.has_hello, s.state, s.data_dir = True, 'ready', tempfile.mkdtemp()
+    said, sent, up = [], [], []
+
+    async def call(method, params=None, timeout=30):
+        if method == 'printer.objects.list':
+            return {'objects': ['gcode_macro _JKS_MATERIALS', 'save_variables', 'toolhead']}
+        return {'status': dict(TH, configfile={'settings': CFG1}, save_variables={'variables': SV}, **{'gcode_macro _JKS_MATERIALS': {'db': DB}})}
+
+    async def say(m):
+        said.append(m)
+
+    async def gcode(m, timeout=60):
+        sent.append(m)
+        return True
+    s.call, s.say, s.gcode, s._http_bytes = call, say, gcode, lambda path, most: data
+    s._http_upload = lambda p, t, root='config': up.append((p, t))
+    await s.slice_ask('config', 'my hook.stl')
+    await s.slice_task
+    m = re.search(r'LABEL="Turn it: (\d+) x (\d+) down, (\d+) tall, no overhangs" CMD="_JKS_SLICE_SIDE FILE=(\S+) SIDE=(\d)"', sent[-1])
+    check(m and 'It has supports' in sent[-1] and 'Support' in up[0][1], 'offers to turn it: %r' % sent)
+    await s.do_remote({'action': 'slice', 'args': {'file': m.group(4), 'side': m.group(5)}})
+    await s.slice_task
+    check(len(up) == 2 and up[1][0] == up[0][0] and 'Support' not in up[1][1] and 'Turn it' not in sent[-1], 'turned: no supports, nothing left to offer: %r' % sent[-1])
+    await s.do_remote({'action': 'slice', 'args': {'file': 'gone_jks.gcode', 'side': '1'}})
+    check('slice the STL again' in said[-1] and len(up) == 2, 'a button from before a restart: %r' % said[-1])
+    await s.slice_ask('gcodes', 'PLA hook.stl')     # PETG is loaded
+    await s.slice_task
+    m = re.findall(r'LABEL="Slice it for (\S+)" CMD="_JKS_SLICE_SIDE FILE=(\S+) SIDE=0 MATERIAL=(\S+)"', sent[-1])
+    check(len(up) == 2 and [q[0] for q in m] == ['PETG', 'PLA'], 'asks which material, slices nothing yet: %r' % sent[-1])
+    await s.do_remote({'action': 'slice', 'args': {'file': m[1][1], 'side': '0', 'material': 'PLA'}})
+    await s.slice_task
+    check(len(up) == 3 and 'EXTRUDER_TEMP=215' in up[2][1] and 'MSG="PLA' in sent[-1], 'sliced for the one you picked: %r' % sent[-1])
+    m = re.search(r'_JKS_SLICE_SIDE FILE=(\S+) SIDE=(\d)"', sent[-1])
+    await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2)}})
+    await s.slice_task
+    check(len(up) == 4 and 'EXTRUDER_TEMP=215' in up[3][1], 'turning it keeps the material you picked')
+    up[2:] = []
+    sv = dict(TH['toolhead'], axis_maximum=[235, 240, 15, 0])
+    TH2 = {'toolhead': sv}
+
+    async def low(method, params=None, timeout=30):
+        r = await call(method, params, timeout)
+        return dict(r, status=dict(r['status'], **TH2)) if 'status' in r else r
+    s.call = low
+    data2 = cube_stl(12)
+    await s.slice_ask('config', 'my hook.stl')
+    await s.slice_task
+    # Settings: each press goes to the next choice, and Slice it uses them
+    s.call = call
+    await s.slice_ask('gcodes', 'part.stl')
+    await s.slice_task
+    m = re.search(r'LABEL="Settings" CMD="_JKS_SLICE_SET FILE=(\S+) SIDE=(\d)"', sent[-1])
+    check(m and 'Your settings' not in sent[-1] and '; layer_height = 0.3\n' in up[-1][1], 'a Settings button, normal without it: %r' % sent[-1])
+
+    async def press(key):
+        await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2), 'set': key}})
+    before = len(up)
+    await press('show')
+    check(all(q in sent[-1] for q in ('Strength: normal', 'Layers: normal', 'Brim: automatic', 'Supports: automatic', 'Slice it')), 'starts at the normal ones: %r' % sent[-1])
+    await press('strength')
+    check('Strength: strong' in sent[-1], 'next choice')
+    await press('strength')
+    await press('strength')
+    check('Strength: normal' in sent[-1], 'goes round')
+    await press('nonsense')
+    for key in ('strength', 'layers', 'brim', 'supports'):
+        await press(key)
+    check(len(up) == before and all(q in sent[-1] for q in ('Strength: strong', 'Layers: fine', 'Brim: on', 'Supports: off')), 'nothing sliced yet: %r' % sent[-1])
+    await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2)}})
+    await s.slice_task
+    g = up[-1][1]
+    check(len(up) == before + 1 and '; layer_height = 0.18\n' in g and 'TYPE:Brim' in g and 'TYPE:Support' not in g
+          and 'strength strong, layers fine, brim on, supports off' in sent[-1], 'the choices are used: %r' % sent[-1])
+    await s.slice_ask('gcodes', 'other.stl')
+    await s.slice_task
+    check('Your settings' not in sent[-1], 'only for that STL')
+    await s.do_remote({'action': 'slice', 'args': {'file': 'gone_jks.gcode', 'side': '0', 'set': 'brim'}})
+    check('slice the STL again' in said[-1], 'Settings from before a restart')
+    del up[2:]
+    await s.slice_ask('gcodes', 'bad\udce9.stl')        # a name that can't be printed or asked for
+    await s.slice_ask('gcodes', 'good.stl')
+    await s.slice_task
+    check(not s.slice_todo and up[-1][0] == 'good_jks.gcode', 'a name nobody can print does not block the next one: %r' % s.slice_todo)
+    up[2:] = []
+    s.call = low
+    await s.slice_ask('config', 'my hook.stl')
+    await s.slice_task
+    check('was not sliced' in said[-1] and len(up) == 2 and data2, 'too tall every way: refused: %r' % said[-1])
+
+
+asyncio.run(turned())
+said, sent, up, runs, left = slice_run(cube_stl(15))
+g = up.get(('gcodes', 'cube_jks.gcode'), '')
+check('EXTRUDER_TEMP=245' in g and g.endswith('_JKS_PRINT_END\n') and len(up) == 1, 'STL to G-code: %r %r' % (said, list(up)))
+check(len(sent) == 1 and 'TITLE="cube.stl is sliced"' in sent[0] and '_JKS_SLICE_PRINT FILE=cube_jks.gcode' in sent[0] and '15.0 x 15.0' in sent[0], 'popup: %r' % sent)
+check('SDCARD_PRINT_FILE' not in sent[0], 'never starts a print by itself')
+check(left == [], 'cleans up: %r' % left)
+r = E.read_slicer(g[:60000], g[-20000:], {'_JKS_PRINT_START', '_JKS_PRINT_END', 'SET_PRINT_STATS_INFO', '_JKS_LAYER_HOOK', '_JKS_START_WAIT'}, {'bed_mesh', 'extruder'}, False)
+check(not r['bad'], 'its own slicer check is happy: %r' % r['bad'])
+said, sent, up, runs, left = slice_run(cube_stl(15, holes=True))
+check(not up and not sent and 'holes' in said[-1] and left == [], 'a broken model: says why: %r' % said)
+said, sent, up, runs, left = slice_run(cube_stl(15), busy_for=0.5)
+check(up and 'when the print or test is done' in said[0], 'waits for a print: %r' % said)
+check('Is the bed clear?' in sent[0], 'after a print it asks about the bed')
+check('Is the bed clear?' not in slice_run(cube_stl(15))[1][0], 'no print before: does not ask')
+check('Is the bed clear?' in slice_run(cube_stl(15), last='complete')[1][0], 'uploaded after a print finished: asks too')
+said, sent, up, runs, left = slice_run(cube_stl(15), slow=True)
+check(len(runs) == 2 and len(up) == 1 and left == [], 'a print comes first, then it slices again: %r' % runs)
+real = E.jks_slicer.__file__
+stuck = os.path.join(tempfile.mkdtemp(), 'stuck.py')
+with open(stuck, 'w') as f:
+    f.write('import time\ntime.sleep(25)\n')
+E.jks_slicer.__file__ = stuck
+import threading                                        # noqa: E402
+import time                                             # noqa: E402
+threading.Timer(2.6, lambda: setattr(E.jks_slicer, '__file__', real)).start()
+t0 = time.time()
+said, sent, up, runs, left = slice_run(cube_stl(15), slow=True)
+check(len(runs) == 2 and up and time.time() - t0 < 20, 'a slice that is still going is stopped for a print: %.0f s' % (time.time() - t0))
+check(slice_run(cube_stl(15), notify=('config', 'cube.stl'))[2], 'from the config folder too')
+for root, path in (('gcodes', '.x/y.gcode'), ('gcodes', '._cube.stl'), ('logs', 'a.stl'), ('gcodes', 'JKS_tests/cube_20mm.stl'), ('gcodes', 'a.stl.gcode')):
+    check(not slice_run(cube_stl(15), notify=(root, path))[3], 'not an STL to slice: %s/%s' % (root, path))
+check(not slice_run(cube_stl(15), off=True)[3], 'slice_stl: 0 is off')
+check('off' in slice_run(cube_stl(15), off=True, notify=None)[0][0], 'off: the button says so')
+check(('gcodes', E.slice_name('JKS_tests/cube_20mm.stl')) in slice_run(cube_stl(15), notify=None, file='JKS_tests/cube_20mm.stl')[2], 'the ready-made ones, when asked for')
+r = slice_run(cube_stl(15), notify=None)
+check(('gcodes', E.slice_name('new.STL')) in r[2], 'JKS_SLICE takes the newest STL: %r' % list(r[2]))
+check('404' in slice_run(b'', status=404)[0][-1], 'cannot read the file: says so')
+for text, want in (('', True), ('slice_stl: 0', False), ('slice_stl: off', False), ('slice_stl: 1', True)):
+    path = os.path.join(tempfile.mkdtemp(), 'c.cfg')
+    with open(path, 'w') as f:
+        f.write('[engine]\n%s\n' % text)
+    check(E.slicing_on(path) is want, 'slice_stl setting: %r' % text)
+
+# a jks_engine.cfg with mistakes in it: Engine starts all the same
+for text, want in (('[engine]\nbeat_seconds: often\n[printer a]\nhost: h1\nport: abc\n', [('a', 'h1', 7125, '', 0)]),
+                   ('[printer a]\nhost: h1\n[printer a]\nport: 80\n', [('a', 'h1', 80, '', 0)]), ('\ufeff[printer a]\nhost: h1\n', [('a', 'h1', 7125, '', 0)]),
+                   ('[printer a]\napi_key: 50%x\n', [('a', 'localhost', 7125, '50%x', 0)]), ('host: x\n[engine\n', []), ('', [])):
+    path = os.path.join(tempfile.mkdtemp(), 'c.cfg')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    check(E.load_config(path)[1] == want and E.slicing_on(path) and E.page_port(path) == 0, 'broken settings %r: %r' % (text, E.load_config(path)))
+check(E.load_config(path + 'x') == (None, []), 'no settings file')
+_s = _S('standby')
+_s.slice_todo = [1]
+check(not E.code_restart_ok([_s]), 'updated Engine waits for an STL that is being sliced')
+
+
+async def crash_when_full():
+    s = E.PrinterSession('t/full', 'nowhere')
+
+    def full(*a):
+        raise OSError(28, 'No space left on device')
+
+    async def tail(*a, **k):
+        return []
+    s.save_bundle, s.call, s.fetch_klippy_tail = full, tail, tail
+    await s.on_crash('shutdown', 'MCU \'mcu\' shutdown: Timer too close')
+    return s.crash_note
+check(asyncio.run(crash_when_full()), 'a crash is explained even when the disk is full')
 
 # keep this the very last thing: it fails the run if any test above was skipped
 import check_guard  # noqa: E402

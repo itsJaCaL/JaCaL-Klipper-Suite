@@ -23,7 +23,10 @@ say()  { printf '\033[1;36mJKS:\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mJKS:\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mJKS:\033[0m %s\n' "$*"; exit 1; }
 
-[ "$(id -u)" = "0" ] && die "run this as your normal printer user, not root or sudo."
+if [ "$(id -u)" = "0" ]; then
+    [ -d /usr/data/printer_data ] || [ -d /mnt/UDISK/printer_data ] || [ -d /mnt/UDISK/printer_config ] && die "this is a rooted Creality printer or pad: use ./install_root.sh instead (try --check first)."
+    die "run this as your normal printer user, not root or sudo."
+fi
 [ -d "$CONF" ] || die "no config folder at $CONF. Set PRINTER_DATA=/path/to/printer_data and run again."
 [ -f "$HERE/jks/jks_loader.cfg" ] || die "run this from the JaCaL-Klipper-Suite git clone."
 
@@ -59,7 +62,10 @@ fi
 if [ -e "$CONF/jks_user" ]; then
     say "config/jks_user is already there - left as it is."
 else
-    cp -r "$HERE/jks_user" "$CONF/jks_user"
+    # under another name first: half a copy (power off, disk full) would count as yours next time
+    rm -rf "$CONF/.jks_user.new"
+    cp -r "$HERE/jks_user" "$CONF/.jks_user.new"
+    mv "$CONF/.jks_user.new" "$CONF/jks_user"
     say "copied jks_user/ into your config folder. Set up [save_variables] in jks_user/jks_user_config.cfg."
 fi
 
@@ -67,7 +73,7 @@ fi
 # Moonraker restarts Klipper after an update; JKS Engine restarts itself when its code changes
 python3 "$HERE/tools/jks_update_entry.py" "$CONF/moonraker.conf" "$HERE" klipper
 
-if ! grep -qs "jks/jks_loader.cfg" "$CONF/printer.cfg"; then
+if ! grep -Eqs "^\[include +(\./)?jks/(jks_loader|\*)\.cfg *\]" "$CONF/printer.cfg"; then
     warn "printer.cfg has no [include jks/jks_loader.cfg] yet - add it near the top, then restart Klipper."
 fi
 say "done. Restart Moonraker (for the update entry), then Klipper. Updates: Mainsail -> Machine -> Update Manager -> jks."

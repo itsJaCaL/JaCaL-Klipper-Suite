@@ -7,6 +7,9 @@ _backups/
 *.bak
 printer-*.cfg
 
+# Backups from tools/jks_root.py: they can hold passwords
+jks-root-backups/
+
 # Python
 __pycache__/
 *.pyc

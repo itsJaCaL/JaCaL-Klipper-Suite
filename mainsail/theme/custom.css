@@ -1,0 +1,77 @@
+/* JKS look for Mainsail (dark mode). A skin only: Mainsail itself is not changed.
+   Installed and removed by tools/jks_mainsail.py. Colours: JaCaL pink, neon green, black. */
+:root {
+    --jks-pink: #ff2e93;
+    --jks-green: #3dff7a;
+    --jks-black: #0b0b0d;
+    --jks-panel: #161618;
+    --jks-line: #ff2e9340;
+}
+
+/* follow the main colour picked in Mainsail's own settings, without installing again */
+.v-application {
+    --jks-pink: var(--color-primary, #ff2e93);
+    --jks-line: color-mix(in srgb, var(--jks-pink) 25%, transparent);
+}
+
+html.theme--dark body,
+.theme--dark.v-application {
+    background: var(--jks-black) !important;
+}
+
+/* panels: black, with a thin pink line under each title */
+.theme--dark.v-card.panel,
+.theme--dark .v-card.panel {
+    background-color: var(--jks-panel) !important;
+    border: 1px solid #ffffff14;
+}
+.theme--dark .panel > .panel-toolbar,
+.theme--dark.panel > .panel-toolbar {
+    background-color: #1d1d1f !important;
+    border-bottom: 1px solid var(--jks-line) !important;
+}
+
+/* lists and tables in a panel: the panel's own black, not Mainsail's grey */
+.theme--dark .panel .v-data-table,
+.theme--dark .panel .v-list {
+    background-color: transparent !important;
+}
+
+/* side bar and top bar */
+.theme--dark.v-navigation-drawer {
+    background-color: var(--jks-black) !important;
+    border-right: 1px solid var(--jks-line);
+}
+.theme--dark.v-navigation-drawer .v-navigation-drawer__image {
+    display: none;
+}
+.theme--dark.v-app-bar.v-toolbar {
+    background-color: var(--jks-black) !important;
+    border-bottom: 1px solid var(--jks-line) !important;
+}
+.theme--dark.v-navigation-drawer .v-list-item--active {
+    border-right: 3px solid var(--jks-green);
+}
+
+/* macro popups (JKS uses these for everything) get a pink edge */
+.theme--dark.v-card.macro_prompt-dialog,
+.theme--dark .v-card.macro_prompt-dialog {
+    border: 1px solid var(--jks-pink) !important;
+}
+
+/* keyboard users can see where they are */
+.theme--dark .v-btn:focus-visible {
+    outline: 2px solid var(--jks-green);
+    outline-offset: 1px;
+}
+
+html.theme--dark {
+    scrollbar-color: #ff2e9380 var(--jks-black);
+}
+html.theme--dark ::-webkit-scrollbar {
+    background-color: var(--jks-black);
+}
+html.theme--dark ::-webkit-scrollbar-thumb {
+    background-color: #ff2e9380;
+    border-color: var(--jks-black);
+}

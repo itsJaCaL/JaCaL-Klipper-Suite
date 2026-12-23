@@ -123,7 +123,7 @@ def build(cp):
 
 
 # ------------------------------------------------------------ cross-ref
-KNOWN = set('''SDCARD_LOOP_BEGIN SDCARD_LOOP_END SDCARD_LOOP_DESIST G0 G1 G4 G28 G90 G91 G92 M83 M84 M104 M106 M107 M109 M140 M190 M220 M221 M300 M400
+KNOWN = set('''ABORT CARTOGRAPHER_TOUCH_PROBE CARTOGRAPHER_SCAN_PROBE SDCARD_LOOP_BEGIN SDCARD_LOOP_END SDCARD_LOOP_DESIST SDCARD_RESET_FILE G0 G1 G4 G28 G90 G91 G92 M83 M84 M104 M106 M107 M109 M140 M190 M220 M221 M300 M400
 SDCARD_PRINT_FILE SET_GCODE_VARIABLE SAVE_VARIABLE UPDATE_DELAYED_GCODE SET_IDLE_TIMEOUT SET_LED SET_PIN
 SET_HEATER_TEMPERATURE TEMPERATURE_WAIT TURN_OFF_HEATERS SET_FAN_SPEED SET_FILAMENT_SENSOR
 SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE
@@ -184,6 +184,7 @@ class Sim:
     def __init__(self, macros, delayed, printer, label):
         self.macros, self.delayed, self.p, self.label = macros, delayed, printer, label
         self.running, self.out, self.timers, self.log = set(), [], {}, []
+        self.idle, self.sensors, self.refuse_resume, self.delta_at = None, {}, False, {}
         for name, m in macros.items():
             printer['gcode_macro ' + name] = m.vars
             printer['gcode_macro ' + name.lower()] = m.vars
@@ -278,6 +279,8 @@ class Sim:
             hh = p.get('gcode_macro _MMU_CLIENT_VARS')
             if cmd == 'PAUSE' and hh and hh.get('user_pause_extension'):
                 self.run(hh['user_pause_extension'], depth + 1)
+        elif cmd in ('RESUME', '_JKS_BASE_RESUME', 'RESUME_BASE') and self.refuse_resume:
+            pass                                  # Happy Hare says no and stays paused
         elif cmd in ('RESUME', '_JKS_BASE_RESUME', 'RESUME_BASE'):
             self.need('pause_resume', cmd)
             hh = p.get('gcode_macro _MMU_CLIENT_VARS')
@@ -305,12 +308,25 @@ class Sim:
             if self.in_sd:
                 raise Abort('SDCARD_LOOP_DESIST: Only permitted outside of a SD file.')
             self.sd_loops = []
+        elif cmd == 'SDCARD_RESET_FILE':
+            if self.in_sd:
+                raise Abort('SDCARD_RESET_FILE cannot be run from the sdcard')
+            p['print_stats']['state'] = 'standby'
         elif cmd == 'CLEAR_PAUSE':
             p['pause_resume']['is_paused'] = False
             if p['print_stats']['state'] == 'paused':
                 p['print_stats']['state'] = 'standby'
         elif cmd == 'SET_HEATER_TEMPERATURE':
-            p[params['HEATER']]['target'] = float(params['TARGET'])
+            name = params['HEATER'] if params['HEATER'] in p else 'heater_generic ' + params['HEATER']
+            p[name]['target'] = float(params['TARGET'])
+        elif cmd == 'TURN_OFF_HEATERS':
+            for k, v in p.items():
+                if (k.startswith(('extruder', 'heater_generic ')) or k == 'heater_bed') and 'target' in v:
+                    v['target'] = 0.0
+        elif cmd == 'SET_IDLE_TIMEOUT':
+            self.idle = float(params['TIMEOUT'])
+        elif cmd == 'SET_FILAMENT_SENSOR':
+            self.sensors[params['SENSOR']] = int(params['ENABLE'])
         elif cmd in ('G1', 'G0'):
             self.check_move(line)
 
@@ -327,6 +343,18 @@ class Sim:
                 lo, hi = th['axis_minimum'][ax.lower()], th['axis_maximum'][ax.lower()]
                 if v < lo - 0.001 or v > hi + 0.001:
                     raise Abort('move out of bounds: %s (%s range %s..%s)' % (line, ax, lo, hi))
+                if 'cone_start_z' in th and 'G90' in self.log:
+                    self.delta_at[ax.lower()] = v
+        if 'cone_start_z' in th and self.delta_at:
+            # what Klipper's delta.py allows: the circle gets smaller near the top
+            at = dict({a: th['position'][a] for a in 'xyz'}, **self.delta_at)
+            s = self.p['configfile']['settings']
+            arm, rad, over = s['stepper_a']['arm_length'], s['printer']['delta_radius'], at['z'] - th['cone_start_z']
+            far, can = (at['x'] ** 2 + at['y'] ** 2) ** 0.5, th['axis_maximum']['x']
+            if over > 0:
+                can = min(can, rad - (arm ** 2 - (arm - over) ** 2) ** 0.5)
+            if far > can + 0.001 and far > 0.001:
+                raise Abort('move out of a delta: %s (%.1f mm out, %.1f possible at Z%.1f)' % (line, far, can, at['z']))
 
     def fire(self, tid):
         tid = tid.upper()
@@ -747,7 +775,7 @@ def scenario_happy_hare(macros, delayed):
     sv['jks_material'] = 'PLA'
     # a JKS test loaded the gate itself, so it unloads at the end (HH's unload_tool, default on)
     p['mmu']['filament'] = 'Loaded'
-    p['gcode_macro _JKS_CAL'] = dict(p.get('gcode_macro _JKS_CAL') or {}, test='first_layer', material='PLA', vals=[], fast=0, kind='', bval=1.0)
+    p['gcode_macro _JKS_CAL'].update(test='first_layer', material='PLA', vals=[], fast=0, kind='', bval=1.0)
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_CAL_END')
     sim.require('MMU_UNLOAD', 'HH unloads after a JKS test')
@@ -801,6 +829,143 @@ def scenario_happy_hare(macros, delayed):
         sim.fire('_JKS_CAL_GATE_STOP')
         sim.require('JKS_CANCEL_PRINT', 'the test is cancelled')
         sim.require("gate check: Could not pick up 'ABS' at gate 2.", 'the popup says why')
+    # no tool selected (after an unload): never guess T0
+    go = '_JKS_CAL_TEMP GO=1 FILE=1 MATERIAL=ABS START=260 STEP=5'
+    mats = p['mmu']['gate_material']
+    copy = p['gcode_macro _JKS_CAL']        # the tests above swapped in a copy; these need the live variables
+    p['gcode_macro _JKS_CAL'] = macros['_JKS_CAL'].vars
+    def fresh(gates, state='printing', status=None):
+        p['mmu'].update({'tool': -1, 'print_state': 'printing', 'reason_for_pause': '', 'gate_material': gates,
+                         'gate_status': status or [1] * 12})
+        p['print_stats']['state'] = state
+        st['phase'] = 'idle'
+        sim.timers.pop('_JKS_CAL_ASK_STOP', None)
+        sim.out.clear(); sim.log.clear()
+    one = ['PLA'] * 12
+    one[1] = 'ABS+'
+    fresh(one)
+    sim.step(go)
+    sim.require('MMU_START_SETUP INITIAL_TOOL=1 ', 'the only ABS gate is used')
+    sim.require('the test uses T1, the only gate with ABS', 'and JKS says so')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    two = list(one)
+    two[3] = 'ABS'
+    for gates, status, why in ((two, None, 'two ABS gates'), (['PLA'] * 12, None, 'no ABS gate'),
+                               (one, [1, 0] + [1] * 10, 'the ABS gate is empty')):
+        fresh(gates, status=status)
+        sim.step(go)
+        for bad in ('MMU_START_SETUP', '_JKS_PRINT_START BED_TEMP=', 'SET_HEATER_TEMPERATURE', 'MMU_CHANGE_TOOL'):
+            if sim.saw(bad):
+                err('[HH] %s ran before the tool was picked (%s)' % (bad, why))
+        if '_JKS_CAL_ASK_STOP' not in sim.timers:
+            err('[HH] the file is not stopped to ask for a tool (%s)' % why)
+            continue
+        sim.fire('_JKS_CAL_ASK_STOP')
+        sim.require('JKS_CANCEL_PRINT', 'the file is cancelled before asking (%s)' % why)
+        sim.require('Which tool should the test use?', 'asks (%s)' % why)
+        if sim.saw('(gate 1)') == (status is not None):
+            err('[HH] gate 1 shown wrongly (%s)' % why)
+    fresh(two, state='standby')
+    sim.step('_JKS_CAL_BUILD TEST=temp MATERIAL=ABS START=260 STEP=5')
+    sim.require('Which tool should the test use?', 'asks straight away with no file running')
+    sim.require('T3 - ABS (gate 3)|_JKS_CAL_ASK_PICK TOOL=3', 'a button per tool')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_ASK_PICK TOOL=3')
+    sim.require('_JKS_CAL_SETUP TEST=temp', 'the same test starts again')
+    sim.require('TOOL=3', 'with the picked tool')
+    if p['gcode_macro _JKS_CAL']['ask']:
+        err('[HH] the question was not cleared')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_ASK_PICK TOOL=3')
+    sim.require('that question is old', 'a stale button starts nothing')
+    fresh(two)
+    sim.step(go + ' TOOL=3')
+    sim.require('MMU_START_SETUP INITIAL_TOOL=3 ', 'TOOL= wins')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    # "use this roll for all tests": ticked in the popup, then used without asking, for 24 hours
+    cal = p['gcode_macro _JKS_CAL']
+    p['mmu']['gate_spool_id'] = [-1] * 12
+    ask = '_JKS_CAL_BUILD TEST=temp MATERIAL=ABS START=260 STEP=5'
+    fresh(two, state='standby')
+    sim.step(ask)
+    sim.require('[  ] Use this roll for all tests (24 hours)|_JKS_CAL_ASK_TICK', 'the tick starts off')
+    sim.step('_JKS_CAL_ASK_PICK TOOL=3')
+    if cal['roll'] or '_JKS_CAL_ROLL_END' in sim.timers:
+        err('[HH] a roll was remembered without the tick')
+    fresh(two, state='standby')
+    sim.step(ask)
+    sim.step('_JKS_CAL_ASK_TICK')
+    sim.require('[x] Use this roll for all tests (24 hours)', 'the tick shows')
+    sim.step('_JKS_CAL_ASK_TICK')
+    if cal['ask_tick']:
+        err('[HH] the tick does not come off again')
+    sim.step('_JKS_CAL_ASK_TICK')
+    sim.step('_JKS_CAL_ASK_PICK TOOL=3')
+    if (cal['roll'] or {}).get('tool') != 3 or cal['ask_tick']:
+        err('[HH] the ticked roll was not remembered: %s' % (cal['roll'],))
+    sim.require('UPDATE_DELAYED_GCODE ID=_JKS_CAL_ROLL_END DURATION=86400', 'unticks after 24 hours')
+    fresh(two)
+    sim.step(go)
+    sim.require('MMU_START_SETUP INITIAL_TOOL=3 ', 'the ticked roll is used without asking')
+    sim.require('the roll you ticked for tests', 'and JKS says so')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    fresh(two)
+    p['mmu']['tool'] = 1
+    sim.step(go)
+    sim.require('MMU_START_SETUP INITIAL_TOOL=3 ', 'the ticked roll beats the selected tool')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    fresh(two)
+    sim.step(go + ' TOOL=1')
+    sim.require('MMU_START_SETUP INITIAL_TOOL=1 ', 'TOOL= beats the ticked roll')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    fresh(two)
+    sim.step(go.replace('ABS', 'PLA').replace('260', '200'))
+    if sim.saw('INITIAL_TOOL=3 '):
+        err('[HH] an ABS roll was used for a PLA test')
+    sim.require('so it is not used this time', 'a test for another material leaves the roll alone')
+    if not cal['roll']:
+        err('[HH] a test for another material unticked the roll')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    fresh(two, state='standby')
+    sim.step('JKS_CALIBRATE')
+    sim.require('[x] Every test uses T3 - ABS (gate 3)|_JKS_CAL_ROLL CLEAR=1 MENU=1', 'the menu shows the tick')
+    sim.step('_JKS_CAL_ROLL CLEAR=1 MENU=1')
+    if cal['roll'] or '_JKS_CAL_ROLL_END' in sim.timers:
+        err('[HH] unticking in the menu left the roll or its timer')
+    p['mmu']['tool'] = 3
+    sim.out.clear(); sim.log.clear()
+    sim.step('JKS_CALIBRATE')
+    sim.require('[  ] Use T3 for every test (24 hours)|_JKS_CAL_ROLL TOOL=3 MENU=1', 'the menu can tick the selected tool')
+    for change, why in (({'gate_status': [1, 1, 1, 0] + [1] * 8}, 'is empty now'),
+                        ({'gate_material': ['PETG'] * 12}, 'has changed'),
+                        ({'gate_spool_id': [-1, -1, -1, 77] + [-1] * 8}, 'has changed'),
+                        ({'ttg_map': [0, 1, 2, 5, 4, 3] + list(range(6, 12))}, 'has changed')):
+        fresh(two)
+        was = {k: p['mmu'].get(k) for k in change}
+        sim.step('_JKS_CAL_ROLL TOOL=3')
+        sim.out.clear(); sim.log.clear()
+        p['mmu'].update(change)
+        sim.step(go)
+        if sim.saw('the roll you ticked for tests'):
+            err('[HH] the ticked roll was used although its gate changed: %s' % list(change))
+        sim.require(why, 'unticked when the gate changes (%s)' % list(change)[0])
+        if cal['roll']:
+            err('[HH] still ticked although its gate changed: %s' % list(change))
+        p['mmu'].update(was)
+        sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    fresh(two, status=[1, 1, 1, 0] + [1] * 8)
+    sim.step('_JKS_CAL_ROLL TOOL=3')
+    if cal['roll']:
+        err('[HH] an empty gate was ticked')
+    fresh(two)
+    sim.step('_JKS_CAL_ROLL TOOL=3')
+    sim.fire('_JKS_CAL_ROLL_END')
+    sim.require('24 hours are up', 'says why it unticked')
+    if cal['roll']:
+        err('[HH] the roll is still ticked after 24 hours')
+    st['phase'] = 'idle'
+    p['mmu'].update({'tool': 2, 'gate_material': mats})
+    p['gcode_macro _JKS_CAL'] = copy
     p['mmu'].update({'print_state': 'ready', 'reason_for_pause': ''})
     p['print_stats']['state'] = 'standby'
 
@@ -1032,7 +1197,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.5-macro', 'version in the link')
+    sim.require('jks_version=0.6.10-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1043,6 +1208,336 @@ def scenario_bug_report(macros, delayed):
     sim.require('Attach the diagnostics file', 'Engine: attach the file')
     if not sim.saw("REMOTE jks_engine {'action': 'diagnostics'"):
         err('[bug report] Engine was not asked to save the file: %s' % sim.log)
+
+
+def scenario_limits(macros, delayed):
+    """What a robot pressing random buttons (check_buttons.py) found: too hot, a menu that changes a running test, missing sections."""
+    base = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4, 'max_temp': 260, 'filament_diameter': 1.75},
+            'heater_bed': {'max_temp': 100}, 'save_variables': {}, 'pause_resume': {}}
+
+    def new(label, **more):
+        p = printer_base(dict(base, **more), (300, 300, 300))
+        p['print_stats']['state'] = 'standby'
+        p['toolhead']['homed_axes'] = 'xyz'
+        sim = Sim(macros, delayed, p, 'Limits: ' + label)
+        p['gcode_macro _JKS_STATE'].update({'phase': 'idle', 'stage': ''})       # the one before may still be starting
+        sim.step('_JKS_DETECT')
+        sim.log.clear()
+        sim.out.clear()
+        return p, sim
+
+    def refused(sim, line, why):
+        try:
+            sim.run(line)
+        except Abort as e:
+            if why not in str(e):
+                err('[%s] %s: expected %r, got %s' % (sim.label, line, why, e))
+            if any(q.startswith(('SET_HEATER', 'M109', 'M190', 'G28')) for q in sim.log):
+                err('[%s] %s: it moved or heated first' % (sim.label, line))
+        else:
+            err('[%s] %s was not refused' % (sim.label, line))
+
+    p, sim = new('unload')
+    sim.step('JKS_UNLOAD MATERIAL=PC')
+    sim.require('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=255', 'PC on a 260C hotend unloads at 255')
+    sim.require('this hotend stops at 260C', 'and it says so')
+    for line, why in (('_JKS_PRINT_START EXTRUDER_TEMP=280 BED_TEMP=60 FILAMENT_TYPE=PLA', 'nozzle at 280C'),
+                      ('_JKS_PRINT_START EXTRUDER_TEMP=220 BED_TEMP=110 FILAMENT_TYPE=PLA', 'bed at 110C')):
+        p, sim = new('print start')
+        refused(sim, line, why)
+    p, sim = new('print start at the limit')
+    sim.step('_JKS_PRINT_START EXTRUDER_TEMP=260 BED_TEMP=100 FILAMENT_TYPE=PLA')
+    p, sim = new('print start, nothing sent')
+    sim.step('_JKS_PRINT_START FILAMENT_TYPE=PC')
+    job = p['gcode_macro _JKS_STATE']['job']
+    if job['ext'] != 255 or job['bed'] != 95:
+        err('[Limits] JKS own temperatures: expected 255 and 95, got %s and %s' % (job['ext'], job['bed']))
+    p, sim = new('soak menu')
+    sim.step('_JKS_CAL_SOAK MATERIAL=ABS')
+    sim.require('TEMP=95', 'the soak test stays under max_temp of the bed')
+    p, sim = new('max flow')
+    sim.step('_JKS_CAL_MAX_FLOW MATERIAL=PC')
+    if p['gcode_macro _JKS_CAL']['temp'] != 255:
+        err('[Limits] max flow test at %s, expected 255' % p['gcode_macro _JKS_CAL']['temp'])
+    # what the real Klipper found (check_klipper.py): a file that ends by itself while Cancel or Pause is pressed
+    for at, ended in ((500, False), (1000, True), (1001, True)):
+        p, sim = new('the very end', virtual_sdcard={})
+        p['virtual_sdcard'] = {'file_path': '/x/a.gcode', 'file_position': at, 'file_size': 1000, 'progress': at / 1000.0}
+        p['print_stats']['state'] = 'printing'
+        sim.step('JKS_PAUSE')
+        if ('PAUSE' in sim.log or '_JKS_BASE_PAUSE' in sim.log) == ended:
+            err('[Limits] pause with the file at %d of 1000: %s' % (at, sim.log[:4]))
+        p, sim = new('the very end', virtual_sdcard={})
+        p['virtual_sdcard'] = {'file_path': '/x/a.gcode', 'file_position': at, 'file_size': 1000, 'progress': at / 1000.0}
+        p['print_stats']['state'] = 'printing'
+        sim.step('JKS_CANCEL_PRINT')
+        if ('CANCEL_PRINT' in sim.log or '_JKS_BASE_CANCEL_PRINT' in sim.log) == ended:
+            err('[Limits] cancel with the file at %d of 1000: %s' % (at, sim.log[-4:]))
+        sim.require('TURN_OFF_HEATERS', 'cancel at the end still switches off')
+    # and a paper test that is still open
+    for what, on in (('manual_probe', True), ('bed_screws', True), ('manual_probe', False)):
+        for cmd in ('_JKS_PRINT_START EXTRUDER_TEMP=210 BED_TEMP=60 FILAMENT_TYPE=PLA', '_JKS_CAL_DO ACTION=z_paper'):
+            p, sim = new('paper test open', probe={'x_offset': 10.0, 'y_offset': -20.0})
+            p['probe'], p[what] = {}, {'is_active': on}
+            sim.step(cmd)
+            if ('ABORT' in sim.log) != on or on and any(q.startswith(('G28', 'M109', 'M190', 'PROBE_CAL')) for q in sim.log[:sim.log.index('ABORT')]):
+                err('[Limits] %s with %s %s: %s' % (cmd, what, on, sim.log[:6]))
+            if 'z_paper' in cmd:
+                sim.require('G1 X140.00 Y170.00', 'the paper test starts with the probe over the middle')
+    # hotter during a print stops at max_temp, and so does what a pause remembers
+    p, sim = new('hotter')
+    p['extruder']['target'], p['heater_bed']['target'] = 258.0, 98.0
+    sim.step('_JKS_TEMP_OFFSET EXTRUDER=5 BED=5')
+    sim.require('HEATER=extruder TARGET=260.0', 'nozzle +5 stops at 260')
+    sim.require('HEATER=heater_bed TARGET=100.0', 'bed +5 stops at 100')
+    sc = p['gcode_macro _JKS_SCALE']
+    if (sc['ext_offset'], sc['bed_offset']) != (2, 2):
+        err('[Limits] offsets after +5: %s and %s, expected 2 and 2' % (sc['ext_offset'], sc['bed_offset']))
+    p['extruder']['target'], p['heater_bed']['target'] = 260.0, 100.0
+    sim.step('_JKS_TEMP_OFFSET EXTRUDER=-5 BED=0')
+    sim.require('HEATER=extruder TARGET=253.0', 'and cooler still works from there')
+    sim.step('_JKS_SCALE_RESET')
+    for line, want in (('_JKS_TEMP_AT_LAYER LAYER=5 TEMP=280', 'extruder stops at 260C'), ('_JKS_TEMP_AT_LAYER LAYER=5 TEMP=110 HEATER=heater_bed', 'heater_bed stops at 100C')):
+        sim.step(line)
+        sim.require(want, 'a planned temperature over max_temp')
+    if any(q.startswith('_JKS_AT_LAYER') for q in sim.log):
+        err('[Limits] a temperature over max_temp was planned')
+    p, sim = new('PID')
+    p['save_variables']['variables']['jks_material'] = 'PC'
+    sim.step('_JKS_CAL_PID_MENU')
+    sim.require('HEATER=extruder TARGET=245', 'nozzle tuning stays 15C under max_temp')
+    sim.require('HEATER=heater_bed TARGET=85', 'bed tuning too')
+    p, sim = new('chamber', **{'heater_generic chamber': {'max_temp': 70}})
+    p['heater_generic chamber'] = {'temperature': 25.0, 'target': 0.0}
+    sim.step('_JKS_CHAMBER TEMP=90')
+    sim.require('TARGET=70', 'chamber stops at its max_temp')
+    # opening that menu while another test prints
+    p, sim = new('menu during a test')
+    cal = p['gcode_macro _JKS_CAL']
+    cal['running'], cal['test'], cal['vals'] = True, 'retract', [0.2, 0.4]
+    sim.step('_JKS_CAL_MAX_FLOW MATERIAL=PLA')
+    sim.require('not while a print or test is running', 'max flow menu during a test')
+    sim.step('_JKS_CAL_MF_STEP N=1')
+    if cal['test'] != 'retract' or cal['vals'] != [0.2, 0.4] or any(q.startswith('G1 E') for q in sim.log):
+        err('[Limits] the max flow menu changed the test that is running')
+    sim.log.clear()
+    sim.step('_JKS_PARK_NOW')
+    if any(q.startswith(('G0', 'G1', 'G28', 'JKS_PARK')) for q in sim.log):
+        err('[Limits] Park now moved during a test')
+    cal['running'] = False
+    p['print_stats']['state'] = 'printing'
+    sim.step('_JKS_PARK_NOW')
+    if any(q.startswith(('G0', 'G1', 'G28', 'JKS_PARK')) for q in sim.log):
+        err('[Limits] Park now moved during a print')
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_PARK_NOW')
+    if not any(q.startswith('JKS_PARK') for q in sim.log):
+        err('[Limits] Park now does nothing on an idle printer')
+    sim.step('_JKS_PARK_MENU')
+    sim.require('Park now|_JKS_PARK_NOW', 'the button uses the careful one')
+    # a printer without [bed_mesh]
+    p, sim = new('no mesh')
+    p.pop('bed_mesh', None)
+    sim.step('_JKS_CAL_SAVE_CONFIG NAME=pid')
+    sim.require('SAVE_CONFIG', 'saving without bed_mesh')
+    sim.step('_JKS_PS_MESH')
+    # no heated bed: the two tests that need one say so
+    s = {k: v for k, v in base.items() if k != 'heater_bed'}
+    p = printer_base(dict(s, cartographer={}, **{'cartographer touch_model default': {}}), (300, 300, 300))
+    p.pop('heater_bed', None)
+    p['heaters']['available_heaters'] = ['extruder']
+    p['cartographer'], p['probe'] = {}, {'last_z_result': 0.0, 'last_query': False}
+    p['print_stats']['state'] = 'standby'
+    sim = Sim(macros, delayed, p, 'Limits: no heated bed')
+    sim.step('_JKS_DETECT')
+    sim.step('_JKS_CAL_SOAK_GO MATERIAL=PLA TEMP=60')
+    sim.require('no heated bed', 'heat soak')
+    sim.step('_JKS_CAL_DRIFT_GO')
+    sim.require('needs a heated bed', 'drift test')
+    # Happy Hare before it reports its state, and an MMU without [pause_resume]
+    s = {k: v for k, v in base.items() if k != 'pause_resume'}
+    p = printer_base(dict(s, mmu_machine={}, **{'mmu_unit unit0': {}}), (300, 300, 300))
+    p.pop('pause_resume', None)
+    p['print_stats']['state'] = 'standby'
+    p['mmu'] = {'num_gates': 2, 'enabled': True, 'tool': 0, 'gate': 0, 'filament': 'Unloaded', 'gate_material': ['PLA', 'ABS'], 'ttg_map': [0, 1],
+                'gate_status': [1, 1], 'is_locked': False, 'reason_for_pause': '', 'slicer_tool_map': {'tools': {}, 'referenced_tools': []}}
+    sim = Sim(macros, delayed, p, 'Limits: MMU')
+    sim.step('_JKS_DETECT')
+    sim.step('_JKS_MMU_PICK')
+    sim.require('Gate 1 - ABS', 'gates without pause_resume')
+    sim.step('_JKS_EXPORT_DIAGNOSTICS')
+    sim.require('state ?', 'diagnostics while Happy Hare is still starting')
+    p, sim = new('extruder test')
+    p['save_variables']['variables']['jks_material'] = 'PC'
+    sim.step('_JKS_CAL_EXTRUDER')
+    sim.require('CMD="_JKS_CAL_EXT HEAT=255"', 'the extruder test heats to 5C under max_temp')
+    # paused by someone else, loaded with JKS: the temperature of the print stays the one to go back to
+    p, sim = new('load in a pause of its own')
+    p['print_stats']['state'], p['pause_resume']['is_paused'], p['extruder']['target'] = 'paused', True, 235.0
+    p['gcode_macro _JKS_STATE'].update({'phase': 'printing', 'pause_temp': 0.0, 'pause_reason': '', 'layer': 3})
+    sim.step('JKS_LOAD MATERIAL=PLA')
+    sim.require('TARGET=235.0', 'loads at the temperature of the print')
+    if '_JKS_PAUSE_COOL' in sim.timers:
+        err('[Limits] JKS cools the nozzle in a pause it did not start')
+    p['extruder']['target'] = 0.0
+    sim.step('JKS_RESUME')
+    if p['extruder']['target'] != 235.0:
+        err('[Limits] resume after a load: %s, not 235' % p['extruder']['target'])
+    sim.step('_JKS_LAYER_HOOK LAYER=4')
+    if p['gcode_macro _JKS_STATE']['pause_temp']:
+        err('[Limits] the next pause would go back to an old temperature')
+    # the end of a print gives back the speed limit and the speed, however it ends
+    for how in ('_JKS_PRINT_END', 'JKS_CANCEL_PRINT', '_JKS_CANCELLED_OUTSIDE'):
+        p, sim = new(how)
+        p['gcode_macro _JKS_STATE']['phase'] = 'printing'
+        p['gcode_macro _JKS_FLOW_LIMIT']['on'] = True
+        p['gcode_move']['speed_factor'] = 0.7
+        sim.step(how)
+        sim.require('SET_VELOCITY_LIMIT VELOCITY=', 'the speed limit is given back')
+        sim.require('M220 S100', 'the speed too')
+
+
+def scenario_drift(macros, delayed):
+    """Probe drift: scan against touch while the probe warms, and what it says about the result."""
+    base = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'heater_bed': {'max_temp': 120},
+            'mcu cartographer': {}, 'cartographer': {'x_offset': 0.0, 'y_offset': 37.0}, 'cartographer touch_model default': {'threshold': 1368},
+            'bed_mesh': {'mesh_min': (20.0, 40.0), 'mesh_max': (345.0, 340.0), 'probe_count': (25, 25), 'zero_reference_position': (193.0, 225.0)}}
+
+    def run(drift, rise=25.0, noise=0.0, stop_at=0, settings=base, fail=0):
+        p = printer_base(dict(settings), (366, 357, 380))
+        p['print_stats']['state'] = 'standby'
+        p['probe'] = {'last_z_result': 0.0, 'last_query': False}
+        carto = p['cartographer'] = {'scan': {'last_z_result': None}, 'touch': {'last_z_result': None}, 'mcu': {'last_sample': {'temperature': 25.0}}}
+        sim = Sim(macros, delayed, p, 'Drift')
+        sim.step('_JKS_DETECT')
+        sim.step('_JKS_CAL_DRIFT')
+        sim.step('_JKS_CAL_DRIFT_GO')
+        sim.out.clear(); sim.log.clear()
+        for i in range(60):
+            if '_JKS_CAL_DRIFT_TICK' not in sim.timers:
+                break
+            warm = min(1.0, max(0, i - 2) / 15.0)
+            frame = 0.15 * warm                     # the frame grows: both readings move, and that must not count
+            carto['mcu']['last_sample']['temperature'] = 25.0 + rise * warm
+            carto['touch']['last_z_result'] = 0.05 + frame
+            carto['scan']['last_z_result'] = 0.02 + frame + drift * warm + noise * (i % 2)
+            if stop_at and i == stop_at:
+                p['print_stats']['state'] = 'printing'
+            if fail and i == fail:
+                sim.timers['_JKS_CAL_DRIFT_LOST'] = 120         # what a failed touch leaves behind
+                sim.fire('_JKS_CAL_DRIFT_LOST')
+                break
+            sim.fire('_JKS_CAL_DRIFT_TICK')
+        if p['gcode_macro _JKS_CAL_DRIFT']['running'] or '_JKS_CAL_DRIFT_TICK' in sim.timers or '_JKS_CAL_DRIFT_LOST' in sim.timers:
+            err('[drift] still running at the end')
+        return sim, p
+    sim, p = run(0.09)
+    sim.require('Probe drift: 0.09 mm', 'drift found')
+    sim.require('from 25C to 50C', 'says the range')
+    sim.require('CARTOGRAPHER_TEMPERATURE_CALIBRATE', 'says what to do')
+    sim.require('X193.00 Y225.00', 'touches with the nozzle in the middle')
+    sim.require('X193.00 Y188.00', 'scans the same spot with the coil')
+    log = [q for q in sim.log if 'heater_bed' in str(q).lower()]
+    if not log or 'TARGET=90' not in str(log[0]) or 'TARGET=0' not in str(log[-1]):
+        err('[drift] bed heating is not on then off: %s' % log)
+    if 'drift' not in p['save_variables']['variables'].get('jks_cal_done', []):
+        err('[drift] not marked as done')
+    for args, want in (({'drift': 0.01}, 'Probe drift: good'), ({'drift': -0.05}, 'Probe drift: 0.05 mm'), ({'drift': 0.09, 'rise': 6}, 'not warm enough'),
+                       ({'drift': 0.0, 'noise': 0.04}, 'too uneven'), ({'drift': 0.09, 'stop_at': 5}, 'because a print started'),
+                       ({'drift': 0.09, 'fail': 4}, 'A touch or scan did not work')):
+        sim, p = run(**args)
+        sim.require(want, 'drift %s' % args)
+        if 'stop_at' in args and any('heater_bed' in str(q).lower() and 'TARGET=0' in str(q) for q in sim.log):
+            err('[drift] switched the bed off under a print')
+    for extra, want in (({'probe_eddy_current btt_eddy': {}}, 'TEMPERATURE_PROBE_CALIBRATE'), ({}, 'needs a Cartographer')):
+        s = {k: v for k, v in base.items() if 'cartographer' not in k}
+        s.update(extra)
+        p = printer_base(s, (300, 300, 300))
+        sim = Sim(macros, delayed, p, 'Drift other')
+        sim.step('_JKS_DETECT')
+        sim.step('_JKS_CAL_DRIFT')
+        sim.require(want, 'other probes')
+        sim.step('_JKS_CAL_DRIFT_GO')
+        if '_JKS_CAL_DRIFT_TICK' in sim.timers:
+            err('[drift] started without a Cartographer')
+
+
+def scenario_stl(macros, delayed):
+    """The little slicer: the button to Engine, the popup, and a whole sliced file through the print macros."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'engine'))
+    import io
+    import jks_slicer
+    s = {'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75}, 'pause_resume': {},
+         'save_variables': {}, 'bltouch': {}, 'bed_mesh': {'mesh_min': (30.0, 30.0), 'mesh_max': (190.0, 190.0), 'probe_count': (5, 5)}}
+    p = printer_base(s, (220, 220, 270))
+    p['print_stats']['state'] = 'standby'
+    sim = Sim(macros, delayed, p, 'STL')
+    sim.step('_JKS_DETECT')
+    sim.step('_JKS_SLICE_GO')
+    if sim.saw('REMOTE'):
+        err('[stl] asked an Engine that is not there')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.6.5 FEATURES=slicer,slice_stl')
+    sim.step('JKS_SLICE')
+    if sim.saw('REMOTE'):
+        err('[stl] JKS_SLICE sliced something without asking')
+    for name in ('cube_20mm', 'scraper', '3DBenchy_nosupport'):
+        sim.require('FILE=JKS_tests/%s.stl' % name, 'button for a ready-made STL')
+        if not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'test_files', name + '.stl')):
+            err('[stl] test_files/%s.stl is missing' % name)
+    sim.out.clear(); sim.log.clear()
+    sim.step('JKS')
+    sim.require('Slice a small STL', 'button in the JKS menu')
+    sim.step('_JKS_SLICE_GO FILE=JKS_tests/cube_20mm.stl')
+    if not sim.saw("'file': 'JKS_tests/cube_20mm.stl'"):
+        err('[stl] the button did not reach Engine')
+    sim.step('_JKS_SLICE_SIDE FILE=my_part_jks.gcode SIDE=2')
+    if not sim.saw("'side': '2'") and not sim.saw("'side': 2"):
+        err('[stl] the side did not reach Engine: %s' % sim.log[-3:])
+    sim.step('_JKS_SLICE_SET FILE=my_part_jks.gcode SIDE=1 SET=strength')
+    if not sim.saw("'set': 'strength'"):
+        err('[stl] the setting did not reach Engine: %s' % sim.log[-3:])
+    sim.step('_JKS_SLICE_SET FILE=my_part_jks.gcode')
+    if not sim.saw("'set': 'show'"):
+        err('[stl] Settings did not reach Engine: %s' % sim.log[-3:])
+    sim.step('_JKS_SLICE_SIDE FILE=my_part_jks.gcode SIDE=0 MATERIAL=PETG-CF')
+    if not sim.saw("'material': 'PETG-CF'"):
+        err('[stl] the material did not reach Engine: %s' % sim.log[-3:])
+    sim.step('JKS_SLICE FILE="my part.stl"')
+    if not sim.saw("'file': 'my part.stl'"):
+        err('[stl] the file name did not reach Engine: %s' % sim.log[-3:])
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_SLICE_PRINT FILE=part_jks.gcode')
+    sim.require('something is printing already', 'no second print on top')
+    if sim.saw('SDCARD_PRINT_FILE'):
+        err('[stl] started a print during a print')
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_SLICE_PRINT FILE=part_jks.gcode')
+    sim.require('SDCARD_PRINT_FILE FILENAME=part_jks.gcode', 'the button prints the file')
+    a, b = (0.0, 0.0), (12.0, 12.0)
+    c = [(a[0], a[1]), (b[0], a[1]), (b[0], b[1]), (a[0], b[1])]
+    tris = []
+    for i in range(4):
+        (x, y), (X, Y) = c[i], c[(i + 1) % 4]
+        tris += [((x, y, 0), (X, Y, 0), (X, Y, 1.2)), ((x, y, 0), (X, Y, 1.2), (x, y, 1.2))]
+    tris += [((*c[0], 1.2), (*c[1], 1.2), (*c[2], 1.2)), ((*c[0], 1.2), (*c[2], 1.2), (*c[3], 1.2)),
+             ((*c[0], 0), (*c[2], 0), (*c[1], 0)), ((*c[0], 0), (*c[3], 0), (*c[2], 0))]
+    job = jks_slicer.Job(tris, {'material': 'PETG', 'nozzle_temp': 240, 'bed_temp': 80})
+    job.plan()
+    f = io.StringIO()
+    job.gcode(f)
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    for line in f.getvalue().splitlines():
+        if line and not line.startswith(';'):
+            sim.step(line)
+    known = {m.lower() for m in macros} | {'g0', 'g1', 'g21', 'g90', 'm83', 'm106', 'm107', 'set_print_stats_info'}
+    for cmd in sorted({q.split()[0].lower() for q in f.getvalue().splitlines() if q and q[0] != ';'} - known):
+        err('[stl] the sliced file uses %s, which nothing knows' % cmd)
+    if sim.saw('Slicer did not send') or sim.saw('Slicer sent only'):
+        err('[stl] JKS says the start line is not complete')
+    if p['gcode_macro _JKS_STATE']['layer'] != 6:
+        err('[stl] JKS counted %s layers, not 6' % p['gcode_macro _JKS_STATE']['layer'])
 
 
 def scenario_engine(macros, delayed):
@@ -2112,7 +2607,7 @@ def scenario_cal_more(macros, delayed):
         want = 4 * (cm['size'] - cm['w']) * cm['w'] * cm['h'] / (3.14159 * 0.875 ** 2)
         if not want < sum(q[2] for q in out) < want * 1.02:
             err('[Cal more] groove layer at %s pushes the wrong amount' % z)
-    if any(l.startswith('SET_VELOCITY_LIMIT ACCEL=') for l in sim.log):
+    if any(l.startswith('SET_VELOCITY_LIMIT ACCEL=') and l != 'SET_VELOCITY_LIMIT ACCEL=5000.0' for l in sim.log):
         err('[Cal more] smooth time changed the acceleration on a 5000 printer')
     acc0 = p['toolhead']['max_accel']
     for cmd, test, g_lo, g_hi, z_lo, z_hi in (('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 10, 18, 59, 61), ('_JKS_CAL_PA GO=1', 'pa', 0.6, 3, 0.75, 0.85)):
@@ -3828,6 +4323,20 @@ def scenario_shaper(macros, delayed):
     sim.require('Save and restart|_JKS_CAL_SAVE_CONFIG NAME=shaper', 'save offered')
     if p['save_variables']['variables'].get('jks_shaper_auto') != {'x': 'mzv:52.6', 'y': 'ei:40.2', 'accel': 8500} or p['gcode_macro _JKS_SHAPER']['running']:
         err('[Shaper] result: %s' % p['save_variables']['variables'].get('jks_shaper_auto'))
+    # max_accel 25000 against the shaper's 8500: offered, asked twice, and Keep is remembered
+    sim.require('Save first.', 'says to save before lowering max_accel')
+    sim.log.clear(); sim.out.clear()
+    sim.step('JKS_CALIBRATE')
+    sim.require("max_accel 25000 is above what the shaper allows (8500)|_JKS_SHAPER_CAP", 'the menu offers the cap')
+    sim.step('_JKS_SHAPER_CAP')
+    sim.require('_JKS_CFG_CHANGE SECTION=printer OPT=max_accel VAL=8500', 'goes through the printer.cfg change')
+    if sim.saw('REMOTE'):
+        err('[Shaper] changed printer.cfg without asking')
+    sim.step('_JKS_SHAPER_CAP KEEP=1')
+    sim.log.clear(); sim.out.clear()
+    sim.step('JKS_CALIBRATE')
+    if sim.saw('_JKS_SHAPER_CAP'):
+        err('[Shaper] asked again after Keep')
     sim.log.clear()
     sim.out.clear()
     sim.step('_JKS_SHAPER_DONE TITLE="Input shaper ended" MSG="Klipper stopped the test."')
@@ -4014,6 +4523,34 @@ def scenario_delta(macros, delayed):
         err('[delta MMU] no purge line on an MMU printer')
     sim.step('JKS_PARK POS=front')
     sim.step('_JKS_PRINT_END')
+
+    # --- the top of a delta is a cone: parking there used to stop with "Move out of range", also when cancelling a print
+    s['printer']['delta_radius'] = 140.0
+    for q in 'abc':
+        s['stepper_' + q] = {'arm_length': 330.0}
+    top, sv = 300 + (330 ** 2 - 140 ** 2) ** 0.5 - 330, p['save_variables']['variables']
+    p['toolhead']['cone_start_z'], p['toolhead']['homed_axes'], p['print_stats']['state'] = top, 'xyz', 'standby'
+    tried = 0
+    for z in (0.2, 100, 200, top - 12, top - 5, top, top + 1, top + 5, top + 15, 290, 300):
+        can = 140 - (330 ** 2 - (330 - max(z - top, 0)) ** 2) ** 0.5
+        for out in (0, 0.5, 0.99):
+            r = min(can, 100) * out
+            if r < 0:
+                continue
+            for pos in ('back', 'front', 'back_left', 'front_right', 'center', 'saved'):
+                sv['jks_park_xy'], sim.delta_at = [60.0, -75.0], {}
+                p['toolhead']['position'].update(x=-r * 0.6, y=r * 0.8, z=z)
+                p['gcode_move']['gcode_position'].update(x=-r * 0.6, y=r * 0.8, z=z)
+                sim.log.clear()
+                sim.step('_JKS_PARK POS=%s LIFT=10' % pos)
+                up, side = [l for l in sim.log if l.startswith('G1')]
+                tried += 1
+                if float(up.split('Z')[1].split()[0]) < z - 0.001:
+                    err('[Delta] parking goes down into the part: %s from Z%s' % (up, z))
+                if z <= 200 and (not up.startswith('G1 Z%.3f' % (z + 10)) or pos == 'back' and 'Y70.000' not in side or pos == 'saved' and 'X60.000 Y-75.000' not in side):
+                    err('[Delta] parking low down changed: %s, %s' % (up, side))
+    if tried != 186:
+        err('[Delta] only %d parks tried' % tried)
 
 
 def scenario_tools(macros, delayed):
@@ -4404,6 +4941,12 @@ def scenario_layers(macros, delayed):
     sim.require('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215.0', 'offset applied now')
     sim.step('M104 S220')
     sim.require('M104.557 S225.0', 'slicer temp gets the offset')
+    p['configfile']['settings']['extruder']['max_temp'] = 260
+    sim.step('M104 S258')
+    sim.require('M104.557 S260.0', 'the offset never goes over max_temp')
+    sim.step('M109 S258 T0')
+    sim.require('M109.557 T0 S260.0', 'also with a tool')
+    del p['configfile']['settings']['extruder']['max_temp']
     sim.step('M106 S200')
     sim.step('_JKS_FAN_SCALE PERCENT=50')
     sim.require('M106.557 S100.0', 'fan rescaled now')
@@ -4646,6 +5189,298 @@ def scenario_slicer(macros, delayed):
         err('[slicer] wizard step did not save it')
 
 
+def scenario_safety(macros, delayed):
+    """Nothing homes, heats or cuts the power at the wrong moment, and every ending leaves the printer off and reset."""
+    s = {
+        'printer': {'kinematics': 'corexy', 'max_velocity': 300.0, 'max_accel': 8000.0},
+        'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75, 'min_extrude_temp': 170, 'pressure_advance': 0.02,
+                     'pressure_advance_smooth_time': 0.03, 'max_extrude_only_distance': 50.0, 'max_extrude_cross_section': 0.64},
+        'heater_bed': {'max_temp': 120}, 'bltouch': {}, 'pause_resume': {}, 'save_variables': {}, 'endstop_phase': {},
+        'bed_mesh': {'mesh_min': (20.0, 20.0), 'mesh_max': (280.0, 280.0), 'probe_count': (5, 5)},
+        'idle_timeout': {'timeout': 700}, 'firmware_retraction': {'retract_length': 0.6, 'retract_speed': 25.0},
+        'heater_generic chamber': {}, 'temperature_sensor chamber': {}, 'fan_generic nevermore': {}, 'neopixel case': {},
+        'filament_switch_sensor runout': {},
+    }
+    p = printer_base(s)
+    p['probe'] = {'last_z_result': 0.0}
+    p['heater_generic Chamber'] = {'temperature': 60.0, 'target': 0.0}
+    p['fan_generic Nevermore'], p['neopixel Case'], p['filament_switch_sensor Runout'] = {}, {}, {'enabled': True}
+    p['print_stats']['state'] = 'standby'
+    sv = p['save_variables']['variables']
+    sv.update({'jks_material': 'PLA', 'jks_nozzle': 0.4, 'jks_nozzle_type': 'brass', 'jks_cal_pla_pa': 0.05,
+               'jks_cal_pla_retract': 1.2, 'jks_cal_abs_pa': 0.04})
+    sim = Sim(macros, delayed, p, 'Safety')
+    sim.autotick = False
+    st, hw, cfg = p['gcode_macro _JKS_STATE'], p['gcode_macro _JKS_HW'], p['gcode_macro _JKS_SETTINGS']
+    dry, cal, ps, ext, bed = p['gcode_macro JKS_DRY'], p['gcode_macro _JKS_CAL'], p['print_stats'], p['extruder'], p['heater_bed']
+
+    def clear():
+        sim.out.clear()
+        sim.log.clear()
+
+    def at(text, after=-1):
+        return next((i for i, l in enumerate(sim.log) if i > after and text in l), -1)
+
+    sim.step('_JKS_DETECT')
+    if (hw['chamber_heater'], hw['scrubber'], hw['leds'], hw['sensors']) != ('Chamber', 'Nevermore', ['Case'], ['Runout']) \
+            or hw['chamber_sensor'] not in p:
+        err('[Safety] names with capitals: %s' % {k: hw[k] for k in ('chamber_heater', 'chamber_sensor', 'scrubber', 'leds', 'sensors')})
+    cfg['smart_soak'], cfg['bed_soak_min'] = False, 0
+
+    # ---- tests and motion macros refuse while a print runs, and while a spool is on the bed
+    moves = ('G28', 'G1 ', 'PROBE', 'PID_CALIBRATE', 'STEPPER_BUZZ', 'SET_HEATER_TEMPERATURE', 'TEMPERATURE_WAIT', 'SHAPER_CALIBRATE',
+             'ENDSTOP_PHASE_CALIBRATE', 'M106', '_JKS_ENGINE_CALL', 'SET_VELOCITY_LIMIT', '_JKS_HW_WATCH_START')
+    both = ['_JKS_EXERCISE_AXES STEP=run', '_JKS_CAL_PHASE GO=1', '_JKS_CAL_MF_START', '_JKS_CAL_PID HEATER=heater_bed TARGET=60',
+            '_JKS_CAL_DO ACTION=mesh', '_JKS_CAL_DO ACTION=gantry', '_JKS_PROBE_ACC', '_JKS_CAL_SPEED_RUN', '_JKS_CLEAN_NOZZLE', '_JKS_SIZE_GO AXIS=x']
+    print_only = ['_JKS_CAL_EXT HEAT=220', '_JKS_CAL_EXT', 'JKS_COLD_PULL STEP=heat', 'JKS_COLD_PULL STEP=done', '_JKS_CAL_MF_STEP N=0',
+                  'JKS_LOAD', 'JKS_UNLOAD']
+    dry_only = ['_JKS_BELTS_START', '_JKS_SHAPER GO=1', '_JKS_SPEED_AUTO_START', '_JKS_SPEED_AUTO_RUN', '_JKS_SIZE_AXIS AXIS=x', '_JKS_SIZE_POINT AXIS=x',
+                '_JKS_CAL_SPEED_MARK', '_JKS_CAL_SG_HOME AXIS=x', '_JKS_CAL_SOAK_GO', '_JKS_PLATE_MESH', '_JKS_HOME', '_JKS_CAL_HEAT', '_JKS_NOZZLE_SWAP']
+
+    def refuses(cmds, why, says):
+        for cmd in cmds:
+            clear()
+            sim.step(cmd)
+            bad = [l for l in sim.log if l.startswith(moves) and l != cmd]
+            if bad or not sim.saw(says):
+                err('[Safety] %s %s: ran %s, said %s' % (cmd, why, bad[:3], sim.out[-1:]))
+    ps['state'], st['phase'] = 'printing', 'printing'
+    ext.update(target=210.0, temperature=210.0, can_extrude=True)
+    cal.update(vals=[5, 10], temp=220, fd=1.75)
+    refuses(both + print_only, 'during a print', 'print')
+    st['phase'] = 'idle'                      # a print sliced without the JKS start line
+    refuses(both + [c for c in print_only if c not in ('JKS_LOAD', 'JKS_UNLOAD')], 'during a print JKS did not start', 'print')
+    ps['state'], st['phase'] = 'standby', 'idle'
+    dry['running'] = True
+    refuses(both + dry_only, 'with a spool on the bed', 'drying on the bed')
+    dry['running'] = False
+    clear()
+    sim.step('_JKS_EXERCISE_AXES STEP=run PASSES=1')
+    if at('G28') < 0:
+        err('[Safety] the axis exercise does not run on an idle printer')
+    for homed, want in (('', True), ('xyz', False)):
+        p['toolhead']['homed_axes'] = homed
+        clear()
+        sim.step('_JKS_HOME')
+        if (at('G28') >= 0) != want:
+            err('[Safety] _JKS_HOME with %r homed: G28 %s' % (homed, at('G28') >= 0))
+    clear()                                   # M701 / M702 in a print file still work
+    ps['state'], st['phase'] = 'printing', 'printing'
+    sim.step('JKS_UNLOAD FILE=1')
+    if not any(l.startswith('G1 E-') for l in sim.log):
+        err('[Safety] an unload from the print file was refused')
+    # a heat soak test must not probe into a print
+    p['gcode_macro _JKS_CAL_SOAK']['running'] = True
+    sim.timers['_JKS_CAL_SOAK_TICK'] = 60
+    st['phase'] = 'idle'
+    clear()
+    sim.fire('_JKS_CAL_SOAK_TICK')
+    if at('PROBE') >= 0 or p['gcode_macro _JKS_CAL_SOAK']['running']:
+        err('[Safety] the heat soak test probed during a print')
+    ps['state'], st['phase'] = 'standby', 'idle'
+
+    # ---- drying: takes the bed over from a slow cooldown, and holds the next print before it homes
+    start = ('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 LAYER_HEIGHT=0.2 '
+             'MESH_MIN=100,100 MESH_MAX=180,180')
+    sim.step('_JKS_COOLDOWN FROM=100 MATERIAL=ABS')
+    sim.step('JKS_DRY GO=1 MATERIAL=PETG TEMP=65 HOURS=6')
+    if '_JKS_COOLDOWN_TICK' in sim.timers or p['gcode_macro _JKS_COOLDOWN']['target'] or bed['target'] != 65:
+        err('[Safety] the slow cooldown still runs while drying, bed %s' % bed['target'])
+    sim.timers['_JKS_POWER_WATCH'] = 30
+    ext['temperature'] = 30.0
+    clear()
+    sim.fire('_JKS_POWER_WATCH')
+    if sim.saw('set_device_power') or '_JKS_POWER_WATCH' not in sim.timers:
+        err('[Safety] the power went off while a spool was drying')
+    for name in ('_JKS_CAL', '_JKS_CAL_SOAK', '_JKS_CAL_DRIFT', '_JKS_SPEED_AUTO', '_JKS_BELTS', '_JKS_SHAPER'):
+        dry['running'] = False
+        p['gcode_macro ' + name]['running'] = True
+        clear()
+        sim.fire('_JKS_POWER_WATCH')
+        if sim.saw('set_device_power') or '_JKS_POWER_WATCH' not in sim.timers:
+            err('[Safety] the power went off during %s' % name)
+            sim.timers['_JKS_POWER_WATCH'] = 30
+        p['gcode_macro ' + name]['running'] = False
+    dry['running'] = True
+    ps['state'] = 'printing'
+    clear()
+    sim.step(start)
+    if at('G28') >= 0 or st['stage'] != 'preflight' or not st['holding'] or dry['running']:
+        err('[Safety] a print started over a drying spool: stage %s, homed %s' % (st['stage'], at('G28') >= 0))
+    sim.require('a spool of PETG was drying on the bed', 'says why it holds')
+    sim.require('The bed is clear - print|_JKS_PS_RESOLVE ACTION=force', 'button to go on')
+    sim.step('_JKS_PS_RESOLVE ACTION=force')
+    if at('G28') < 0 or st['phase'] != 'printing':
+        err('[Safety] the print did not go on after the bed was cleared: %s' % st['stage'])
+    hw_pause, hw['has_pause'] = hw['has_pause'], False       # can't hold: must stop, not home
+    dry.update(running=True, material='PETG')
+    sim.expect_abort(start, 'drying on the bed')
+    hw['has_pause'] = hw_pause
+    if dry['running']:
+        sim.step('_JKS_DRY_STOP')
+
+    # ---- every ending: heaters off, timeouts, offsets, filter, sensors, flags and tuning back to normal
+    def begin(mat='PLA', state='printing'):
+        ps['state'], p['pause_resume']['is_paused'] = state, False
+        sv['jks_material'] = mat
+        sim.idle = 700.0
+        ext.update(target=210.0, temperature=210.0, can_extrude=True)
+        bed['target'] = 60.0
+        sim.step(start.replace('=PLA', '=' + mat))
+        if st['phase'] != 'printing':
+            err('[Safety] %s print did not start: %s' % (mat, st['stage']))
+        p['gcode_move']['gcode_position'] = {'x': 150.0, 'y': 150.0, 'z': 12.0}
+
+    def ended(how, heaters=True):
+        hot = {k: v['target'] for k, v in p.items() if isinstance(v, dict) and v.get('target') and k in ('extruder', 'heater_bed', 'heater_generic Chamber')}
+        if hot and heaters:
+            err('[Safety] after %s these heaters are still on: %s' % (how, hot))
+        if sim.idle != 700.0:
+            err('[Safety] after %s the idle timeout is %s' % (how, sim.idle))
+        sc = p['gcode_macro _JKS_SCALE']
+        if sc['ext_offset'] or sc['bed_offset']:
+            err('[Safety] after %s the temperature offsets stay' % how)
+        left = {k: st[k] for k in ('phase', 'stage', 'holding', 'pa_set', 'retract_set') if st[k] not in ('idle', '', False)}
+        if left or cal['running'] or '_JKS_PAUSE_COOL' in sim.timers or '_JKS_SOAK_TICK' in sim.timers:
+            err('[Safety] after %s left over: %s, timers %s' % (how, left, sorted(sim.timers)))
+        if sim.sensors.get('Runout') == 0:
+            err('[Safety] after %s the runout sensor is off' % how)
+        if 'SET_PRESSURE_ADVANCE ADVANCE=0.02 SMOOTH_TIME=0.03' not in sim.log:
+            err('[Safety] after %s pressure advance is not back to printer.cfg' % how)
+
+    begin()
+    sim.step('_JKS_TEMP_OFFSET EXTRUDER=5 BED=5')
+    p['heater_generic Chamber']['target'] = 50.0
+    clear()
+    sim.step('_JKS_PRINT_END')
+    ended('a finished print')
+    sim.require('SET_RETRACTION RETRACT_LENGTH=0.6 RETRACT_SPEED=25.0', 'retraction back to printer.cfg')
+    begin()
+    cfg['end_keep_bed_on'] = True
+    p['heater_generic Chamber']['target'] = 50.0
+    sim.step('_JKS_PRINT_END')
+    if ext['target'] or p['heater_generic Chamber']['target'] or bed['target'] != 60:
+        err('[Safety] keep bed on: nozzle %s, chamber %s, bed %s' % (ext['target'], p['heater_generic Chamber']['target'], bed['target']))
+    cfg['end_keep_bed_on'] = False
+    begin('ABS')
+    bed['target'] = 100.0
+    clear()
+    sim.step('_JKS_PRINT_END')
+    if ext['target'] or bed['target'] != 100 - cfg['cooldown_step']:
+        err('[Safety] slow cooldown end: nozzle %s, bed %s' % (ext['target'], bed['target']))
+    ended('a slow cooldown end', heaters=False)
+    ps['state'], was = 'printing', bed['target']
+    clear()
+    sim.fire('_JKS_COOLDOWN_TICK')            # another print began without JKS
+    if bed['target'] != was:
+        err('[Safety] the cooldown moved the bed during a print')
+    st['scrubbing'] = True
+    sim.timers['_JKS_SCRUB_OFF'] = 1
+    sim.fire('_JKS_SCRUB_OFF')
+    if not st['scrubbing']:
+        err('[Safety] the filter went off during a print')
+
+    for how, cmd in (('a cancel', 'JKS_CANCEL_PRINT'), ('a cancel outside JKS', None)):
+        begin()
+        sim.step('_JKS_AUTO_POWER_OFF')
+        sim.step('_JKS_TEMP_OFFSET EXTRUDER=5 BED=5')
+        sim.step('JKS_PAUSE')
+        sim.step('_JKS_SENSORS ENABLE=0')
+        st['scrubbing'] = True
+        clear()
+        if cmd:
+            sim.step(cmd)
+        else:
+            ps['state'] = 'cancelled'
+            sim.fire('_JKS_CANCEL_WATCH')
+        ended(how, heaters=bool(cmd))
+        if st['power_off_once'] or st['scrubbing']:
+            err('[Safety] after %s: power off %s, filter %s' % (how, st['power_off_once'], st['scrubbing']))
+
+    # ---- pause and resume
+    clear()
+    begin()
+    if 'SET_PRESSURE_ADVANCE ADVANCE=0.05' not in sim.log or not sim.saw('SET_RETRACTION RETRACT_LENGTH=1.2'):
+        err('[Safety] the saved pressure advance or retraction was not used')
+    sim.step('JKS_PAUSE')                     # a short pause: the cool-down must not hit the running print
+    sim.step('JKS_RESUME')
+    if '_JKS_PAUSE_COOL' in sim.timers:
+        err('[Safety] the cool-down timer still runs after a resume')
+    st['pause_temp'] = 0.0
+    sim.step('JKS_CANCEL_PRINT')
+    st['pause_temp'] = 199.0
+    begin()
+    if st['pause_temp']:
+        err('[Safety] the pause temperature of the last print was kept')
+    sim.step('JKS_PAUSE')
+    if sim.idle != cfg['pause_idle_timeout'] or st['pause_temp'] != ext['target']:
+        err('[Safety] pause: idle %s, remembered %s' % (sim.idle, st['pause_temp']))
+    sim.step('_JKS_TEMP_OFFSET EXTRUDER=-10')
+    sim.fire('_JKS_PAUSE_COOL')
+    sim.step('JKS_LOAD')
+    if ext['target'] != 200 or '_JKS_PAUSE_COOL' not in sim.timers:
+        err('[Safety] load while paused: nozzle %s, cool-down %s' % (ext['target'], '_JKS_PAUSE_COOL' in sim.timers))
+    sim.refuse_resume = True
+    clear()
+    sim.step('JKS_RESUME')
+    if st['pause_reason'] != 'manual' or sim.idle != cfg['pause_idle_timeout'] or '_JKS_PAUSE_COOL' not in sim.timers or st['jks_resuming']:
+        err('[Safety] a refused resume forgot the pause: %s, idle %s, timers %s' % (st['pause_reason'], sim.idle, sorted(sim.timers)))
+    sim.require('did not resume', 'says it is still paused')
+    sim.refuse_resume = False
+    sim.fire('_JKS_PAUSE_COOL')
+    clear()
+    sim.step('JKS_RESUME')
+    heat, wait, go = at('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=200'), at('TEMPERATURE_WAIT SENSOR=extruder MINIMUM=198'), at('RESUME VELOCITY')
+    if not 0 <= heat < wait < go:
+        err('[Safety] resume must heat, wait, then go on: %s %s %s' % (heat, wait, go))
+    if '_JKS_PAUSE_COOL' in sim.timers or sim.idle != 700.0 or st['pause_reason']:
+        err('[Safety] after a resume: timers %s, idle %s, reason %r' % (sorted(sim.timers), sim.idle, st['pause_reason']))
+
+    # a layer with a pause and a new speed: the pause has to come last, or Resume undoes the speed
+    p['gcode_macro _JKS_LAYERS']['actions'] = {7: ['JKS_PAUSE REASON=layer', 'M220 S80']}
+    clear()
+    sim.step('_JKS_LAYER_RUN LAYER=7')
+    if not 0 <= at('M220 S80') < at('PAUSE', at('M220 S80')) or not p['pause_resume']['is_paused'] or at('JKS_PAUSE') < at('M220 S80'):
+        err('[Safety] the layer pause ran before the speed change')
+    p['gcode_macro _JKS_LAYERS'].update(actions={}, pause_next=True)
+    sim.step('JKS_RESUME')
+    sim.step('_JKS_LAYER_RUN LAYER=8')
+    if not p['pause_resume']['is_paused'] or p['gcode_macro _JKS_LAYERS']['pause_next']:
+        err('[Safety] pause at the next layer did not pause')
+    sim.step('JKS_CANCEL_PRINT')
+
+    # ---- Happy Hare's first load failed and the nozzle has cooled: Try again heats it first
+    st.update(stage='mmu_load', holding=True, phase='starting')
+    ext['target'] = 0.0
+    sim.timers['_JKS_PAUSE_COOL'] = 100
+    clear()
+    sim.step('_JKS_MMU_RETRY')
+    heat, wait, go = at('TARGET=210'), at('TEMPERATURE_WAIT SENSOR=extruder MINIMUM=208'), at('MMU_CHANGE_TOOL TOOL=0')
+    if not 0 <= heat < wait < go or '_JKS_PAUSE_COOL' in sim.timers:
+        err('[Safety] MMU retry must heat, wait, then load: %s %s %s' % (heat, wait, go))
+    sim.step('JKS_CANCEL_PRINT')
+
+    # ---- limits
+    sv['jks_shaper_auto'] = {'accel': 5000}
+    sv['jks_speed_use'] = {'v': 250, 'a': 4500}
+    clear()
+    sim.step('_JKS_SHAPER_CAP')
+    sim.require('max_accel is 4500, already within', 'your own limit counts, not printer.cfg')
+    sv['jks_shaper_auto'] = {'accel': 3050}
+    clear()
+    sim.step('_JKS_SHAPER_CAP')
+    sim.require('Set max_accel to 3000|_JKS_SPEED_USE V=250 A=3000', 'lowers the limit that is in use')
+    clear()
+    sim.step('_JKS_CAL_LIMITS_RESET')
+    if not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=250 ACCEL=4500') for l in sim.log):
+        err('[Safety] limits reset ignores your own limits: %s' % sim.log[-3:])
+    p['gcode_macro _JKS_SPEED_AUTO']['running'] = True
+    clear()
+    sim.step('_JKS_SPEED_AUTO_STOP')
+    if not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=250 ACCEL=4500') for l in sim.log):
+        err('[Safety] stopping the speed test leaves its limits on')
+
+
 def scenario_setup_nosv(macros, delayed):
     s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75},
          'pause_resume': {}}
@@ -4661,7 +5496,19 @@ def scenario_setup_nosv(macros, delayed):
     sim.require('Setup done', 'still finishes')
 
 
+def check_chamber_aliases():
+    """slicer_aliases_no_chamber.cfg must leave M141 / M191 to the printer's firmware; slicer_aliases.cfg must not."""
+    def names(fn):
+        lines = []
+        read_cfg(os.path.join(ROOT, 'jks', 'aliases', fn), lines, set())
+        return set(re.findall(r'^\[gcode_macro (\S+)\]', '\n'.join(lines), re.M))
+    full, less = names('slicer_aliases.cfg'), names('slicer_aliases_no_chamber.cfg')
+    if full - less != {'M141', 'M191'} or less - full or len(less) < 8:
+        err('slicer aliases: full %s, no chamber %s' % (sorted(full), sorted(less)))
+
+
 def main():
+    check_chamber_aliases()
     cp = load()
     macros, delayed = build(cp)
     user = [os.path.join(ROOT, 'jks', 'aliases', 'print_aliases.cfg'),
@@ -4674,7 +5521,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift):
         m, d = build(load())
         try:
             fn(m, d)

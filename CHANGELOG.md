@@ -2,6 +2,112 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.10 (Macro) and Engine 0.6.7
+
+- **Turn the part over before you print it.** When an STL would need clearly less support lying on another side, the "sliced" popup has "Turn it" buttons with the new size and how much still hangs over. Press one and it is sliced again that way. A part that is too tall or too long gets the same buttons when another side fits.
+- **Bigger parts.** The 150 mm limit is gone: your bed and height are the limit. A long part is turned a quarter when only that fits. Slicing may take up to 45 minutes and never uses more than 60% of the free memory.
+- **Probe drift test (Cartographer with touch):** `_JKS_CAL_DRIFT`, under Calibrate, 17. More printer checks. The bed warms up, and every minute the nozzle touches the bed and the probe scans the same spot. What changes between the two is the probe itself, and that is what makes a first layer differ between a cold and a warm start. It tells you when a temperature calibration is worth it. Nothing is changed for you.
+- **Settings in the slicer popup:** strength, layer height, brim and supports, for that one STL. The rest comes from your config and your tests.
+- **Narrow walls in the slicer.** A wall of 0.5 mm got 60% too much plastic, one of 1.2 mm had an empty gap down the middle, and under 0.45 mm it was left out. Now the lines get narrower or wider to fit, gaps get a thin line, and walls down to 0.23 mm (0.4 nozzle) are printed.
+- **Opening Max flow during another test** changed the settings of the test that was printing. It now says to wait.
+- **Too hot for your printer:** a file that asks for more than `max_temp` is refused at the start with the reason, before anything heats or moves. Unload, soak and max flow stay 5C under `max_temp`, heater tuning 15C.
+- **Hotter during a print can't cancel it any more.** "+5" and a planned temperature at a layer could go over `max_temp` later in the file, and then Klipper stops the print. Both now stop at `max_temp`.
+- **Park now** in the menu does nothing while something prints. `JKS_PARK` typed by hand still parks.
+- **Fixed errors** on printers without `[bed_mesh]` (saving a calibration, starting a print), with an MMU but no `[pause_resume]`, in the bug report while Happy Hare is still starting, and in the soak and drift tests without a heated bed.
+- **The slicer never goes over your max flow.** Bridges and thick lines did, mostly with nozzles of 0.8 mm and up.
+- **Broken saved values** (a negative flow, text instead of a number) fall back to normal ones, and a file name that can't be shown no longer blocks the next STL.
+- **The slicer asks when the file name and the loaded material differ.** `PC case.stl` with PLA loaded was sliced for PC at 270C. Now a popup asks which one.
+- **Two STLs never share one G-code file.** Names with spaces or other letters, or in a folder, get a short code. Before, "Print it" on an older popup could print another part.
+- **More notes in the slicer popup:** is the bed clear (after a print), supports in a closed space that can't come out, and a part that gets another height because of whole layers.
+- **Root installer:** a comment behind Moonraker's port no longer ends up in the port. It follows all includes from printer.cfg, so `--uninstall` stops while any of them still needs JKS, and a commented-out include doesn't count. The same goes for the last step in `install.sh`.
+- **Slicing is faster.** Layers with the same outline are worked out once, and on a printer host with three or more cores and enough free memory it uses the spare ones (one always stays free for Klipper). On a PC with one core: a Benchy 10 seconds instead of 14, a cookie cutter with straight walls 15 instead of 59.
+- **Compared with OrcaSlicer on 36 real parts.** The shape is the same: walls, tops and bottoms are closed as well as Orca's. Three things were worse and are fixed. It pulled the filament back almost three times as often as Orca, and now less often than Orca on 32 of the 36 (not inside the part, where the next layer covers it). It finishes one piece of a layer before the next, which saves about 40% of the empty moves. And walls of about 1 mm, as on a cookie cutter, came out 0.09 mm too thick.
+- **Better top surfaces from the slicer.** The first solid layer over infill is now printed as OrcaSlicer does it: slower, with the fan on, and with round threads as thick as the nozzle that reach from one infill line to the next. It takes about 1% more plastic and 2% more time.
+- **An STL is not lost any more** when Moonraker or Klipper restarts, or the network drops, while it is being sliced: Engine tries again. A newer version of the same file that comes in meanwhile is sliced instead of the old one, and a download that was cut short is noticed. When the disk is full it says so.
+- **Engine comes back by itself** when Moonraker goes quiet without closing the connection (Wi-Fi gone, pad unplugged), and after a missed answer while it was starting. Before, it could sit there until you restarted it. It also reconnects quickly again after a long time with a few drops.
+- **A mistake in `jks_engine.cfg`** no longer stops Engine from starting. The log says what is wrong.
+- **The reason for a crash** is also shown when the disk is too full to save the crash file, and an update waits until an STL is finished.
+- **Cancel on a printer without `[pause_resume]`** switched the heaters off, but the file went on. It now stops the file.
+- **Load during a pause that JKS didn't start** (the Pause of Mainsail itself, without the JKS print aliases) used the material's temperature instead of the print's, and after a while the print went on with a cold nozzle.
+- **A speed set during a print** goes back to 100% when it ends or is cancelled.
+- **"Heat to" in the extruder test** stays 5C under `max_temp`.
+- **A model with almost nothing to print** is refused instead of giving a file of 0 seconds.
+- **moonraker.conf:** an old `[update_manager jks-engine]` next to `[update_manager jks]` is taken out, and the first backup is never written over. A `managed_services` list over several lines no longer ends up with klipper in it twice.
+- **Root guide:** the backup and restore work when the config folder is a link or has hard-linked files in it.
+- **Delta printers:** parking, cancelling, the end of a print and the nozzle swap gave "Move out of range" near the top, because the reachable circle gets smaller there. JKS now stays inside it.
+- **Cancel in the very last moment of a file** could shut the whole printer down. That is a mistake in Klipper's own `CANCEL_PRINT` (in Klipper since 30 July 2026); JKS now leaves it out when the file has just ended, and still switches everything off. Pause then says there is nothing left to pause.
+- **The paper test starts in the middle of the bed.** It used to start where the head was parked, which could be at the edge or off the bed.
+- **A paper test or bed screw test you left open** made the next print or test stop with "Already in a manual Z probe". JKS closes it first and says so. Nothing from it is saved.
+- **Power cut or full disk while installing or updating:** `moonraker.conf` is replaced in one go, so it can't end up half written (Moonraker would not start with that). A half-copied `jks_user` or an empty `jks_engine.cfg` is made again the next time instead of being kept.
+- **Engine on a host without systemd and with an empty crontab** was not started after a reboot, because the line was never added. Run `engine/install.sh` again if that is yours.
+- **Engine waits until an update is complete** before it restarts into it.
+- **New checks:** `tools/check_klipper.py` runs JKS inside the real Klipper code, and `tools/check_install.py` cuts the installers off after every command.
+
+After updating: restart Klipper. Engine restarts itself.
+
+Not run on a real printer yet. The slicer has not printed a part yet.
+
+## 0.6.9 (Macro) and Engine 0.6.6
+
+- **The little slicer makes supports.** Only where a part hangs over more than about 55 degrees or starts in mid-air. Thin walls with a closer roof, a small gap to the part, and never through the part. `nosupport` in the file name leaves them out.
+- **Ready-made STLs:** a 20 mm cube, a scraper and a Benchy (public domain, with fewer triangles so it loads faster). `JKS_SLICE` now asks which one, or your newest STL. There is a button for it in the `JKS` menu.
+- **Your own colours** in the Mainsail and Fluidd looks: `--color`, `--accent`, `--background`. The looks also follow the main colour picked in the app itself.
+
+After updating: restart Klipper. Engine restarts itself.
+
+Not run on a real printer yet. The slicer has not printed a part yet.
+
+## 0.6.8 (Macro) and Engine 0.6.5
+
+- **Print a small STL without a slicer (Engine).** Drop an STL in the G-code or config folder, or type `JKS_SLICE`. It is sliced with your calibrated values for the loaded material, and a popup offers to print it. Small, single-colour parts without supports. What it can't do well it refuses, and says why. `slice_stl: 0` in `jks_engine.cfg` turns it off.
+- **JKS look and buttons for Fluidd:** `tools/jks_fluidd.py`, with `--undo`.
+- **Root guide:** `tools/jks_root.py` runs on your PC and takes you through switching root on, a backup, and installing JKS on a K1, K2, Ender-3 V3, Nebula Pad or Sonic Pad. `--restore` puts your config back.
+
+After updating: restart Klipper. Engine restarts itself. Slicing is on unless you turn it off.
+
+Not run on a real printer or pad yet. The slicer has not printed a part yet.
+
+## 0.6.7 (Macro) and Engine 0.6.4
+
+- **"Use this roll for all tests" (Happy Hare).** Tick it in the "Which tool?" popup, or in the Calibrate menu when a tool is selected, and every test uses that roll without asking. It unticks itself after 24 hours, after a Klipper restart, and when that gate is emptied or gets another filament. You can untick it in the Calibrate menu. A test for another material leaves it alone, and `TOOL=` still wins.
+- **JKS root for pads:** `install_root.sh` now also does Nebula Pads and Sonic Pads: on Creality's firmware, moved to the newer folder layout, or set up by hand. It asks the running Klipper where its files are, uses the right Moonraker port, and with several printers on one pad it asks which.
+- **JKS page (Engine):** the next calibration step, results per material, and a history with dates. `tools/jks_mainsail.py` puts it in Mainsail's side menu.
+- **Calibration history (Engine):** every new or changed result is written down with its date. Results from before this version have no date.
+- **JKS look:** lists and tables inside panels are black too.
+
+After updating: restart Klipper. Engine restarts itself. For the page on an Engine you already have, add `page_port: 7130` under `[engine]` in `engine/jks_engine.cfg` and restart Engine.
+
+Not run on a real printer or pad yet.
+
+## 0.6.6 (Macro) and Engine 0.6.3
+
+- **Tests no longer guess T0 on Happy Hare.** With no tool selected (after an unload), a test now uses the only gate that holds the test's material. If there are none or several, it stops before anything heats and asks which tool. You can also add `TOOL=2` to a test.
+- **max_accel and the shaper:** when `max_accel` in printer.cfg is well above what the saved input shaper result allows, the Calibrate menu offers to lower it. It asks twice, keeps a copy of printer.cfg, and "Keep" stops it asking.
+- **Accelerometer check before the shaper (Engine):** a sensor that doesn't read gravity stops the test before the printer shakes. A noisy one still runs, with a note.
+- **Creality K2:** `slicer_aliases_no_chamber.cfg` leaves the printer's own `M141` / `M191` alone.
+- **JKS root, first version:** `install_root.sh` for rooted K1 and K2 printers, with a look-only `--check`.
+- **JKS look and buttons for Mainsail:** `tools/jks_mainsail.py`, with `--undo`.
+
+Fixes from a full check of the code:
+
+- **Tests and motion macros refuse during a print:** axis exercise, endstop phase, PID, max flow, probe accuracy, leveling and mesh from the menu, speed test, extruder test, cold pull and brush wipe. A click used to home or heat in the middle of a print. `JKS_LOAD` and `JKS_UNLOAD` ask you to pause first (`M701` / `M702` in a file still work).
+- **A heat soak test stops when a print starts.** It kept probing every minute.
+- **Drying on the bed:** a print now holds and asks you to take the spool off before anything homes. Tests that home refuse too. Auto power-off waits for drying and for running tests, and a slow cooldown no longer turns the bed down while you dry.
+- **Happy Hare first load failed:** Try again heats the nozzle first if it had cooled down.
+- **Happy Hare refuses to resume:** the print stays properly paused, with its cool-down timer and long timeout.
+- **Paused prints:** a temperature offset set during a pause is kept, the nozzle cools again after a load or unload, and the last print's pause temperature is forgotten.
+- **Layer plans:** a pause planned for the same layer as a speed or flow change no longer undoes that change on Resume.
+- **Pressure advance and retraction** that JKS set for one material go back to printer.cfg when the print ends, so the next material does not inherit them.
+- **Names with capitals** such as `[temperature_sensor Chamber]` work for chamber, filter and LEDs. They stopped the print start.
+- **Small ones:** "keep the bed on" also turns the chamber heater off, cancelling clears the one-time power-off, and pressure advance tests always use their own acceleration.
+- **Changing printer.cfg (Engine):** if the upload or the restart fails, the old file goes back and you are told. A refused change is no longer counted as done, which used to clear your own speed limits.
+
+If your own end G-code calls `JKS_UNLOAD` before `_JKS_PRINT_END`, move it after that line or use `JKS_UNLOAD FILE=1`.
+
+After updating: restart Klipper. Engine restarts itself. No settings to change.
+
+Not run on a real printer yet.
+
 ## 0.6.5 (Macro)
 
 Every calibration test print now shows its values, so nothing has to be counted. The popups start with the same value, like `PA 0.04 (arrow 5)`.

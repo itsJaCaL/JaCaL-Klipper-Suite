@@ -59,6 +59,16 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   something, in the JKS menu) are marked, so old and new beds don't get mixed. Nothing uses it yet: it is
   what Engine will learn heat soak times from. It stays on the machine Engine
   runs on, in `soak/<printer>.jsonl` next to the crash notes, about 2 MB at most.
+- **Calibration history and the JKS page.** Engine writes down every calibration
+  result that is new or changed, with the date, in `calibrations/<printer>.jsonl`
+  next to the crash notes. With `page_port: 7130` under `[engine]` it also shows a
+  read-only page at `http://<this computer>:7130`: the next step, results per
+  material and the history. No password. 0 turns it off.
+- **Little slicer.** A small STL that lands in the G-code or config folder is
+  sliced with the saved calibration values (`jks_slicer.py`, one background
+  process at low priority), with supports where they are needed. If another side down
+  needs less support, the popup can turn the part over. It waits for prints and tests, and is stopped when a
+  print starts. A popup offers to print it. `slice_stl: 0` turns it off.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine` and its version).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.
