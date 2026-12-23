@@ -17,6 +17,7 @@ import random
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -448,12 +449,69 @@ def sliced(k, tmp, name, material):
     cfg, why = jks_engine.slice_cfg('%s_%s.stl' % (name, material), st['configfile']['settings'], {}, st, st['mats']['db'])
     if not cfg:
         return ['%s: %s' % (name, why)]
+    cfg['label'] = 'exclude_object' in st['configfile']['config']
     f = '%s/%s_%d.gcode' % (tmp, name, os.getpid() + id(k))
     r = subprocess.run([sys.executable, REPO + '/engine/jks_slicer.py', '%s/test_files/%s.stl' % (REPO, name), f, json.dumps(cfg)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode:
         return ['slicing %s: %s' % (name, r.stdout.decode()[-300:])]
     shutil.move(f, k.gcodes + '/%s.gcode' % name)
     return ['%s: %s' % (name, b) for b in play(k, name + '.gcode', 200)[:2]]
+
+
+def skipped(k, tmp):
+    """Two blocks in one STL, and the second one is skipped halfway: Klipper has to leave only that one out."""
+    has = 'exclude_object' in k.get('configfile')['config']
+    if 'save_variables' in k.get('configfile')['config']:
+        for line, want in (('WALLS=4 INFILL=20% LAYER=0.16 BRIM=0 SUPPORTS=0', {'walls': 4, 'infill': 20, 'layer': 0.16, 'brim': 0, 'supports': 0}),
+                           ('WALLS=99', None), ('LAYER=auto BRIM=auto SUPPORTS=1 WALLS=auto INFILL=auto', {})):
+            e = k.run('JKS_SLICE_NUMBERS ' + line)
+            k.until(lambda: False, 0.2)
+            got = k.get('save_variables')['variables'].get('jks_slice')
+            if e or want is not None and got != want or want is None and got['walls'] != 4:
+                return ['JKS_SLICE_NUMBERS %s: %s, saved %r' % (line, e, got)]
+    tris = []
+    for d in (0, 30):
+        c = [(d + x, y, z) for z in (0, 3) for x, y in ((0, 0), (12, 0), (12, 12), (0, 12))]
+        for a, b, e, f in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+            tris += [(c[a], c[b], c[e]), (c[a], c[e], c[f])]
+    stl = '%s/two_%d.stl' % (tmp, os.getpid() + id(k))
+    with open(stl, 'wb') as f:
+        f.write(b' ' * 80 + struct.pack('<I', len(tris)) + b''.join(struct.pack('<12fH', 0, 0, 0, *[q for p in t for q in p], 0) for t in tris))
+    st = dict(zip(('configfile', 'toolhead', 'mats'), k.get('configfile', 'toolhead', 'gcode_macro _JKS_MATERIALS')))
+    cfg, why = jks_engine.slice_cfg('two_PLA.stl', st['configfile']['settings'], {}, st, st['mats']['db'])
+    if not cfg:
+        return ['two blocks: %s' % why]
+    cfg['label'] = has
+    r = subprocess.run([sys.executable, REPO + '/engine/jks_slicer.py', stl, stl + '.gcode', json.dumps(cfg)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with open(stl + '.gcode') as f:
+        text = f.read()
+    if r.returncode or ('EXCLUDE_OBJECT' in text) != has:
+        return ['two blocks: labels %s, printer can skip %s, %s' % ('EXCLUDE_OBJECT' in text, has, r.stdout.decode()[-200:])]
+    if not has:
+        return []
+    boxes = {m[0]: [float(q) for q in re.findall(r'-?[\d.]+', m[1])] for m in re.findall(r'EXCLUDE_OBJECT_DEFINE NAME=(\S+) \S+ POLYGON=(\S+)', text)}
+    text = re.sub(r'(EXCLUDE_OBJECT_START NAME=\S+)', r'\1\nGET_POSITION', re.sub(r'(EXCLUDE_OBJECT_END NAME=\S+)', r'GET_POSITION\n\1', text))
+    text = text.replace('_JKS_LAYER_HOOK LAYER=8\n', '_JKS_LAYER_HOOK LAYER=8\nEXCLUDE_OBJECT NAME=two_PLA_2\n')
+    with open(k.gcodes + '/two.gcode', 'w') as f:
+        f.write(text)
+    bad = play(k, 'two.gcode', 100)[:2]
+    at = [[float(q) for q in m] for m in re.findall(r'toolhead: X:(-?[\d.]+) Y:(-?[\d.]+) Z:(-?[\d.]+) E:(-?[\d.]+)', '\n'.join(k.out))]
+    seen = collections.Counter()
+    names = re.findall(r'EXCLUDE_OBJECT_START NAME=(\S+)', text)
+    if len(at) != 2 * len(names):
+        return bad + ['two blocks: %d positions for %d stretches' % (len(at), len(names))]
+    for i, (n, a, b) in enumerate(zip(names, at[::2], at[1::2])):
+        if i // 2 == 7:                 # Klipper still does the first 5 moves after it is asked
+            continue
+        gone = n.endswith('_2') and i // 2 > 7
+        q = boxes[n]
+        in_it = q[0] - 1 < b[0] < q[4] + 1 and q[1] - 1 < b[1] < q[5] + 1
+        seen[n, gone] += 1
+        if gone and (in_it or abs(b[3] - a[3]) > 0.01) or not gone and (not in_it or b[3] - a[3] < 1):
+            bad.append('two blocks: %s %s, but the nozzle ended at %s and pushed %.2f mm' % (n, 'was skipped' if gone else 'prints', b[:3], b[3] - a[3]))
+    if len(seen) != 3:
+        bad.append('two blocks: not all of it was seen: %s' % dict(seen))
+    return bad[:3]
 
 
 def updated(k, seed):
@@ -512,6 +570,7 @@ def main():
             jobs.append((n, 'pause and cancel', lambda k: interrupted(k) if 'pause_resume' in k.get('configfile')['config'] else []))
             jobs.append((n, 'parking and restart', lambda k: parks(k) + saving(k)))
             jobs.append((n, 'slicer', lambda k: done.update(sliced=2) or sliced(k, tmp, 'cube_20mm', 'PLA') + sliced(k, tmp, 'scraper', 'PETG')))
+            jobs.append((n, 'slicer, skip a part', lambda k: done.update(sliced=1) or skipped(k, tmp)))
             jobs.append((n, 'slicer, Benchy', lambda k: done.update(sliced=1) or sliced(k, tmp, '3DBenchy_nosupport', 'PLA')))
 
             def press(k, seed=a.seed * 100 + i):

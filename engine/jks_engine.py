@@ -40,7 +40,7 @@ import zlib
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.7'
+VERSION = '0.6.8'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -538,7 +538,7 @@ def read_slicer(head, tail, commands, sections, aliases):
         tips.append('%s calls %s, which this printer does not have - Klipper says Unknown command each time. Delete that line.'
                     % (label, c))
     if 'exclude_object' in sections and 'EXCLUDE_OBJECT_DEFINE' not in head:
-        tips.append('Label objects is off (Others, G-code output), so JKS meshes the whole bed and you cannot skip a failed part.')
+        tips.append('Label objects is off (Others, G-code output), so with several parts on the bed you cannot skip one that fails.')
     if re.search(r'^G[23] ', head, re.M) and 'gcode_arcs' not in sections:
         bad.append('The file has arc moves (G2 / G3) but printer.cfg has no [gcode_arcs], so Klipper stops at the first one. '
                    'Turn off Arc fitting in the slicer, or add [gcode_arcs].')
@@ -727,6 +727,10 @@ def slice_cfg(name, cfg, saved, st, db, pick=''):
         pad = 15                    # a mesh stays off the edge by about this much
         bed = [max(bed[0], a[0] - pad), max(bed[1], a[1] - pad), min(bed[2], b[0] + pad), min(bed[3], b[1] + pad)]
     flow = between(cal('max_flow'), 0.5, 100, None)
+    # what JKS_SPEED_TEST put to use, else printer.cfg. Not the toolhead: the last print may have turned that down.
+    use = saved.get('jks_speed_use') if isinstance(saved.get('jks_speed_use'), dict) else {}
+    most = between(use.get('a'), 50, 100000, between(pr.get('max_accel'), 50, 100000, between(th.get('max_accel'), 50, 100000, 3000.0)))
+    shaper = saved.get('jks_shaper_auto') if isinstance(saved.get('jks_shaper_auto'), dict) else {}
     out = {'material': material, 'name': os.path.basename(name), 'tool': tool,
            'nozzle': between(saved.get('jks_nozzle'), 0.1, 2, between(e.get('nozzle_diameter'), 0.1, 2, 0.4)),
            'nozzle_type': re.sub(r'[^a-z_]', '', str(saved.get('jks_nozzle_type') or '')),
@@ -738,29 +742,60 @@ def slice_cfg(name, cfg, saved, st, db, pick=''):
            'bridge_flow': between(cal('bridge_flow'), 0.3, 2, None),
            'bridge_speed': between(cal('bridge_speed'), 1, 300, None), 'min_layer_time': between(cal('min_layer_time'), 0, 120, None), 'shrink': cal('shrink'),
            'elephant_foot': cal('elephant_foot'), 'filament': between(e.get('filament_diameter'), 1, 3.2, 1.75),
-           'accel': between(th.get('max_accel'), 50, 100000, 3000.0), 'bed': bed, 'round': round_bed, 'height': hi[2] - max(0.0, lo[2]),
+           # corners stay sharp up to what the input shaper test said. Without a test 5000 is plenty.
+           'accel': min(most, between(shaper.get('accel'), 500, 100000, 5000.0)), 'max_accel': most,
+           'scv': between(saved.get('jks_scv'), 0.1, 50, between(pr.get('square_corner_velocity'), 0.1, 50, None)),
+           'cruise': between(pr.get('minimum_cruise_ratio'), 0, 0.99, None), 'max_speed': between(use.get('v'), 10, 3000, between(pr.get('max_velocity'), 10, 3000, None)), 'bed': bed, 'round': round_bed, 'height': hi[2] - max(0.0, lo[2]),
            'supports': not {'NOSUPPORT', 'NOSUPPORTS'} & set(words)}
     if out['nozzle_temp'] > float(e.get('max_temp') or 999) - 5:
         return None, '%s needs %dC and this hotend stops at %s.' % (material, out['nozzle_temp'], e.get('max_temp'))
     return {k: v for k, v in out.items() if v is not None}, ''
 
 
-# What the printer can't know: what the part is for. [(key, label, [(choice, slicer settings)])], the first is the normal one
-SLICE_SETS = [
-    ('strength', 'Strength', [('normal', {}), ('strong', {'walls': 4, 'infill': 0.34}), ('light', {'walls': 2, 'infill': 0.1})]),
-    ('layers', 'Layers', [('normal', {}), ('fine', {'layer': 0.3}), ('thick', {'layer': 0.65})]),       # layer: parts of the nozzle
-    ('brim', 'Brim', [('automatic', {}), ('on', {'brim': 5}), ('off', {'brim': 0})]),
-    ('supports', 'Supports', [('automatic', {}), ('off', {'supports': False})]),
-]
+# What the printer can't know: what the part is for. Numbers, as JKS_SLICE_NUMBERS saves them and the popup offers them.
+SLICE_NUMS = [('walls', 'Walls', '%s', (1, 2, 3, 4, 5, 6, 8, 10)), ('infill', 'Infill', '%s%%', (0, 5, 10, 15, 20, 25, 30, 40, 50, 70, 100)),
+              ('layer', 'Layer height', '%s mm', (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75)),         # layer: parts of the nozzle
+              ('brim', 'Brim', '%s mm', ('auto', 0, 3, 5, 8, 10, 15)), ('supports', 'Supports', '%s', ('auto', 'off'))]
 
 
-def slice_sets(cfg, chosen):
-    """cfg with the choices from the popup put in: {'strength': 'strong'}."""
+def slice_number(key, value, nozzle=0.4):
+    """A setting as the number that is used, None for automatic, or for anything that is no number."""
+    if key == 'supports':
+        return 'off' if str(value).lower() in ('0', 'off', 'false') else None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(value, bool) or not -1e6 < v < 1e6:
+        return None
+    if key == 'layer':
+        return round(min(max(v, 0.08, 0.2 * nozzle), max(0.08, 0.75 * nozzle)), 3)
+    lo, hi = {'walls': (1, 10), 'infill': (0, 100), 'brim': (0, 20)}[key]
+    return int(round(min(max(v, lo), hi)))
+
+
+def slice_numbers(saved, chosen, nozzle=0.4):
+    """{'walls': 4, ...}: what was picked for this STL, else what is saved for all of them. Automatic ones are left out."""
+    saved = saved if isinstance(saved, dict) else {}
+    out = {k: slice_number(k, chosen.get(k, saved.get(k)), nozzle) for k, _, _, _ in SLICE_NUMS}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def slice_show(numbers, nozzle=0.4):
+    """{'walls': '4', 'infill': '15%', ...} for the popup."""
+    normal = {'walls': 3, 'infill': 15, 'layer': round(nozzle * 0.5, 3)}
+    normal.update(numbers)
+    return {k: unit % normal[k] if k in normal else 'automatic' for k, _, unit, _ in SLICE_NUMS}
+
+
+def slice_sets(cfg, numbers):
+    """The slicer's settings with those numbers put in."""
     out = dict(cfg)
-    for key, _, choices in SLICE_SETS:
-        out.update(dict(choices).get(chosen.get(key), {}))
-    if 0 < out.get('layer', 0):
-        out['layer'] = max(0.08, round(out['layer'] * out['nozzle'], 2))
+    out.update({k: numbers[k] for k in ('walls', 'layer', 'brim') if k in numbers})
+    if 'infill' in numbers:
+        out['infill'] = numbers['infill'] / 100.0
+    if numbers.get('supports') == 'off':
+        out['supports'] = False
     return out
 
 
@@ -1575,7 +1610,8 @@ class PrinterSession:
         self.http = 'http://%s:%d' % (host, self.port)
         self.features = list(FEATURES)
         self.slicing, self.slice_todo, self.slice_task = True, [], None
-        self.slice_opts = {}           # sliced file name -> what was chosen under Settings
+        self.slice_opts = {}           # sliced file name -> the numbers picked for it under Settings
+        self.slice_base = {}           # sliced file name -> (nozzle, the numbers saved for every STL)
         self.slice_after = False       # it waited for a print
         self.slice_again = set()       # STLs that changed while they were being sliced
         self.slice_crc = 0             # which version was sliced last
@@ -2054,14 +2090,18 @@ class PrinterSession:
         db = {}
         for m in mats:
             db.update((st.get(m) or {}).get('db') or {})
-        cfg, missing = slice_cfg(name, st['configfile']['settings'], (st.get('save_variables') or {}).get('variables') or {}, st, db, material)
+        saved = (st.get('save_variables') or {}).get('variables') or {}
+        cfg, missing = slice_cfg(name, st['configfile']['settings'], saved, st, db, material)
         self.sliced[slice_name(path, root)] = (root, path, material)
         self.slice_again.discard((root, path))
         if not cfg:
             e = jks_slicer.Refuse(missing)
             e.materials = getattr(missing, 'materials', ())
             raise e
-        cfg = slice_sets(cfg, self.slice_opts.get(slice_name(path, root)) or {})
+        cfg['label'] = 'exclude_object' in self.sections        # not in Klipper's settings: that section has no options
+        target = slice_name(path, root)
+        self.slice_base[target] = cfg['nozzle'], saved.get('jks_slice')
+        cfg = slice_sets(cfg, slice_numbers(saved.get('jks_slice'), self.slice_opts.get(target) or {}, cfg['nozzle']))
         cfg['side'] = side
         # after a print, that part can still be on the bed
         after = self.slice_after or (st.get('print_stats') or {}).get('state') in ('complete', 'cancelled', 'error')
@@ -2111,7 +2151,6 @@ class PrinterSession:
             return False
         if await self.slice_newer(root, path):
             return False
-        target = slice_name(path, root)
         await loop.run_in_executor(None, lambda: self._http_upload(target, gcode, 'gcodes'))
         await self.slice_done(name, target, cfg, info, after)
         return True
@@ -2124,20 +2163,40 @@ class PrinterSession:
                 for q in sides[:3]]
 
     async def slice_settings(self, target, key, side):
-        """The Settings popup. Every press of a button goes to its next choice, and Slice it uses them."""
+        """The Settings popup: walls shows the numbers to pick from, walls:4 picks one, and Slice it uses them."""
+        nozzle, saved = self.slice_base.get(target, (0.4, {}))
         chosen = self.slice_opts.setdefault(target, {})
-        for k, _, choices in SLICE_SETS:
-            if k == key:
-                names = [q[0] for q in choices]
-                at = names.index(chosen.get(k, names[0]))
-                chosen[k] = names[(at + 1) % len(names)]
-        lines = ['_JKS_PROMPT_OPEN TITLE="Settings: %s"' % clean(os.path.basename(self.sliced[target][1])),
-                 '_JKS_PROMPT_TEXT MSG="Press one to change it. Temperature, flow, retraction and the bed come from your printer and your JKS tests."']
-        for k, label, choices in SLICE_SETS:
-            lines.append('_JKS_PROMPT_BUTTON LABEL="%s: %s" CMD="_JKS_SLICE_SET FILE=%s SIDE=%d SET=%s"'
-                         % (label, chosen.get(k, choices[0][0]), target, side, k))
-        lines += ['_JKS_PROMPT_BUTTON LABEL="Slice it" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d" STYLE=primary' % (target, side),
-                  '_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+        key, _, value = key.lower().partition(':')
+        pick = next((q for q in SLICE_NUMS if q[0] == key), None)
+        if pick and value:
+            got = slice_number(key, value, nozzle)
+            chosen[key] = 'auto' if got is None else got
+            pick = None
+        now = slice_numbers(saved, chosen, nozzle)
+        show = slice_show(now, nozzle)
+        cmd = 'CMD="_JKS_SLICE_SET FILE=%s SIDE=%d SET=%%s"' % (target, side)
+        title = clean(os.path.basename(self.sliced[target][1]))
+        if pick:
+            _, label, unit, values = pick
+            values = [slice_number(key, v * nozzle, nozzle) for v in values] if key == 'layer' else list(values)
+            if key in now:
+                values.append(now[key])
+            order = sorted({v for v in values if not isinstance(v, str)})
+            values = [v for v in dict.fromkeys(values) if isinstance(v, str)] + order
+            lines = ['_JKS_PROMPT_OPEN TITLE="%s: %s"' % (label, title)]
+            for v in values:
+                text = {'auto': 'automatic'}.get(v, v) if isinstance(v, str) else unit % v
+                lines.append('_JKS_PROMPT_BUTTON LABEL="%s" %s%s' % (text, cmd % ('%s:%s' % (key, v)), ' STYLE=primary' if text == show[key] else ''))
+            lines += ['_JKS_PROMPT_BUTTON LABEL="Back" %s FOOTER=1' % (cmd % 'show'), '_JKS_PROMPT_SHOW']
+        else:
+            lines = ['_JKS_PROMPT_OPEN TITLE="Settings: %s"' % title,
+                     '_JKS_PROMPT_TEXT MSG="Press one to pick another number. Temperature, flow, retraction and the bed come from your printer and your JKS tests."']
+            lines += ['_JKS_PROMPT_BUTTON LABEL="%s: %s" %s' % (label, show[k], cmd % k) for k, label, _, _ in SLICE_NUMS]
+            lines.append('_JKS_PROMPT_BUTTON LABEL="Slice it" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d" STYLE=primary' % (target, side))
+            if now != slice_numbers(saved, {}, nozzle):
+                lines.append('_JKS_PROMPT_BUTTON LABEL="Use these for every STL" CMD="JKS_SLICE_NUMBERS %s"'
+                             % ' '.join('%s=%s' % (k.upper(), {'off': 0}.get(now.get(k, 'auto'), now.get(k, 'auto'))) for k, _, _, _ in SLICE_NUMS))
+            lines += ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
         await self.gcode('\n'.join(lines))
 
     async def slice_material(self, name, target, why, materials, side):
@@ -2154,13 +2213,9 @@ class PrinterSession:
     async def slice_done(self, name, target, cfg, info, after=False):
         h, m = divmod(int(info['seconds'] * 1.1) // 60 + 1, 60)     # its times are a little short
         lines = ['_JKS_PROMPT_OPEN TITLE="%s is sliced"' % clean(name),
-                 '_JKS_PROMPT_TEXT MSG="%s%s, %sC, bed %sC. %s x %s x %s mm, %s mm layers. About %s g and %s."'
+                 '_JKS_PROMPT_TEXT MSG="%s%s, %sC, bed %sC. %s x %s x %s mm. %d wall%s, %d%% infill, %s mm layers. About %s g and %s."'
                  % (cfg['material'], ' on T%d' % cfg['tool'] if cfg.get('tool') is not None else '', cfg['nozzle_temp'], cfg['bed_temp'],
-                    info['size'][0], info['size'][1], info['size'][2], info['layer'], info['grams'], '%d h %d min' % (h, m) if h else '%d min' % m)]
-        chosen = self.slice_opts.get(target) or {}
-        extra = ['%s %s' % (label.lower(), chosen[k]) for k, label, choices in SLICE_SETS if chosen.get(k, choices[0][0]) != choices[0][0]]
-        if extra:
-            lines.append('_JKS_PROMPT_TEXT MSG="Your settings: %s."' % ', '.join(extra))
+                    info['size'][0], info['size'][1], info['size'][2], info['walls'], 's'[:info['walls'] != 1], info['infill'], info['layer'], info['grams'], '%d h %d min' % (h, m) if h else '%d min' % m)]
         if info['brim']:
             lines.append('_JKS_PROMPT_TEXT MSG="It gets a %d mm brim so it stays put."' % info['brim'])
         if info.get('supports'):
@@ -2170,8 +2225,9 @@ class PrinterSession:
             lines.append('_JKS_PROMPT_TEXT MSG="Lying on another side it needs less support. Turning it slices it again."')
         if after:
             lines.append('_JKS_PROMPT_TEXT MSG="Is the bed clear? Take the last print off before you press Print it."')
-        lines += ['_JKS_PROMPT_TEXT MSG="The first time, look at %s in the G-code viewer before you print it."' % target,
+        lines += ['_JKS_PROMPT_TEXT MSG="It is saved as %s in your G-code files. To see it before it prints, press Look at it first."' % target,
                   '_JKS_PROMPT_BUTTON LABEL="Print it" CMD="_JKS_SLICE_PRINT FILE=%s" STYLE=%s' % (target, 'warning' if info['warn'] or after else 'primary'),
+                  '_JKS_PROMPT_BUTTON LABEL="Look at it first" CMD="_JKS_SLICE_LOOK FILE=%s"' % target,
                   *self.side_buttons(target, info.get('sides') or []),
                   '_JKS_PROMPT_BUTTON LABEL="Settings" CMD="_JKS_SLICE_SET FILE=%s SIDE=%d"' % (target, cfg.get('side') or 0),
                   '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
@@ -3069,6 +3125,8 @@ class PrinterSession:
             elif 'set' in args:
                 await self.slice_settings(str(args.get('file')), str(args['set']), int(side) if re.match(r'\d$', str(side)) else 0)
             else:
+                if side is None:                # from the start: with the saved numbers
+                    self.slice_opts.pop(slice_name(path, root), None)
                 await self.slice_ask(root, path, int(side) if re.match(r'\d$', str(side)) else 0, material)
         elif action == 'ping':
             await self.say('Engine %s is answering, with: %s.' % (VERSION, ', '.join(self.features)))

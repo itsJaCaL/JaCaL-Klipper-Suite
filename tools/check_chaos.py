@@ -38,7 +38,7 @@ open(sys.argv[2] + '.part', 'w').write('x')
 time.sleep(0.05)
 import os
 open(sys.argv[2] + '.part', 'w').write('; crc %d' % zlib.crc32(data)); os.replace(sys.argv[2] + '.part', sys.argv[2])
-print(json.dumps({'seconds': 60, 'size': [1, 1, 1], 'layer': 0.2, 'grams': 1, 'brim': 0, 'supports': False, 'warn': [], 'sides': [], 'layers': 5}))
+print(json.dumps({'seconds': 60, 'size': [1, 1, 1], 'layer': 0.2, 'walls': 3, 'infill': 15, 'grams': 1, 'brim': 0, 'supports': False, 'warn': [], 'sides': [], 'layers': 5}))
 '''
 
 

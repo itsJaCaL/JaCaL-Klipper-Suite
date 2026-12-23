@@ -1278,6 +1278,19 @@ check(c and (c['material'], c['nozzle_temp'], c['bed_temp'], c['max_flow'], c['r
       == ('PETG', 245, 80, 14.5, 0.6, 0.6, 7), 'saved values are used: %r %r' % (c, why))
 check(c['bed'] == [15, 5, 215, 225] and c['height'] == 270 and not c['round'], 'the bed is where the mesh is, not where the nozzle reaches: %r' % (c['bed'],))
 check('chamber' in c and c['chamber'] == 0 and 'tool' not in c, 'no chamber heater, no MMU')
+def limits(sv, printer, live=5000):
+    c = E.slice_cfg('p.stl', dict(CFG1, printer=dict(printer, kinematics='corexy')), dict(SV, **sv), {'toolhead': dict(TH['toolhead'], max_accel=live)}, DB)[0]
+    return tuple(c.get(k) for k in ('accel', 'max_accel', 'max_speed', 'scv', 'cruise'))
+
+
+big = {'max_accel': 31800, 'max_velocity': 765, 'square_corner_velocity': 5.0, 'minimum_cruise_ratio': 0.5}
+for sv, printer, want in (({'jks_shaper_auto': {'accel': 8300}, 'jks_scv': 12.0}, big, (8300, 31800, 765, 12, 0.5)), ({}, big, (5000, 31800, 765, 5, 0.5)),
+                          ({'jks_shaper_auto': {'accel': 8300}}, dict(big, max_accel=3500), (3500, 3500, 765, 5, 0.5)),
+                          ({'jks_speed_use': {'v': 300, 'a': 4000}}, big, (4000, 4000, 300, 5, 0.5)), ({}, {}, (900, 900, None, None, None)),
+                          ({'jks_shaper_auto': 'x', 'jks_speed_use': [1], 'jks_scv': 'y'}, big, (5000, 31800, 765, 5, 0.5)),
+                          ({'jks_shaper_auto': {'accel': 0}, 'jks_speed_use': {'v': 0, 'a': None}}, big, (5000, 31800, 765, 5, 0.5))):
+    got = limits(sv, printer, 900)
+    check(got == want, 'acceleration and speed limits for a sliced part: %r, not %r' % (got, want))
 c, why = E.slice_cfg('box_PLA_v2.stl', CFG1, SV, TH, DB)
 check(c is None and why.materials == ('PETG', 'PLA') and 'says PLA, but PETG is loaded' in why, 'name and loaded material differ: you pick: %r' % why)
 check(E.slice_cfg('box_PLA_v2.stl', CFG1, SV, TH, DB, 'PETG')[0]['material'] == 'PETG', 'picked: the loaded one')
@@ -1327,9 +1340,15 @@ check('no settings' in E.slice_cfg('a.stl', CFG1, {'jks_material': 'ODD'}, TH, {
 check(E.clean('a\rG28\x01 b\x7f\nc') == 'a G28  b c', 'no control characters in a popup: %r' % E.clean('a\rG28\x01 b\x7f\nc'))
 
 
-c = E.slice_sets({'nozzle': 0.4, 'supports': False}, {'strength': 'strong', 'layers': 'thick', 'brim': 'off', 'supports': 'automatic'})
-check(c == {'nozzle': 0.4, 'supports': False, 'walls': 4, 'infill': 0.34, 'layer': 0.26, 'brim': 0}, 'settings to slicer values, nosupport in the name stays: %r' % c)
-check(E.slice_sets({'nozzle': 0.2}, {'layers': 'fine'})['layer'] == 0.08 and E.slice_sets({'nozzle': 0.4}, {}) == {'nozzle': 0.4}, 'no layers thinner than 0.08')
+nums = E.slice_numbers({'walls': 5, 'infill': 20, 'brim': 3}, {'infill': 40, 'layer': 0.26, 'brim': 'auto', 'supports': 'off'})
+check(nums == {'walls': 5, 'infill': 40, 'layer': 0.26, 'supports': 'off'}, 'the numbers for this STL go before the saved ones: %r' % nums)
+c = E.slice_sets({'nozzle': 0.4, 'supports': True}, nums)
+check(c == {'nozzle': 0.4, 'supports': False, 'walls': 5, 'infill': 0.4, 'layer': 0.26}, 'numbers to slicer values: %r' % c)
+check(E.slice_sets({'nozzle': 0.4, 'supports': False}, E.slice_numbers({}, {'supports': 'auto'})) == {'nozzle': 0.4, 'supports': False}, 'nosupport in the name stays')
+check(E.slice_numbers({'layer': 0.3}, {}, 0.2) == {'layer': 0.15} and E.slice_numbers({'layer': 0.08}, {}, 0.8) == {'layer': 0.16}, 'a saved layer height after a nozzle change')
+for bad in (None, 5, 'x', [], {'walls': None}, {'walls': 'nan'}, {'walls': 'inf'}, {'infill': [1]}, {'layer': 'thick'}, {'brim': True}, {'other': 1}):
+    check(E.slice_numbers(bad, {}) == {}, 'broken saved numbers %r' % bad)
+check(E.slice_show({'infill': 0, 'brim': 0}) == {'walls': '3', 'infill': '0%', 'layer': '0.2 mm', 'brim': '0 mm', 'supports': 'automatic'}, 'as people read them')
 
 
 def cube_stl(size, holes=False):
@@ -1340,11 +1359,12 @@ def cube_stl(size, holes=False):
     return b'\0' * 80 + struct.pack('<I', len(f)) + b''.join(struct.pack('<12fH', 0, 0, 0, *v[a], *v[b], *v[c], 0) for a, b, c in f)
 
 
-def slice_run(data, busy_for=0, notify=('gcodes', 'cube.stl'), slow=False, off=False, status=200, file=None, last='standby'):
+def slice_run(data, busy_for=0, sections=('extruder', 'exclude_object'), notify=('gcodes', 'cube.stl'), slow=False, off=False, status=200, file=None, last='standby'):
     """A dropped STL, all the way to the popup, with the real slicer. Returns what was said, sent and uploaded."""
     async def go():
         s = E.PrinterSession('t/1', 'nowhere')
         s.has_hello, s.state, s.data_dir, s.slicing = True, 'ready', tempfile.mkdtemp(), not off
+        s.sections = set(sections)
         said, sent, up, runs = [], [], {}, []
 
         async def call(method, params=None, timeout=30):
@@ -1456,31 +1476,54 @@ async def turned():
     await s.slice_ask('gcodes', 'part.stl')
     await s.slice_task
     m = re.search(r'LABEL="Settings" CMD="_JKS_SLICE_SET FILE=(\S+) SIDE=(\d)"', sent[-1])
-    check(m and 'Your settings' not in sent[-1] and '; layer_height = 0.3\n' in up[-1][1], 'a Settings button, normal without it: %r' % sent[-1])
+    check(m and '; layer_height = 0.3\n' in up[-1][1], 'a Settings button, normal without it: %r' % sent[-1])
+    check('3 walls, 15% infill, 0.3 mm layers' in sent[-1], 'says the numbers')
 
     async def press(key):
         await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2), 'set': key}})
     before = len(up)
     await press('show')
-    check(all(q in sent[-1] for q in ('Strength: normal', 'Layers: normal', 'Brim: automatic', 'Supports: automatic', 'Slice it')), 'starts at the normal ones: %r' % sent[-1])
-    await press('strength')
-    check('Strength: strong' in sent[-1], 'next choice')
-    await press('strength')
-    await press('strength')
-    check('Strength: normal' in sent[-1], 'goes round')
+    check(all(q in sent[-1] for q in ('Walls: 3"', 'Infill: 15%"', 'Layer height: 0.3 mm"', 'Brim: automatic"', 'Supports: automatic"', 'Slice it'))
+          and 'every STL' not in sent[-1], 'starts at the normal ones: %r' % sent[-1])
+    await press('layer')
+    check(all('LABEL="%s mm" CMD="_JKS_SLICE_SET FILE=%s SIDE=0 SET=layer:%s"' % (v, m.group(1), v) in sent[-1] for v in (0.12, 0.18, 0.24, 0.3, 0.36, 0.42, 0.45))
+          and 'layer:0.3" STYLE=primary' in sent[-1], 'layer heights that fit a 0.6 nozzle: %r' % sent[-1])
+    await press('brim')
+    check('LABEL="automatic"' in sent[-1] and 'LABEL="0 mm"' in sent[-1] and sent[-1].count('primary') == 1, 'brim: %r' % sent[-1])
     await press('nonsense')
-    for key in ('strength', 'layers', 'brim', 'supports'):
+    await press('walls:nonsense')
+    check('Walls: 3"' in sent[-1], 'nonsense changes nothing')
+    for key in ('walls:2', 'walls:5', 'infill:35', 'layer:0.18', 'brim:4', 'supports:off'):
         await press(key)
-    check(len(up) == before and all(q in sent[-1] for q in ('Strength: strong', 'Layers: fine', 'Brim: on', 'Supports: off')), 'nothing sliced yet: %r' % sent[-1])
+    check(len(up) == before and all(q in sent[-1] for q in ('Walls: 5"', 'Infill: 35%"', 'Layer height: 0.18 mm"', 'Brim: 4 mm"', 'Supports: off"')), 'nothing sliced yet: %r' % sent[-1])
+    check('CMD="JKS_SLICE_NUMBERS WALLS=5 INFILL=35 LAYER=0.18 BRIM=4 SUPPORTS=0"' in sent[-1], 'can be kept: %r' % sent[-1])
+    await press('infill')
+    check('LABEL="35%"' in sent[-1] and sent[-1].index('"30%"') < sent[-1].index('"35%"') < sent[-1].index('"40%"'), 'your own number is in the list')
     await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2)}})
     await s.slice_task
     g = up[-1][1]
     check(len(up) == before + 1 and '; layer_height = 0.18\n' in g and 'TYPE:Brim' in g and 'TYPE:Support' not in g
-          and 'strength strong, layers fine, brim on, supports off' in sent[-1], 'the choices are used: %r' % sent[-1])
+          and '; wall_loops = 5\n' in g and '; sparse_infill_density = 35%\n' in g and '5 walls, 35% infill, 0.18 mm layers' in sent[-1], 'the numbers are used: %r' % sent[-1])
+    await s.do_remote({'action': 'slice', 'args': {'file': 'part.stl'}})
+    await s.slice_task
+    check('3 walls, 15% infill' in sent[-1], 'JKS_SLICE starts with the saved numbers again')
+
+    async def kept(method, params=None, timeout=30):
+        r = await call(method, params, timeout)
+        if 'save_variables' in r.get('status', {}):
+            r['status']['save_variables'] = {'variables': dict(SV, jks_slice={'walls': 1, 'infill': 50, 'supports': 0})}
+        return r
+    s.call = kept
+    await s.slice_ask('gcodes', 'part.stl')
+    await s.slice_task
+    check('1 wall, 50% infill' in sent[-1] and '; wall_loops = 1\n' in up[-1][1], 'an upload uses the saved numbers: %r' % sent[-1])
+    await press('show')
+    check('Walls: 1"' in sent[-1] and 'Supports: off"' in sent[-1] and 'every STL' not in sent[-1], 'and Settings shows them: %r' % sent[-1])
+    s.call = call
     await s.slice_ask('gcodes', 'other.stl')
     await s.slice_task
-    check('Your settings' not in sent[-1], 'only for that STL')
-    await s.do_remote({'action': 'slice', 'args': {'file': 'gone_jks.gcode', 'side': '0', 'set': 'brim'}})
+    check('3 walls, 15% infill' in sent[-1], 'only for that STL')
+    await s.do_remote({'action': 'slice', 'args': {'file': 'gone_jks.gcode', 'side': '0', 'set': 'brim:3'}})
     check('slice the STL again' in said[-1], 'Settings from before a restart')
     del up[2:]
     await s.slice_ask('gcodes', 'bad\udce9.stl')        # a name that can't be printed or asked for
@@ -1499,10 +1542,13 @@ said, sent, up, runs, left = slice_run(cube_stl(15))
 g = up.get(('gcodes', 'cube_jks.gcode'), '')
 check('EXTRUDER_TEMP=245' in g and g.endswith('_JKS_PRINT_END\n') and len(up) == 1, 'STL to G-code: %r %r' % (said, list(up)))
 check(len(sent) == 1 and 'TITLE="cube.stl is sliced"' in sent[0] and '_JKS_SLICE_PRINT FILE=cube_jks.gcode' in sent[0] and '15.0 x 15.0' in sent[0], 'popup: %r' % sent)
+check('EXCLUDE_OBJECT_DEFINE NAME=cube ' in g and 'EXCLUDE_OBJECT_END NAME=cube\n' in g, 'the part has a label')
+check('EXCLUDE_OBJECT' not in slice_run(cube_stl(15), sections=())[2].get(('gcodes', 'cube_jks.gcode'), 'EXCLUDE_OBJECT'), 'no labels for a printer that does not know them')
 check('SDCARD_PRINT_FILE' not in sent[0], 'never starts a print by itself')
 check(left == [], 'cleans up: %r' % left)
-r = E.read_slicer(g[:60000], g[-20000:], {'_JKS_PRINT_START', '_JKS_PRINT_END', 'SET_PRINT_STATS_INFO', '_JKS_LAYER_HOOK', '_JKS_START_WAIT'}, {'bed_mesh', 'extruder'}, False)
-check(not r['bad'], 'its own slicer check is happy: %r' % r['bad'])
+r = E.read_slicer(g[:60000], g[-20000:], {'_JKS_PRINT_START', '_JKS_PRINT_END', 'SET_PRINT_STATS_INFO', '_JKS_LAYER_HOOK', '_JKS_START_WAIT'}, {'bed_mesh', 'extruder', 'exclude_object'}, False)
+check(not r['bad'] and not r['tips'], 'its own slicer check is happy: %r' % r)
+check('LABEL="Look at it first" CMD="_JKS_SLICE_LOOK FILE=cube_jks.gcode"' in sent[0], 'you can look before it prints')
 said, sent, up, runs, left = slice_run(cube_stl(15, holes=True))
 check(not up and not sent and 'holes' in said[-1] and left == [], 'a broken model: says why: %r' % said)
 said, sent, up, runs, left = slice_run(cube_stl(15), busy_for=0.5)

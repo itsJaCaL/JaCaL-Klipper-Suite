@@ -2,6 +2,8 @@
 """Tests engine/jks_slicer.py on shapes whose maths is known: is every line inside the part, is a solid layer
 really solid, does the plastic add up to the part's volume. The checks do not use the slicer's own geometry."""
 import io
+import zlib
+import base64
 import math
 import os
 import random
@@ -82,7 +84,7 @@ def stl(tris, text=False):
     return b'\0' * 80 + struct.pack('<I', len(tris)) + b''.join(struct.pack('<12fH', 0, 0, 0, *t[0], *t[1], *t[2], 0) for t in tris)
 
 
-CFG = {'bed': [-150, -150, 150, 150], 'brim': 0}
+CFG = {'picture': False, 'bed': [-150, -150, 150, 150], 'brim': 0}
 
 
 def cut(tris, **cfg):
@@ -228,6 +230,16 @@ seg = follow(text)[0]
 ok('sparse inside, solid at top and bottom', {s[0] for s in seg[25]} == {'Outer wall', 'Inner wall', 'Sparse infill'}
    and all('Sparse infill' not in {s[0] for s in seg[n]} for n in (1, 4, 46, 50)))
 ok('infill really is about 15 %', 0.10 < sum(s[5] for s in seg[25] if s[0] == 'Sparse infill') * FIL / 0.2 / (20 - 2.6) ** 2 < 0.20)
+for want in (0, 5, 10, 15, 20, 25, 30, 40, 50, 70, 100):
+    # walls and infill are what was typed, measured in the layers that are not covered
+    for walls in (1, 4):
+        _, info, text = cut(prism(rect(0, 0, 60, 60), 0, 10), infill=want / 100.0, walls=walls, brim=0)
+        seg_ = follow(text)[0]
+        got = [sum(s[5] for s in seg_[n] if s[0] == 'Sparse infill') * FIL / 0.2 / (60 - 2 * walls * 0.41) ** 2 for n in range(20, 30)]
+        ok('%d %% infill with %d walls is %.1f %%' % (want, walls, 1000 * sum(got) / 100), abs(sum(got) / len(got) - want / 100.0) < 0.012 + 0.04 * want / 100)
+        lines_ = len({round(s[2], 2) for s in seg_[25] if 'wall' in s[0] and abs(s[2] - s[4]) < 0.001 and abs(s[1] - s[3]) > 40})
+        ok('%d walls: %d lines' % (walls, lines_), lines_ == 2 * walls and info['walls'] == walls and info['infill'] == want)
+        ok('says when the top can sag', any('sag' in q for q in info['warn']) == (want < 5))
 hashes = {hash(cut(box)[2]) for _ in range(2)}
 ok('the same file gives the same G-code', len(hashes) == 1)
 text_box = js.read_stl(stl(box, text=True))
@@ -596,6 +608,87 @@ for n, q in follow(text)[0].items():
     if hops != 3:
         break
 ok('four blocks: one after the other, %d hops in layer %d' % (hops, n), hops == 3)
+# labels: every body that stands apart has a name, so Klipper can skip one
+def labels(text):
+    """{name: box} and {name: extruding moves}. A skipped body must leave no pull-back behind, so each stretch adds up to 0."""
+    boxes = {m[0]: [float(q) for q in re.findall(r'-?[\d.]+', m[1])] for m in re.findall(r'EXCLUDE_OBJECT_DEFINE NAME=(\S+) CENTER=\S+ POLYGON=(\S+)', text)}
+    boxes = {n: (q[0], q[1], q[4], q[5]) for n, q in boxes.items()}
+    now, x, y, pull, moves, wrong = None, 0, 0, 0, {}, []
+    for line in text.splitlines():
+        a = {k: float(v) for k, v in re.findall(r' ([XYE])(-?[\d.]+)', line)} if re.match('G[01] ', line) else {}
+        if line.startswith('EXCLUDE_OBJECT_START'):
+            wrong += ['two at once: ' + line] if now else []
+            now, pull = line.split('NAME=')[1], 0
+        elif line.startswith('EXCLUDE_OBJECT_END'):
+            wrong += ['wrong end: ' + line] if line.split('NAME=')[1] != now else []
+            wrong += ['%s ends %.2f mm off' % (now, pull)] if abs(pull) > 1e-6 else []
+            now = None
+        elif 'X' in a:
+            if a.get('E', 0) > 0:
+                wrong += ['no label: ' + line] if now not in boxes else []
+                moves.setdefault(now, []).append((x, y, a['X'], a['Y']))
+            x, y = a['X'], a['Y']
+        elif 'E' in a and now:
+            pull += a['E']
+    return boxes, moves, wrong
+
+
+apart = [t for dx, dy in ((0, 0), (30, 0), (0, 30), (30, 30)) for t in prism(rect(dx, dy, dx + 20, dy + 20), 0, 4)]
+for what, tris, n, more in (('four blocks', apart, 4, {}), ('four blocks with brims', apart, 4, {'brim': 4}), ('one box', box, 1, {}),
+                            ('a hollow box', box + [t[::-1] for t in prism(rect(5, 5, 10, 10), 3, 6)], 1, {}),
+                            ('stacked bodies', prism(rect(0, 0, 20, 20), 0, 4) + prism(rect(5, 5, 15, 15), 4, 8), 1, {}),
+                            ('two tables', [t for d in (0, 40) for t in prism(rect(d + 8, 8, d + 12, 12), 0, 10) + prism(rect(d, 0, d + 20, 20), 10, 12)], 2, {})):
+    boxes, moves, wrong = labels(cut(tris, label=True, name='my part.stl', **more)[2])
+    ok('labels, %s: %s %s' % (what, sorted(boxes), wrong[:2]), len(boxes) == n and not wrong and sorted(moves) == sorted(boxes))
+    room = 0.1 + more.get('brim', 0) + (4 if 'tables' in what else 0)
+    far = [(b, s) for b, q in moves.items() for s in q for x, y in (s[:2], s[2:]) if not (boxes[b][0] - room <= x <= boxes[b][2] + room and boxes[b][1] - room <= y <= boxes[b][3] + room)]
+    ok('and every move is in its own part, %s: %s' % (what, far[:2]), not far)
+close = [t for d in (0, 11.1) for t in prism(rect(d, 0, d + 10, 0.4), 0, 2)]
+boxes, moves, wrong = labels(cut(close, label=True, nozzle=0.2, brim=3)[2])
+ok('two thin walls end to end: a short hop, and still a pull-back: %s' % wrong[:2], len(boxes) == 2 and not wrong)
+ok('a name Klipper can read', sorted(labels(cut(apart, label=True, name='my part (2).stl')[2])[0]) == ['my_part_2_%d' % n for n in (1, 2, 3, 4)])
+ok('no labels without [exclude_object]', 'EXCLUDE' not in cut(apart)[2])
+plain = [q for q in cut(box, label=True)[2].splitlines() if not q.startswith('EXCLUDE')]
+ok('one part: the same moves with and without', plain == cut(box)[2].splitlines())
+
+# the pictures, read the way Moonraker's metadata.py does
+def pictures(text):
+    out = {}
+    for m in re.finditer(r"(thumbnail(?:_[A-Za-z0-9]+)?) begin([;/\+=\w\s]+?); \1 end", text):
+        got = re.split(r"\r?\n", m.group(2).replace('; ', ''))
+        w, h, n = [int(q) for q in re.findall(r'\d+', got[0])]
+        data = ''.join(got[1:-1])
+        ok('the length of the %d picture' % w, len(data) == n and w == h)
+        raw = base64.b64decode(data)
+        ok('it is a PNG', raw[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', raw[16:24]) == (w, h))
+        size = struct.unpack('>I', raw[33:37])[0]
+        flat = zlib.decompress(raw[41:41 + size])
+        ok('whole', len(flat) == h * (4 * w + 1))
+        out[w] = [[tuple(flat[y * (4 * w + 1) + 1 + 4 * x:][:4]) for x in range(w)] for y in range(h)]
+    return out
+
+
+# a plate with a post on its front right corner
+post = prism(rect(0, 0, 40, 40), 0, 4) + prism(rect(30, 0, 40, 10), 4, 30)
+text = cut(post, picture=True)[2]
+pic = pictures(text[:200000])
+ok('two pictures %s' % sorted(pic), sorted(pic) == [32, 300])
+big = pic[300]
+seen = [(x, y) for y in range(300) for x in range(300) if big[y][x][3] > 128]
+ok('it fills the picture', 250 < max(max(q) for q in seen) - min(min(q) for q in seen) < 290)
+high = [x for x, y in seen if y < min(q[1] for q in seen) + 40]
+ok('the post is up, to the right of the middle', 150 < sum(high) / len(high) < 250)
+left, right = big[200][60], max((big[y][x] for x, y in seen), key=sum)
+ok('see-through around it', big[0][0][3] == 0 and big[299][0][3] == 0)
+ok('the top is lighter than the sides', len({big[y][x][:3] for x, y in seen}) >= 3 and right[0] > 200)
+ok('the start line is still close to the top', text.index('_JKS_PRINT_START') < 300000)
+ok('no picture when it is off', 'thumbnail' not in cut(post)[2])
+keep, js.draw = js.draw, None
+ok('a picture that fails does not stop the slicing', '_JKS_PRINT_END' in cut(post, picture=True)[2])
+js.draw = keep
+flat_ = js.thumbnails([((0, 0, 0), (1, 0, 0), (1, 0, 0))])
+ok('nothing to see: still a picture', len(pictures('\n'.join(flat_))) == 2)
+
 # the first solid layer over infill: round threads, slower, with the fan, across the infill lines
 job, info, text = cut(box, infill=0.15)
 seg = follow(text)[0]
@@ -651,6 +744,45 @@ for n in range(40):
 job = cut(cone)[0]
 off = max(abs((max(x for x, _ in job.outline[k][0]) - min(x for x, _ in job.outline[k][0])) - (20 - (k + 0.5) * 0.0016)) for k in range(1, job.count))
 ok('a wall that leans in very slowly still does: %.3f' % off, off < 0.03 and len({id(q) for q in job.outline}) > 2)
+# print time: what Klipper's own toolhead.py makes of the same moves
+square = [(20, 90, 1, 0), (20, 90, 0, 1), (20, 90, -1, 0), (20, 90, 0, -1)]
+zigzag = [(3, 110, 1, 0), (0.45, 110, 0, 1), (3, 110, -1, 0), (0.45, 110, 0, 1)] * 10
+circle = [(0.5, 50, math.cos(k / 10), math.sin(k / 10)) for k in range(63)]
+for name, path, one, two in (('square', square, 0.9992, 0.9255), ('zigzag', zigzag, 1.7356, 1.0124), ('circle', circle, 0.6467, 0.6362)):
+    got = js.travel_time(path, 3000, 5, 0.5), js.travel_time(path, 8000, 12, 0)
+    ok('print time of a %s: %.4f %.4f' % ((name,) + got), abs(got[0] - one) < 2e-4 and abs(got[1] - two) < 2e-4)
+ok('no moves take no time', js.travel_time([], 3000, 5, 0.5) == 0)
+
+# the inner wall ends next to where the outer wall starts, so nothing is pulled back and nothing strings
+for name, shape in (('ball', ball(12)), ('two boxes', prism(rect(0, 0, 30, 20), 0, 4) + prism(rect(40, 0, 60, 20), 0, 4))):
+    text, steps, at, last, pulls = cut(shape)[2], [], None, '', 0
+    for line in text.splitlines():
+        m = re.match(r'G[01] X(-?[\d.]+) Y(-?[\d.]+)', line)
+        if m:
+            p = float(m.group(1)), float(m.group(2))
+            if line[1] == '0':
+                step = math.hypot(p[0] - at[0], p[1] - at[1]) if at else 0
+            at = p
+        elif line.startswith('G1 E-'):
+            pulls += 1
+        elif line.startswith(';TYPE:'):
+            if (last, line) == (';TYPE:Inner wall', ';TYPE:Outer wall'):
+                steps.append((step, pulls))
+            last, pulls = line, 0
+        elif line.startswith(';LAYER'):
+            last = ''
+    near = sum(1 for d, n in steps if d < 1.5 and not n)
+    ok('%s: %d of %d outer walls start next to the inner one' % (name, near, len(steps)), len(steps) > 15 and near >= 0.45 * len(steps))
+
+# acceleration: set for the print, and given back
+text = cut(prism(rect(0, 0, 10, 10), 0, 2), accel=4200, max_accel=9000, max_speed=400)[2]
+limits = re.findall(r'^SET_VELOCITY_LIMIT .*$', text, re.M)
+ok('acceleration is set and given back: %r' % limits, limits == ['SET_VELOCITY_LIMIT ACCEL=4200', 'SET_VELOCITY_LIMIT ACCEL=9000'])
+ok('acceleration is set before the first line and given back after the last', text.index(limits[0]) < text.index(';TYPE') < text.rindex(' E0.') < text.index(limits[1]))
+for most, want in ((400, 240), (765, 300), (100, 100), (200, 150)):
+    got = {int(f) for f in re.findall(r'^G0 .*F(\d+)', cut(prism(rect(0, 0, 10, 10), 0, 2), max_speed=most)[2], re.M)}
+    ok('travel at %d mm/s when the limit is %d: %r' % (want, most, got), got == {want * 60})
+
 if hasattr(os, 'fork'):
     ball_ = ball(14, 90)
     few = [js.Job([tuple(t) for t in ball_], {'bed': [0, 0, 220, 220], 'helpers': k}) for k in (0, 3)]

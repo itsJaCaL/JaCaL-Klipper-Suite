@@ -2,6 +2,20 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.11 (Macro) and Engine 0.6.8
+
+- **Numbers instead of light, normal and strong.** Settings in the slicer popup now shows walls, infill in %, layer height in mm and brim in mm, and you pick a number. `JKS_SLICE_NUMBERS WALLS=4 INFILL=20 LAYER=0.16 BRIM=5` sets them for every STL (`auto` lets JKS pick again), and `SUPPORTS=0` leaves supports out. The popup says which numbers a part was sliced with.
+- **Infill is the percentage it says.** It used to be rounded to every so many lines, so 40% would have been 50%. The normal 15% was really 14%.
+- **Sliced STLs keep to your input shaper result.** The file never said how fast to speed up, so a printer with a high `max_accel` in printer.cfg used all of it, also on outer walls. Now it is what the shaper test found, or 5000 without a test, and never more than printer.cfg allows. After the print your own limit is back.
+- **Less stringing from the slicer.** An inner wall now ends next to where the outer wall starts, so the nozzle steps across instead of pulling the filament back and travelling there. About 1 in 8 of all pull-backs are gone. Support lines are printed in a shorter order, and moves without printing are faster when `max_velocity` allows it.
+- **The print time of a sliced STL is right now.** It uses the same sums as Klipper. The Benchy was said to take 68 minutes and really is 56.
+- **Slicing curved parts is faster.** The slowest step takes less than half the time and gives exactly the same result.
+- **Look at a sliced STL before it prints.** The popup only had Print it, Settings and Not now. "Look at it first" closes it and says where the file is, and `JKS_SLICE` then has a button to print it.
+- **Pictures of sliced STLs** in the file list, the preview and on KlipperScreen. JKS draws the part itself. Files sliced before this need slicing again.
+- **Label objects is on in sliced STLs.** Every body that stands apart gets a name, so you can skip one that fails and print the rest: Pause, then Skip a failed part. Bodies that touch count as one. It needs `[exclude_object]` in printer.cfg. For other slicers the message no longer says JKS meshes the whole bed: that depends on MESH_MIN and MESH_MAX.
+
+After updating: restart Klipper, then JKS Engine.
+
 ## 0.6.10 (Macro) and Engine 0.6.7
 
 - **Turn the part over before you print it.** When an STL would need clearly less support lying on another side, the "sliced" popup has "Turn it" buttons with the new size and how much still hangs over. Press one and it is sliced again that way. A part that is too tall or too long gets the same buttons when another side fits.

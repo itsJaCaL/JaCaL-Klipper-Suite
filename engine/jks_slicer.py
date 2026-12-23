@@ -12,19 +12,22 @@ guessing. For anything that matters use a real slicer.
 
 Standard library only, Python 3.7 or newer, so it also runs on a Sonic Pad or a rooted printer.
 """
+import base64
 import json
 import math
 import os
 import pickle
 import random
+import re
 import struct
 import sys
 import time
+import zlib
 
-DEFAULTS = {
+DEFAULTS = {'picture': True, 'label': False, 
     'material': 'PLA', 'nozzle': 0.4, 'nozzle_temp': 210, 'bed_temp': 60, 'chamber': 0, 'fan_min': 100, 'fan_max': 100,
     'max_flow': 10.0, 'retract': 0.8, 'retract_speed': 35, 'filament': 1.75, 'shrink': 100.0, 'elephant_foot': 0.0,
-    'bridge_flow': 1.0, 'bridge_speed': 25, 'min_layer_time': 8, 'accel': 3000,
+    'bridge_flow': 1.0, 'bridge_speed': 25, 'min_layer_time': 8, 'accel': 3000, 'scv': 5.0, 'cruise': 0.5, 'max_speed': 250, 'max_accel': None,
     'bed': [0, 0, 220, 220], 'round': False, 'height': 250, 'tool': None, 'nozzle_type': '',
     'layer': 0, 'walls': 3, 'infill': 0.15, 'bottom': 0.8, 'top': 1.0, 'brim': None, 'supports': True, 'side': 0, 'name': 'part.stl',
     'helpers': 0,
@@ -322,25 +325,39 @@ def _resolve(loops, rnd, wobble):
                 p = (ax + dx * t, ay + dy * t)
                 if int((p[1] - y0) * inv) != r:        # the row it is in finds it, once
                     continue
-                cuts.setdefault(i, []).append((t, p))
-                cuts.setdefault(j, []).append((u, p))
-    out, first = {}, 0
+                turn = -1 if den > 0 else 1                 # what is on the left of i after it. For j the other way round
+                cuts.setdefault(i, []).append((t, p, turn))
+                cuts.setdefault(j, []).append((u, p, -turn))
+    out, keep, first, by_place = {}, [], 0, lambda c: c[0]
     for last in ends:
-        # From one crossing to the next a line has the same on its left all the way, so one look is enough for the lot
-        runs, run = [], []
+        # From one crossing to the next a line has the same on its left all the way, and a crossing changes that by one.
+        # So one good look for each loop is enough: the rest is counting.
+        runs, run, turns = [], [], []
+        best, at = -1.0, 0
         for i in range(first, last):
             a, b = edges[i]
-            for _, p in sorted(cuts[i], key=lambda c: c[0]) if i in cuts else ():
-                run.append((a, p, i))
-                runs.append(run)
-                run, a = [], p
+            if i in cuts:
+                found = cuts[i]
+                if len(found) > 1:
+                    found.sort(key=by_place)
+                for _, p, turn in found:
+                    run.append((a, p, i))
+                    runs.append(run)
+                    turns.append(turn)
+                    run, a = [], p
             run.append((a, b, i))
         first = last
         if runs and run:
             runs[0] = run + runs[0]                     # round the corner where the loop was opened
         elif run:
             runs.append(run)
-        for run in runs:
+            turns.append(0)
+        for n, run in enumerate(runs):
+            for s, e, _ in run:
+                if abs(e[1] - s[1]) > best:
+                    best, at = abs(e[1] - s[1]), n
+
+        def look(run):
             s, e, i = max(run, key=lambda q: abs(q[1][1] - q[0][1]))
             mx, my = (s[0] + e[0]) / 2, (s[1] + e[1]) / 2
             w = 0
@@ -350,9 +367,20 @@ def _resolve(loops, rnd, wobble):
                 (x1, y1), (x2, y2) = edges[j]
                 if (y1 <= my) != (y2 <= my) and x1 + (my - y1) * (x2 - x1) / (y2 - y1) > mx:
                     w += 1 if y2 > y1 else -1
-            left, right = (w + 1, w) if edges[i][1][1] > edges[i][0][1] else (w, w - 1)
-            if left > 0 and right <= 0:
-                out.setdefault(run[0][0], []).append([q[1] for q in run])
+            return w + 1 if edges[i][1][1] > edges[i][0][1] else w
+
+        counted = sum(turns) == 0                       # all the way round it has to come out where it began
+        left = look(runs[at]) if runs and counted else 0
+        for n in range(at, at + len(runs)):
+            run = runs[n % len(runs)]
+            if not counted:
+                left = look(run)
+            if left == 1:
+                keep.append((first, n % len(runs), run))
+            left += turns[n % len(runs)]
+    keep.sort(key=lambda k: k[:2])
+    for _, _, run in keep:
+        out.setdefault(run[0][0], []).append([q[1] for q in run])
     res = []
     for s in list(out):
         while out.get(s):
@@ -762,11 +790,18 @@ class Job:
         self.count = max(1, int(round(size[2] / self.h)))
         if abs(self.count * self.h - size[2]) > 0.05 * size[2]:
             self.warn.append('it is %.2f mm tall and prints %.2f mm, because layers are %s mm' % (size[2], self.count * self.h, self.h))
+        self.bodies = self.separate() if c['label'] else []
+        self.pictures = []
+        if c['picture']:
+            try:
+                self.pictures = thumbnails(tris)
+            except Exception:                       # a file without a picture prints just as well
+                pass
         self.paths = []
         self.midair = []            # (layer, outline) of every bit that starts on nothing
 
-    def closed_spaces(self):
-        """Hollows with no way out: pieces of the mesh that face inwards."""
+    def pieces(self):
+        """The triangles of the mesh, sorted into pieces that hang together."""
         m, up = self.mesh, list(range(len(self.mesh.v)))
 
         def root(i):
@@ -779,8 +814,38 @@ class Job:
         parts = {}
         for t in m.t:
             parts.setdefault(root(t[0]), []).append(t)
+        return list(parts.values())
+
+    def separate(self):
+        """The bodies that stand apart on the bed, as (name, box). Klipper can skip one of them and print the rest."""
+        v, boxes = self.mesh.v, []
+        for ts in self.pieces():
+            xs, ys = [v[q][0] for t in ts for q in t], [v[q][1] for t in ts for q in t]
+            boxes.append([min(xs), min(ys), max(xs), max(ys)])
+        if len(boxes) > 500:                            # loose bits, like engraved text: one part
+            boxes = [[f(b[i] for b in boxes) for i, f in enumerate((min, min, max, max))]]
+        done = []
+        while boxes:
+            b = boxes.pop()
+            near = [q for q in boxes + done if b[0] - 1 < q[2] and q[0] < b[2] + 1 and b[1] - 1 < q[3] and q[1] < b[3] + 1]
+            if near:
+                boxes = [q for q in boxes if q not in near] + [[f(q[i] for q in near + [b]) for i, f in enumerate((min, min, max, max))]]
+                done = [q for q in done if q not in near]
+            else:
+                done.append(b)
+        name = re.sub('[^A-Za-z0-9]+', '_', os.path.splitext(self.c['name'])[0]).strip('_')[:30] or 'part'
+        done.sort(key=lambda b: (round(b[1]), b[0]))
+        return [('%s_%d' % (name, n + 1) if len(done) > 1 else name, b) for n, b in enumerate(done)]
+
+    def body(self, p):
+        """The name of the body a point belongs to. Brim and supports go with the closest one."""
+        return min(self.bodies, key=lambda q: math.hypot(max(q[1][0] - p[0], 0, p[0] - q[1][2]), max(q[1][1] - p[1], 0, p[1] - q[1][3])))[0]
+
+    def closed_spaces(self):
+        """Hollows with no way out: pieces of the mesh that face inwards."""
+        m, parts = self.mesh, self.pieces()
         out = []
-        for ts in parts.values() if len(parts) > 1 else ():
+        for ts in parts if len(parts) > 1 else ():
             if sum(dot(m._rel(m.v[a]), cross(m._rel(m.v[b]), m._rel(m.v[c]))) for a, b, c in ts) < -6:
                 hole = Mesh.__new__(Mesh)
                 hole.v, hole.t = m.v, [(a, c, b) for a, b, c in ts]
@@ -1003,7 +1068,12 @@ class Job:
         self.outlines()
         up, down = max(2, int(math.ceil(c['top'] / h - 0.01))), max(2, int(math.ceil(c['bottom'] / h - 0.01)))
         walls = max(1, int(c['walls']))
-        every = max(1, int(round(1 / c['infill']))) if c['infill'] > 0 else 0
+        dense = min(1.0, max(0.0, c['infill']))
+
+        def filled(n, i):
+            """Is there an infill line in row n? The rows it takes add up to the percentage that was asked for."""
+            n += (i % 2) / 2.0 / dense
+            return math.floor(n * dense + 1e-9) != math.floor((n - 1) * dense + 1e-9)
         first = self.outline[0]
         base = abs(sum(area(l) for l in first))
         brim = c['brim']
@@ -1024,7 +1094,7 @@ class Job:
             if (i, a) not in whole:
                 whole[i, a] = scan(self.outline[i], a, s)
             return whole[i, a]
-        air = 0.0
+        air, sags = 0.0, False
         self.laid = self.wanted = 0.0
         # the walls of the layer below will do when the outline is the same, as on most parts
         twin = [0]                                      # the first layer with this outline
@@ -1100,7 +1170,7 @@ class Job:
                     hang = grow(hang, 0.6, full) if hang else []
                 full = minus(full, hang)
                 plain += [(n, p) for p in full if p[1] - p[0] > 0.2]
-                if full and near_below is not None and every != 1 and inner_below:
+                if full and near_below is not None and dense < 1 and inner_below:
                     if below is None:
                         below = scan(inner_below, a, s)
                     airy = covered(near_below, a, n, both(full, below.get(n, [])))
@@ -1110,8 +1180,9 @@ class Job:
                     full = minus(full, airy)
                 solid += [(n, p) for p in full if p[1] - p[0] > 0.2]
                 bridge += [(n, p) for p in hang]
-                if every and (n + (i % 2) * (every // 2)) % every == 0:
+                if dense and filled(n, i):
                     sparse += [(n, p) for p in minus(here, whole_row) if p[1] - p[0] > 1.0]
+            sags = sags or dense < 0.05 and any(p[1] - p[0] > 10 for _, p in over)
             if sum(p[1] - p[0] for _, p in over) * s < 20:          # a strip on a slope: the walls hold most of it
                 solid, over = plain, []
             for kind, part, flow in (('solid', solid, 1.0), ('sparse', sparse, 1.0), ('over', over, round_), ('bridge', bridge, c['bridge_flow'])):
@@ -1135,6 +1206,8 @@ class Job:
             self.warn.append('details thinner than %.2f mm are left out' % (w / 2))
         if air > 30 and not self.supported:
             self.warn.append('it has overhangs that want supports (about %.1f cm2), so expect a rough underside there' % (air / 100))
+        if sags:
+            self.warn.append('with %d%% infill the top has almost nothing under it, so it can sag' % round(100 * dense))
         if base < 20 and not brim:
             self.warn.append('it stands on only %.0f mm2' % base)
 
@@ -1291,12 +1364,17 @@ class Job:
             return False
         return over is here or not over.crossed(a, b) and over.holds(a)
 
+    @staticmethod
+    def seam(pts):
+        return max(range(len(pts)), key=lambda q: (round(pts[q][1], 1), pts[q][0]))
+
     def in_order(self, i, pos):
         """The paths of a layer, one piece of the part after the other, and what is closest first. Inside a piece the
         order stays: walls from the inside out, then the fill."""
         paths = self.paths[i]
         head = [p for p in paths if p[0] in ('support', 'roof', 'brim')]
         rest = paths[len(head):]
+        seams = [p[1][self.seam(p[1])] for p in rest if p[0] == 'outer' and p[2]]
         edges = sorted((l for l in self.outline[i] if area(l) > 0), key=area)
         boxes = [(min(p[0] for p in l), min(p[1] for p in l), max(p[0] for p in l), max(p[1] for p in l)) for l in edges]
         groups = {}
@@ -1306,25 +1384,51 @@ class Job:
             if len(edges) > 1:
                 k = next((n for n, (l, b) in enumerate(zip(edges, boxes)) if b[0] <= x <= b[2] and b[1] <= y <= b[3] and inside((x, y), [l])), -1)
             groups.setdefault(k, []).append(p)
-        at = [head[-1][1][-1] if head else pos]
+        at = [pos]
 
-        spots = {id(p): p[1][::max(1, len(p[1]) // 4)] if p[2] else (p[1][0], p[1][-1]) for p in rest}
+        def ready(p):
+            """A loop turned so that it starts where it should: an outer wall at the back, and an inner wall next to that spot,
+            so the nozzle only steps across to the outer wall."""
+            kind, pts, closed, flow = p
+            if not closed or kind == 'brim':
+                return p
+            n = 0
+            if kind == 'outer':
+                n = self.seam(pts)
+            elif seams:
+                few = pts[::max(1, len(pts) // 12)]
+                x, y = min(seams, key=lambda s: min([(q[0] - s[0]) ** 2 + (q[1] - s[1]) ** 2 for q in few]))
+                n = min(range(len(pts)), key=lambda k: (pts[k][0] - x) ** 2 + (pts[k][1] - y) ** 2)
+            elif at[0][0] is not None:
+                return p
+            return (kind, pts[n:] + pts[:n], closed, flow[n:] + flow[:n] if isinstance(flow, list) else flow, True)
+
+        groups = {k: [ready(p) for p in g] for k, g in groups.items()}
+        spots = {id(p): (p[1][0],) if len(p) > 4 else p[1][::max(1, len(p[1]) // 4)] if p[2] else (p[1][0], p[1][-1])
+                 for g in [head] + list(groups.values()) for p in g}
 
         def far(p):
             x, y = at[0]
             return min([(q[0] - x) ** 2 + (q[1] - y) ** 2 for q in spots[id(p)]])
 
-        out, left = list(head), list(groups.values())
-        while left:
-            now = left.pop(min(range(len(left)), key=lambda n: min(map(far, left[n][:20]))) if at[0][0] is not None and len(left) > 1 else 0)
+        out, left = [], list(groups.values())
+        while head or left:
+            if head:
+                now, head = head, []
+            else:
+                now = left.pop(min(range(len(left)), key=lambda n: min(map(far, left[n][:20]))) if at[0][0] is not None and len(left) > 1 else 0)
             while now:
                 n = next((n for n, p in enumerate(now) if p[0] != now[0][0]), len(now))
                 alike, now = now[:n], now[n:]
                 while alike:
                     p = alike.pop(min(range(len(alike)), key=lambda k: far(alike[k])) if at[0][0] is not None and 1 < len(alike) < 300 else 0)
-                    out.append(p)
+                    if p[2] and len(p) == 4:            # start where the nozzle is
+                        pts, flow = p[1], p[3]
+                        n = min(range(len(pts)), key=lambda q: dist(at[0], pts[q])) if at[0][0] is not None else 0
+                        p = (p[0], pts[n:] + pts[:n], True, flow[n:] + flow[:n] if isinstance(flow, list) else flow)
+                    out.append(p[:4])
                     if p[2]:
-                        at[0] = min(p[1], key=lambda q: dist(at[0], q)) if at[0][0] is not None else p[1][0]
+                        at[0] = p[1][0]
                     else:
                         at[0] = p[1][0] if at[0][0] is not None and dist(at[0], p[1][-1]) < dist(at[0], p[1][0]) else p[1][-1]
         return out
@@ -1345,30 +1449,34 @@ class Job:
         pos = [None, None]
         lines = []
         rs = c['retract_speed']
+        # as fast as the printer allows, within reason: nothing comes out of the nozzle on the way
+        travel = min(300, c['max_speed'], max(SPEED['travel'], 0.6 * c['max_speed']))
+
+        moves = []                                  # since the last stop: [(length, speed, x and y direction)]
 
         def move(p, speed, e=0.0):
             d = dist(pos, p) if pos[0] is not None else 0
+            if d > 1e-6:
+                moves.append((d, speed, (p[0] - pos[0]) / d, (p[1] - pos[1]) / d))
             pos[0], pos[1] = p
             e_all[0] += e
-            # a move at speed v also costs about v / accel to get going again
-            t_all[0] += d / speed + (min(speed / c['accel'], math.sqrt(d / c['accel'])) if d else 0)
-            return d
+
+        def stop(more=0.0):
+            t_all[0] += travel_time(moves, c['accel'], c['scv'], c['cruise']) + more
+            del moves[:]
+        pull = c['retract'] / rs
 
         def layer(i, slow, todo):
             z = (i + 1) * h
             lines.append('G1 Z%.3f F600' % z)
+            stop(h / 10 + 0.01)
             fan = None
             pulled = True
+            name = None
             for k, (kind, path, closed, flow) in enumerate(todo):
                 pts = list(path)
                 if closed:
-                    if kind == 'outer':         # the seam goes to the back
-                        at = max(range(len(pts)), key=lambda q: (round(pts[q][1], 1), pts[q][0]))
-                    else:
-                        at = min(range(len(pts)), key=lambda q: dist(pos, pts[q])) if pos[0] is not None else 0
-                    pts = pts[at:] + pts[:at + 1]
-                    if isinstance(flow, list):
-                        flow = flow[at:] + flow[:at]
+                    pts.append(pts[0])              # in_order chose the start
                 elif pos[0] is not None and dist(pos, pts[-1]) < dist(pos, pts[0]):
                     pts.reverse()
                 flows = flow if isinstance(flow, list) else [flow] * len(pts)
@@ -1378,15 +1486,21 @@ class Job:
                 if kind not in ('bridge', 'over'):
                     v = max(min(v, 10), v * slow)
                 far = pos[0] is None or dist(pos, pts[0]) > 1.5
-                if far and not pulled and (kind == 'outer' or not self.hidden(i, tuple(pos), pts[0])):
+                new = self.body(path[0]) if self.bodies else None
+                if not pulled and (new != name or far and (kind == 'outer' or not self.hidden(i, tuple(pos), pts[0]))):
                     lines.append('G1 E-%.3f F%d' % (c['retract'], rs * 60))
-                    t_all[0] += c['retract'] / rs
+                    stop(pull)
                     pulled = True
-                lines.append('G0 X%.3f Y%.3f F%d' % (pts[0][0], pts[0][1], SPEED['travel'] * 60))
-                move(pts[0], SPEED['travel'])
+                if new != name:                         # always with the filament pulled back, so a skipped part leaves nothing behind
+                    if name:
+                        lines.append('EXCLUDE_OBJECT_END NAME=%s' % name)
+                    lines.append('EXCLUDE_OBJECT_START NAME=%s' % new)
+                    name = new
+                lines.append('G0 X%.3f Y%.3f F%d' % (pts[0][0], pts[0][1], travel * 60))
+                move(pts[0], travel)
                 if pulled:
                     lines.append('G1 E%.3f F%d' % (c['retract'], rs * 60))
-                    t_all[0] += c['retract'] / rs
+                    stop(pull)
                     pulled = False
                 want = 0 if i == 0 else (c['fan_max'] if kind in ('bridge', 'over') or slow < 0.8 else c['fan_min'])
                 if want != fan:
@@ -1404,6 +1518,9 @@ class Job:
                     lines.append('G1 X%.3f Y%.3f E%.5f%s' % (p[0], p[1], e, f))
                     f = ''
             lines.append('G1 E-%.3f F%d' % (c['retract'], rs * 60))
+            stop(pull)
+            if name:
+                lines.append('EXCLUDE_OBJECT_END NAME=%s' % name)
         body = []
         for i in range(self.count):
             keep = (list(pos), e_all[0], t_all[0])
@@ -1421,13 +1538,17 @@ class Job:
                                    ';LAYER_CHANGE', ';Z:%.3f' % ((i + 1) * h), ';HEIGHT:%.3f' % h] + lines))
         grams = e_all[0] * fil / 1000 * DENSITY.get(c['material'].split('-')[0], 1.24)
         self.info = {'layers': self.count, 'grams': round(grams, 1), 'filament_mm': round(e_all[0]), 'seconds': int(t_all[0]),
-                     'size': [round(q, 1) for q in self.size], 'layer': h, 'width': w, 'brim': self.brim, 'supports': self.supported, 'warn': self.warn,
+                     'size': [round(q, 1) for q in self.size], 'layer': h, 'width': w, 'walls': max(1, int(c['walls'])), 'infill': int(round(100 * c['infill'])), 'brim': self.brim, 'supports': self.supported, 'warn': self.warn,
                      'material': c['material'], 'volume': round(self.mesh.volume, 1)}
         tool = c['tool']
         start = ['; generated by JKS little slicer 1', '; file: %s' % ''.join(q for q in c['name'] if 31 < ord(q) < 127),
-                 '; layer_height = %s' % h, '; line_width = %s' % w, '; filament_type = %s' % c['material'],
+                 '; layer_height = %s' % h, '; line_width = %s' % w, '; wall_loops = %d' % self.info['walls'], '; sparse_infill_density = %d%%' % self.info['infill'],
+                 '; filament_type = %s' % c['material'],
                  '; total filament used [g] = %.2f' % grams, '; estimated printing time = %d s' % self.info['seconds']]
-        start += ['; note: %s' % q for q in self.warn]
+        start += ['; note: %s' % q for q in self.warn] + self.pictures
+        for name, (a, b, p, q) in self.bodies:
+            start.append('EXCLUDE_OBJECT_DEFINE NAME=%s CENTER=%.2f,%.2f POLYGON=[[%.2f,%.2f],[%.2f,%.2f],[%.2f,%.2f],[%.2f,%.2f]]'
+                         % (name, (a + p) / 2, (b + q) / 2, a, b, p, b, p, q, a, q))
         if tool is not None:
             start += ['MMU_START_SETUP INITIAL_TOOL=%d TOTAL_TOOLCHANGES=0 REFERENCED_TOOLS=%d TOOL_TEMPS=%d TOOL_MATERIALS=%s'
                       % (tool, tool, c['nozzle_temp'], c['material']), 'MMU_START_CHECK']
@@ -1436,13 +1557,123 @@ class Job:
                   % (c['bed_temp'], c['nozzle_temp'], c['chamber'], c['material'], c['nozzle'],
                      ' NOZZLE_TYPE=%s' % c['nozzle_type'] if c['nozzle_type'] else '', h, w, tool or 0, box[0], box[1], box[2], box[3]),
                   '_JKS_START_WAIT', '_JKS_START_WAIT', 'SET_PRINT_STATS_INFO TOTAL_LAYER=%d' % self.count,
-                  'G21', 'G90', 'M83', 'G1 E-%.3f F%d' % (c['retract'], rs * 60)]
-        end = ['M107'] + (['MMU_END'] if tool is not None else []) + ['_JKS_PRINT_END']
+                  'SET_VELOCITY_LIMIT ACCEL=%d' % c['accel'], 'G21', 'G90', 'M83', 'G1 E-%.3f F%d' % (c['retract'], rs * 60)]
+        end = ['SET_VELOCITY_LIMIT ACCEL=%d' % (c['max_accel'] or c['accel']), 'M107'] + (['MMU_END'] if tool is not None else []) + ['_JKS_PRINT_END']
         out.write('\n'.join(start) + '\n' + '\n'.join(body) + '\n' + '\n'.join(end) + '\n')
         return self.info
 
 
+def travel_time(moves, accel, scv, cruise):
+    """Seconds for moves [(length, speed, x and y direction)] from stop to stop. The same sums as Klipper's toolhead.py:
+    how fast it may take a corner, and with minimum_cruise_ratio how fast it goes on a short line."""
+    n = len(moves)
+    if not n:
+        return 0.0
+    turn, full, slow = scv * scv * (math.sqrt(2) - 1), 2.0 * accel, 2.0 * accel * (1 - cruise)
+    start, calm = [0.0] * n, [0.0] * n              # speed squared at the start of each move, by both rules
+    d0, s0, x0, y0 = moves[0]
+    for i in range(1, n):
+        d, s, x, y = moves[i]
+        most = min(s * s, s0 * s0, start[i - 1] + full * d0)
+        cos = x * x0 + y * y0                       # 1: straight on, -1: back
+        half = math.sqrt(max(0.5 * (1 + cos), 0.0))
+        side = math.sqrt(max(0.5 * (1 - cos), 0.0))
+        if half < 1 and side > 0:
+            most = min(most, half / (1 - half) * turn, 0.25 * half / side * full * min(d, d0))
+        start[i] = most
+        calm[i] = min(most, calm[i - 1] + slow * d0)
+        d0, s0, x0, y0 = d, s, x, y
+    after = after_calm = peak = 0.0
+    waiting, plan = 0, []
+    for i in range(n - 1, -1, -1):
+        d, s = moves[i][0], moves[i][1]
+        reach, reach_calm = after + full * d, after_calm + slow * d
+        v2, v2_calm, top = min(start[i], reach), min(calm[i], reach_calm), None
+        waiting += 1
+        if v2_calm < reach_calm:
+            if v2_calm + slow * d > after_calm or waiting > 1:
+                peak = (v2_calm + reach_calm) / 2
+            top = min((v2 + reach) / 2, s * s, peak)
+            waiting = 0
+        plan.append((d, v2, top, after))
+        after, after_calm = v2, v2_calm
+    t = last = 0.0
+    for d, v2, top, end in reversed(plan):
+        if top is None:                             # only slows down
+            top = min(last, v2)
+        a, b, v = math.sqrt(min(v2, top)), math.sqrt(min(end, top)), math.sqrt(top)
+        t += (2 * v - a - b) / accel + (d - (2 * v * v - a * a - b * b) / full) / v
+        last = top
+    return t
+
+
 DENSITY = {'PLA': 1.24, 'PETG': 1.27, 'PCTG': 1.23, 'ABS': 1.04, 'ASA': 1.07, 'TPU': 1.21, 'PA': 1.14, 'PC': 1.2, 'HIPS': 1.04, 'PVA': 1.23}
+
+
+def png(size, rows):
+    """A PNG file from rows of RGBA bytes."""
+    def part(name, data):
+        return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0))
+            + part(b'IDAT', zlib.compress(b''.join(b'\0' + bytes(r) for r in rows), 9)) + part(b'IEND', b''))
+
+
+def draw(tris, size, color=(255, 46, 147)):
+    """The part seen from the front, a bit from the right and above: {pixel: brightness} on a square of size x size."""
+    a, b = math.radians(30), math.radians(30)
+    ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+    # to the right, down on the picture, and towards you
+    flat = [[(p[0] * ca + p[1] * sa, (p[0] * sa - p[1] * ca) * sb - p[2] * cb, (p[0] * sa - p[1] * ca) * cb + p[2] * sb) for p in t] for t in tris]
+    us, vs = [p[0] for t in flat for p in t], [p[1] for t in flat for p in t]
+    u0, v0 = min(us), min(vs)
+    wide, high = max(us) - u0, max(vs) - v0
+    k = 0.92 * size / max(wide, high, 1e-6)
+    du, dv = (size - wide * k) / 2 - u0 * k, (size - high * k) / 2 - v0 * k
+    deep, seen = {}, {}
+    for t in flat:
+        (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = [(p[0] * k + du, p[1] * k + dv, p[2] * k) for p in t]
+        nx, ny, nz = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0), (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0), (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+        n = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nz >= 0 or not n:                        # y goes down, so a face you see turns the other way
+            continue
+        light = 0.35 + 0.65 * max(0.0, (0.35 * nx + 0.75 * ny - 0.56 * nz) / n)
+        zx, zy = -nx / nz, -ny / nz                 # how the depth changes along the picture
+        for y in range(max(0, math.ceil(min(y0, y1, y2) - 0.5)), min(size - 1, math.floor(max(y0, y1, y2) - 0.5)) + 1):
+            c = y + 0.5
+            cross = [xa + (c - ya) * (xb - xa) / (yb - ya) for xa, ya, xb, yb in ((x0, y0, x1, y1), (x1, y1, x2, y2), (x2, y2, x0, y0))
+                     if (ya <= c) != (yb <= c)]
+            if len(cross) < 2:
+                continue
+            for x in range(max(0, math.ceil(min(cross) - 0.5)), min(size - 1, math.floor(max(cross) - 0.5)) + 1):
+                z, at = z0 + (x + 0.5 - x0) * zx + (c - y0) * zy, y * size + x
+                if z > deep.get(at, -1e18):
+                    deep[at], seen[at] = z, light
+    return seen
+
+
+def thumbnails(tris, big=300, small=32, color=(255, 46, 147)):
+    """The two pictures Mainsail, Fluidd and KlipperScreen show, as G-code comments."""
+    fine = 2 * big if len(tris) < 60000 else big
+    seen, out = draw(tris, fine), []
+    for size in (small, big):
+        total = [[0.0, 0] for _ in range(size * size)]
+        for at, light in seen.items():
+            q = total[at // fine * size // fine * size + at % fine * size // fine]
+            q[0] += light
+            q[1] += 1
+        full = [0] * size                           # how many fine pixels go in each column or row
+        for i in range(fine):
+            full[i * size // fine] += 1
+        rows = []
+        for y in range(size):
+            row = bytearray()
+            for x in range(size):
+                light, n = total[y * size + x]
+                row += bytes([int(v * light / n) for v in color] + [min(255, 255 * n // (full[x] * full[y]))]) if n else b'\0\0\0\0'
+            rows.append(row)
+        text = base64.b64encode(png(size, rows)).decode('ascii')
+        out += ['; thumbnail begin %dx%d %d' % (size, size, len(text))] + ['; ' + text[i:i + 78] for i in range(0, len(text), 78)] + ['; thumbnail end']
+    return out
 
 
 def length(pts):

@@ -1197,7 +1197,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.10-macro', 'version in the link')
+    sim.require('jks_version=0.6.11-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1493,9 +1493,18 @@ def scenario_stl(macros, delayed):
     sim.step('_JKS_SLICE_SIDE FILE=my_part_jks.gcode SIDE=2')
     if not sim.saw("'side': '2'") and not sim.saw("'side': 2"):
         err('[stl] the side did not reach Engine: %s' % sim.log[-3:])
-    sim.step('_JKS_SLICE_SET FILE=my_part_jks.gcode SIDE=1 SET=strength')
-    if not sim.saw("'set': 'strength'"):
+    sim.step('_JKS_SLICE_SET FILE=my_part_jks.gcode SIDE=1 SET=infill:20')
+    if not sim.saw("'set': 'infill:20'"):
         err('[stl] the setting did not reach Engine: %s' % sim.log[-3:])
+    var = p['save_variables']['variables']
+    for line, want in (('WALLS=4 INFILL=20% LAYER=0.16 BRIM=0 SUPPORTS=0', {'walls': 4, 'infill': 20, 'layer': 0.16, 'brim': 0, 'supports': 0}),
+                       ('', None), ('INFILL=0', {'walls': 4, 'infill': 0, 'layer': 0.16, 'brim': 0, 'supports': 0}),
+                       ('WALLS=0', None), ('WALLS=2.5', None), ('INFILL=101 WALLS=5', None), ('LAYER=0.35', None), ('LAYER=nan', None), ('BRIM=x', None),
+                       ('LAYER=auto BRIM=auto SUPPORTS=1', {'walls': 4, 'infill': 0}), ('WALLS=auto INFILL=auto', {})):
+        was = var.get('jks_slice')
+        sim.step('JKS_SLICE_NUMBERS ' + line)
+        if var.get('jks_slice') != (was if want is None else want):
+            err('[stl] JKS_SLICE_NUMBERS %s saved %r' % (line, var.get('jks_slice')))
     sim.step('_JKS_SLICE_SET FILE=my_part_jks.gcode')
     if not sim.saw("'set': 'show'"):
         err('[stl] Settings did not reach Engine: %s' % sim.log[-3:])
@@ -1514,6 +1523,13 @@ def scenario_stl(macros, delayed):
     p['print_stats']['state'] = 'standby'
     sim.step('_JKS_SLICE_PRINT FILE=part_jks.gcode')
     sim.require('SDCARD_PRINT_FILE FILENAME=part_jks.gcode', 'the button prints the file')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_SLICE_LOOK FILE=part_jks.gcode')
+    sim.require('part_jks.gcode is in your G-code files', 'says where the file is')
+    if sim.saw('SDCARD_PRINT_FILE') or not sim.saw('prompt_end'):
+        err('[stl] looking first has to close the popup and print nothing')
+    sim.step('JKS_SLICE')
+    sim.require('Print part_jks.gcode|_JKS_SLICE_PRINT FILE=part_jks.gcode', 'JKS_SLICE offers the file you looked at')
     a, b = (0.0, 0.0), (12.0, 12.0)
     c = [(a[0], a[1]), (b[0], a[1]), (b[0], b[1]), (a[0], b[1])]
     tris = []
@@ -1531,7 +1547,7 @@ def scenario_stl(macros, delayed):
     for line in f.getvalue().splitlines():
         if line and not line.startswith(';'):
             sim.step(line)
-    known = {m.lower() for m in macros} | {'g0', 'g1', 'g21', 'g90', 'm83', 'm106', 'm107', 'set_print_stats_info'}
+    known = {m.lower() for m in macros} | {'g0', 'g1', 'g21', 'g90', 'm83', 'm106', 'm107', 'set_print_stats_info', 'set_velocity_limit'}
     for cmd in sorted({q.split()[0].lower() for q in f.getvalue().splitlines() if q and q[0] != ';'} - known):
         err('[stl] the sliced file uses %s, which nothing knows' % cmd)
     if sim.saw('Slicer did not send') or sim.saw('Slicer sent only'):

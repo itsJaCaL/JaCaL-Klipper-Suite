@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.6.10 and JKS Engine 0.6.7, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.6.11 and JKS Engine 0.6.8, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -130,17 +130,20 @@ Klipper and Moonraker have to run already. Engine needs Python 3.7 or newer and 
 
 ## Print a small STL without a slicer
 
-Put an STL in the G-code or config folder, or type `JKS_SLICE` and pick one. JKS Engine slices it for the loaded material with your calibrated temperature, max flow, retraction and the rest, then asks **Print it** or **Not now**. It never starts a print by itself. In Mainsail and Fluidd, upload the STL on the page with your config files.
+Put an STL in the G-code or config folder, or type `JKS_SLICE` and pick one. JKS Engine slices it for the loaded material with your calibrated temperature, max flow, retraction and the rest, then asks **Print it** or **Look at it first**. It never starts a print by itself. In Mainsail and Fluidd, upload the STL on the page with your config files.
 
 - For small, simple, single-colour parts: as big as your bed (a big detailed one can take long, and it stops after 45 minutes), 3 walls, 15% infill, 0.2 mm layers with a 0.4 nozzle, a brim when the part needs one. The part goes in the middle of the bed, the way it lies in the file. If another side down needs clearly less support, or only fits that way, the popup has a "Turn it" button that slices it again on that side.
-- **Settings** in the popup changes what the printer can't know: strength (walls and infill), layer height, brim and supports. It counts for that STL until Engine restarts. Everything else comes from your config and your tests.
+- **Settings** in the popup changes what the printer can't know: walls, infill %, layer height, brim and supports. Pick a number. It counts for that STL until you start it again with `JKS_SLICE` or Engine restarts. "Use these for every STL" keeps them. Everything else comes from your config and your tests.
+- **Your own numbers for every STL:** `JKS_SLICE_NUMBERS WALLS=4 INFILL=20 LAYER=0.16 BRIM=5 SUPPORTS=0`, any of them. `auto` lets JKS pick again. Mainsail and Fluidd show boxes to fill in next to that macro.
 - Supports go in by themselves where a part hangs over more than about 55 degrees. They are thin walls that snap off, with a small gap to the part. Put `nosupport` in the file name to leave them out: `hook_nosupport.stl`.
 - Narrow walls get narrower or wider lines, so a wall of 0.6 mm is as full as one of 3 mm. The thinnest it prints is half a line: about 0.23 mm with a 0.4 nozzle.
 - It refuses a part with holes in the model, one that doesn't fit, or one that starts in mid-air where no support fits, and says why.
 - Ready-made ones to try: a 20 mm cube, a scraper and a Benchy. Type `JKS_SLICE` and pick one.
 - Another material: put it in the file name, like `clip_PETG.stl`. If something else is loaded, a popup asks which one you mean. On Happy Hare it uses the selected tool, or the one in the name: `clip_T2.stl`.
 - It waits for a print or test to end, and stops slicing when a print starts.
-- Look at the result in the G-code viewer before the first few prints. For anything that matters, use a real slicer.
+- The STL stays where you put it. The result goes in the main G-code folder as `<name>_jks.gcode`, with a short code in the name when the STL was in another folder.
+- Several separate parts in one STL each get a label, so you can skip one that fails: press Pause, then **Skip a failed part**. It needs `[exclude_object]` in printer.cfg.
+- **Look at it first** closes the popup so you can open the file in the G-code viewer. Do that for the first few prints. Then start it from the file list, or type `JKS_SLICE` again. For anything that matters, use a real slicer.
 - `slice_stl: 0` under `[engine]` in `jks_engine.cfg` switches it off.
 
 ## Install by hand (no SSH, no updates)
@@ -158,7 +161,7 @@ Put an STL in the G-code or config folder, or type `JKS_SLICE` and pick one. JKS
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.6.10-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.6.11-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -226,6 +229,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_PRINT_START` / `_JKS_PRINT_END` | Called by OrcaSlicer |
 | `JKS_PAUSE` / `JKS_RESUME` / `JKS_CANCEL_PRINT` | Pause menu, reheat and prime on resume |
 | `JKS_HELP` | Lists the commands. `JKS_HELP FIND=word` searches all of them and copes with typos, `JKS_HELP ALL=1` shows the hidden ones too. |
+| `JKS_SLICE_NUMBERS` | Walls, infill, layer height, brim and supports for every sliced STL |
 | `JKS_SLICE` | Slice a small STL with your calibrated settings, `FILE=part.stl`, or a popup with your newest one, a cube, a scraper and a Benchy. Needs JKS Engine. |
 | `JKS_LOAD` / `JKS_UNLOAD` / `_JKS_M600` | Filament. On an MMU (Happy Hare, AFC, Trad Rack) they hand over to the MMU's own load and unload, and `JKS_LOAD` asks which gate (or `JKS_LOAD GATE=n`). |
 | `JKS_COLD_PULL` | Guided nozzle cleaning |
