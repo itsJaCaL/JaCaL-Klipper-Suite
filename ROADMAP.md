@@ -104,6 +104,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.5.0, input shaper in words (Macro and Engine):** `jks/calibrations/shaper.cfg`. Step 7 with an accelerometer goes through Engine when it has the `shaper` feature (older Engine: plain SHAPER_CALIBRATE as before). Engine runs SHAPER_CALIBRATE, reads Klipper's fitted shapers and pick for each axis, and says in words which shaper, what it does, how much ringing is left, the max_accel it allows against printer.cfg's, a lighter shaper when it is nearly as good, two strong peaks in the csv (something loose), and under 30 Hz. Saved as `jks_shaper_auto`; Save and restart uses SAVE_CONFIG. Not yet run on a real printer.
 
+**0.6.5 (Macro), numbers on every test print:** flat numbers come from `_JKS_CAL_TEXT`, raised ones from `_JKS_CAL_NUMBER`, and pressure advance is now an arrow pattern (`_JKS_CAL_PA_STEP`). `check_jks.py` reads every number back out of the toolpath, and checks for most tests that it matches the setting used there. Not run on a real printer yet.
+
 **0.6.4 (Macro), retraction tests you can read:** retraction length and retraction speed now use the temperature tower's shape without the fin (`_JKS_CAL_BAND_LAYER`, was `_JKS_CAL_TEMP_LAYER`), with the value on every band. Still to redo: pressure advance, minimum layer time, small area flow. Not run on a real printer yet.
 
 **0.6.3 (Macro), tests stop when Happy Hare's gate check fails:** a test file carried on after Happy Hare paused it, and ended up at the wrong temperature. It is now cancelled before anything heats, with the reason in a popup. Tests also give Happy Hare the temperature and material of the tool being tested instead of T0. Not run on a real printer yet.

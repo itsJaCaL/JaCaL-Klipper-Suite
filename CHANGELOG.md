@@ -2,6 +2,26 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.5 (Macro)
+
+Every calibration test print now shows its values, so nothing has to be counted. The popups start with the same value, like `PA 0.04 (arrow 5)`.
+
+- **Pressure advance:** 11 arrows, 4 layers tall, each with its PA printed in front of it (was 11 lines, one layer thick). About 1 g and 5 minutes.
+- **Towers with 10 mm bands and 8 mm numbers:** pressure advance tower, smooth time, ringing and overhang fan. The overhang test is now one tower with a leaning fin on every band.
+- **Minimum layer time:** a 14 mm tower (was 10) with 12 mm bands. The plain part above each number is the one to judge. It tries 15, 10, 7, 5 and 3 seconds, or 5, 3, 2, 1.5 and 1 with strong cooling.
+- **Corner speed:** the speeds are pressed into the left wall. 70 mm tall, was 35.
+- **Flow and ironing:** 25 mm squares (was 20) and more layers, with the percentage in front of each.
+- **Small area flow:** the flow in front of every island, and how long its lines are at the end of each bar.
+- **Scarf seam:** the length in front of each tube, and a post beside them with the flow of each band.
+- **Overhang speeds:** 4 mm zones, with each box's speeds printed behind it.
+- **Bridging, Z offset strip, adaptive PA, fit, holes, size and second nozzle:** numbers or letters beside each part.
+
+The taller tests take longer and use more filament. With a 0.4 mm nozzle the PA tower is about 16 g and 30 minutes, and needs 120 mm of Z.
+
+After updating: restart Klipper. No settings to change. A result still waiting from an older test can be picked as normal.
+
+Not run on a real printer yet.
+
 ## 0.6.4 (Macro)
 
 - **Retraction test you can read.** Same style as the temperature tower: 10 mm bands with the retraction in mm printed on the front of each, and an open 25 mm window that shows the strings. It pulls back only for the trips over the window. About 13 g and 50 minutes with a 0.4 mm nozzle, and it needs about 80 mm of Z.

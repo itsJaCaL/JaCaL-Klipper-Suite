@@ -1032,7 +1032,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.4-macro', 'version in the link')
+    sim.require('jks_version=0.6.5-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1436,6 +1436,132 @@ def check_temp_tower(sim, p):
         err('[Temp tower] temperatures not set in order: %s' % at)
 
 
+def test_lines(sim):
+    """Every printing move of a test: x, y, x2, y2, z, filament per mm, PA, M221 share, speed. And its flat number calls."""
+    x = y = z = pa = 0.0
+    share, f, on, out, calls = 1.0, 0.0, False, [], []
+    for l in sim.log:
+        on = on or l.startswith('_JKS_CAL_DRAW')
+        if on and l.startswith('_JKS_CAL_END'):
+            break
+        if not on:
+            continue
+        if l.startswith('_JKS_CAL_TEXT '):
+            calls.append(dict(t.split('=', 1) for t in l.split()[1:]))
+        elif l.startswith('SET_PRESSURE_ADVANCE ADVANCE='):
+            pa = float(l.split('ADVANCE=')[1].split()[0])
+        elif l.startswith('M221 S'):
+            share = float(l[6:]) / 100
+        elif l.startswith('G1 '):
+            a = dict((t[0], float(t[1:])) for t in l[3:].split())
+            f = a.get('F', f)
+            n = (a.get('X', x), a.get('Y', y), a.get('Z', z))
+            d = ((n[0] - x) ** 2 + (n[1] - y) ** 2) ** 0.5
+            if a.get('E', 0) > 0 and d > 0:
+                out.append((x, y, n[0], n[1], n[2], a['E'] / d, pa, share, f / 60))
+            x, y, z = n
+    return out, calls
+
+
+def off_line(px, py, m):
+    """How far a point is from the middle of a printed line."""
+    dx, dy = m[2] - m[0], m[3] - m[1]
+    t = max(0.0, min(1.0, ((px - m[0]) * dx + (py - m[1]) * dy) / (dx * dx + dy * dy)))
+    return ((px - m[0] - t * dx) ** 2 + (py - m[1] - t * dy) ** 2) ** 0.5
+
+
+def check_flat_numbers(sim, p):
+    """Read every flat number back from the lines on its layer, and keep it clear of everything else there."""
+    c = p['gcode_macro _JKS_CAL']
+    w, h = c['w'], c['h']
+    lines, calls = test_lines(sim)
+    for q in calls:
+        size, z = float(q.get('SIZE', 5)), float(q.get('Z', h))
+        sx, sg = size * 0.55, max(size * 0.3, 2 * w)
+        text, rot, al = q['TEXT'], q.get('ROT') == '1', q.get('ALIGN', 'C')
+        if not text or any(ch not in '0123456789.-XY' for ch in text):
+            err('[%s] can not print the number "%s"' % (c['test'], text))
+            continue
+        widths = [0 if ch in '1.' else (0.8 * sx if ch == '-' else sx) for ch in text]
+        long = sum(widths) + sg * (len(text) - 1)
+        u = {'C': -long / 2, 'R': -long, 'L': 0}[al]
+        X, Y = float(q['X']), float(q['Y'])
+
+        def at(du, v):
+            return (X - v, Y + u + du) if rot else (X + u + du, Y + v)
+        box = [at(0, 0), at(long, size)]
+        bx, by = sorted(b[0] for b in box), sorted(b[1] for b in box)
+        near = [m for m in lines if abs(m[4] - z) < 0.001 and min(m[0], m[2]) < bx[1] + 2 * w and max(m[0], m[2]) > bx[0] - 2 * w
+                and min(m[1], m[3]) < by[1] + 2 * w and max(m[1], m[3]) > by[0] - 2 * w]
+
+        def ink(du, v):
+            return any(off_line(*at(du, v), m) < 0.02 for m in near)
+        read = ''
+        for ch, wide in zip(text, widths):
+            if ch in 'XY':
+                read += ch if ink(0.75 * sx, 0.75 * size) and ink(0.25 * sx, 0.75 * size) else '?'
+            elif ch == '1':
+                read += '1' if ink(0, 0.25 * size) and ink(0, 0.75 * size) else '?'
+            elif ch == '.':
+                read += '.' if ink(0, 0.1 * size) and not ink(0, 0.3 * size) else '?'
+            elif ch == '-':
+                read += '-' if ink(wide / 2, size / 2) and not ink(wide / 2, size) else '?'
+            else:
+                spots = {'a': (0.5, 1), 'b': (1, 0.75), 'c': (1, 0.25), 'd': (0.5, 0), 'e': (0, 0.25), 'f': (0, 0.75), 'g': (0.5, 0.5)}
+                got = ''.join(sorted(k for k, (a, b) in spots.items() if ink(a * sx, b * size)))
+                read += next((n for n, v in SEVEN.items() if v == got), '?')
+            u += wide + sg
+        if read != text:
+            err('[%s] a number reads %s, should be %s' % (c['test'], read, text))
+        # nothing else on this layer may touch it (its own lines lie inside its box)
+        for m in near:
+            inside = all(bx[0] - 0.01 <= a <= bx[1] + 0.01 and by[0] - 0.01 <= b <= by[1] + 0.01 for a, b in ((m[0], m[1]), (m[2], m[3])))
+            if not inside:
+                steps = max(int((abs(m[2] - m[0]) + abs(m[3] - m[1])) / 0.2), 1)
+                for k in range(steps + 1):
+                    a, b = m[0] + (m[2] - m[0]) * k / steps, m[1] + (m[3] - m[1]) * k / steps
+                    if bx[0] - 0.95 * w < a < bx[1] + 0.95 * w and by[0] - 0.95 * w < b < by[1] + 0.95 * w:
+                        err('[%s] the number %s touches the test at X%.1f Y%.1f' % (c['test'], text, a, b))
+                        break
+                else:
+                    continue
+                break
+    return lines, calls
+
+
+def check_raised_numbers(sim, p, texts, mid, band, up0=1.0, tall=8.0, wall=None):
+    """Read the raised number of every band back from the lines in front of the wall."""
+    c = p['gcode_macro _JKS_CAL']
+    w, h = c['w'], c['h']
+    y0 = c['y0'] if wall is None else wall
+    lines = [m for m in test_lines(sim)[0] if m[1] == m[3] and m[1] < y0]
+    if len(c['vals']) != len(texts):
+        err('[%s] has %d bands, should be %d' % (c['test'], len(c['vals']), len(texts)))
+    stroke, cw, sg = max(1.2, 1.5 * w), tall * 0.7, tall * 0.2
+    lo, hi = (3 * stroke / 2 + (tall - 3 * stroke) / 2) / 2, tall - (3 * stroke / 2 + (tall - 3 * stroke) / 2) / 2
+    lo, hi = stroke + (tall - 3 * stroke) / 4, tall - stroke - (tall - 3 * stroke) / 4
+    places = {'a': (cw / 2, tall - 0.3), 'g': (cw / 2, tall / 2 + 0.2), 'd': (cw / 2, stroke - 0.3), 'f': (0.6, hi), 'b': (cw - 0.6, hi), 'e': (0.6, lo), 'c': (cw - 0.6, lo)}
+    for i, want in enumerate(texts):
+        wide = sum(stroke if ch == '.' else cw for ch in want) + sg * (len(want) - 1)
+        for line in (0, 1):
+            at, read = mid - wide / 2, ''
+
+            def ink(dx, up):
+                zl = (int((band * i + up0 + up) / h) + 1) * h
+                return any(abs(m[4] - zl) < 0.01 and abs(m[1] - (y0 - (line + 0.5) * w)) < 0.01
+                           and min(m[0], m[2]) - w / 2 <= at + dx <= max(m[0], m[2]) + w / 2 for m in lines)
+            for ch in want:
+                if ch == '.':
+                    read += '.' if ink(stroke / 2, stroke - 0.3) and not ink(stroke / 2, lo) else '?'
+                    at += stroke + sg
+                else:
+                    got = ''.join(sorted(k for k, (dx, up) in places.items() if ink(dx, up)))
+                    read += next((n for n, v in SEVEN.items() if v == got), '?')
+                    at += cw + sg
+            if read != want:
+                err('[%s] band %d line %d reads %s, should be %s' % (c['test'], i + 1, line, read, want))
+
+
 def check_retract_tower(sim, p, texts):
     """The retraction towers: every number readable, one pull back per trip over an open window."""
     c = p['gcode_macro _JKS_CAL']
@@ -1609,7 +1735,7 @@ def scenario_cal(macros, delayed):
     sim.require('SKEW_PROFILE LOAD=jks', 'skew loaded at print start')
     sim.require('drawing the pa test', 'print start hands over to the test')
     sim.require('SET_PRESSURE_ADVANCE ADVANCE=0.1', 'last PA line')
-    sim.require('action:prompt_begin Pick the best line (PLA)', 'PA pick popup')
+    sim.require('action:prompt_begin Pick the sharpest arrow (PLA)', 'PA pick popup')
     if p['gcode_macro _JKS_STATE']['phase'] != 'idle':
         err('[Calibrate] PA test did not finish: %s' % p['gcode_macro _JKS_STATE'])
     # the pick popup gets covered (main menu, a pause): it must still be reachable
@@ -1620,7 +1746,7 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_PROMPT_CLOSE')
     sim.out.clear()
     sim.step('JKS_PICK')
-    sim.require('action:prompt_begin Pick the best line (PLA)', 'JKS_PICK reopens the waiting result')
+    sim.require('action:prompt_begin Pick the sharpest arrow (PLA)', 'JKS_PICK reopens the waiting result')
     sim.step('_JKS_CAL_PICK KEY=pa VALUE=0.04 MATERIAL=PLA')
     if sv.get('jks_cal_pending'):
         err('[Calibrate] waiting result not cleared after picking')
@@ -1630,7 +1756,7 @@ def scenario_cal(macros, delayed):
     sim.step('_JKS_CAL_FLOW GO=1 CENTER=1.0 STEP=0.05')
     sim.require('M221 S90.0', 'first flow square')
     sim.require('M221 S110.0', 'last flow square')
-    sim.require('Square 5: 110%', 'flow pick popup')
+    sim.require('110% (square 5)', 'flow pick popup')
     sim.step('_JKS_CAL_PICK KEY=flow VALUE=0.95 MATERIAL=PLA')
     if sv.get('jks_cal_pla_flow') != 0.95:
         err('[Calibrate] flow not saved: %s' % sv)
@@ -1650,7 +1776,7 @@ def scenario_cal(macros, delayed):
     sim.out.clear()
     sim.step('_JKS_CAL_BRIDGE GO=1 KIND=flow START=0.7 STEP=0.1')
     sim.require('drawing the bridge test', 'print start hands over to the bridge test')
-    sim.require('Bridge 5: 110% flow', 'bridge flow pick popup')
+    sim.require('110% flow (bridge 5)', 'bridge flow pick popup')
     sim.require('M106 S255', 'full fan on the bridges')
     e_total, xs, ys, zmax, zc = 0.0, [], [], 0.0, 0.0
     for l in sim.log:
@@ -1667,10 +1793,11 @@ def scenario_cal(macros, delayed):
     grams = e_total * 3.14159 * 0.875 ** 2 / 1000 * 1.24
     if not 0.5 < grams < 3.0:
         err('[Calibrate] bridge test should use about 1.5 g, drew %.2f g' % grams)
-    if xs and (min(xs) < 100 or max(xs) > 200 or min(ys) < 120 or max(ys) > 180):
+    if xs and (min(xs) < 100 or max(xs) > 200 or min(ys) < 115 or max(ys) > 180):
         err('[Calibrate] bridge test drawn outside its box: X %.1f-%.1f Y %.1f-%.1f' % (min(xs), max(xs), min(ys), max(ys)))
-    if not 3.0 < zmax < 4.0:
-        err('[Calibrate] bridge test should top out just over 3mm: %.2f' % zmax)
+    if not 5.0 < zmax < 6.0:
+        err('[Calibrate] bridge test should top out just over 5mm: %.2f' % zmax)
+    check_flat_numbers(sim, p)
     if os.environ.get('JKS_DUMP_BRIDGE'):
         open(os.environ['JKS_DUMP_BRIDGE'], 'w').write('\n'.join(sim.log))
     print('  bridge test: %.2f g, X %.1f-%.1f, Y %.1f-%.1f, top %.2f mm' % (grams, min(xs), max(xs), min(ys), max(ys), zmax))
@@ -1682,7 +1809,7 @@ def scenario_cal(macros, delayed):
     sim.require('Bridge flow ratio', 'tells you where it goes in the slicer')
     sim.out.clear()
     sim.step('_JKS_CAL_BRIDGE GO=1 KIND=speed START=10 STEP=10')
-    sim.require('Bridge 5: 50 mm/s', 'bridge speed pick popup')
+    sim.require('50 mm/s (bridge 5)', 'bridge speed pick popup')
     sim.require('90% bridge flow', 'speed test uses the picked flow')
     sim.step('_JKS_CAL_PICK KEY=bridge_speed VALUE=30 MATERIAL=PLA')
     if sv.get('jks_cal_pla_bridge_speed') != 30.0:
@@ -1715,6 +1842,8 @@ def scenario_cal(macros, delayed):
     sim.require('SET_VELOCITY_LIMIT ACCEL=1200', 'first band accel (40% of 3000)')
     sim.require('SET_VELOCITY_LIMIT ACCEL=3000', 'top band at max accel')
     sim.require('prompt_begin Measure the ripples', 'ringing result popup')
+    cr = p['gcode_macro _JKS_CAL']
+    check_raised_numbers(sim, p, ['1200', '1500', '1800', '2100', '2400', '2700', '3000'], cr['x0'] + 20, 10)
     if not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=') for l in sim.log):
         err('[Calibrate] ringing test did not put the limits back')
     pend = sv.get('jks_cal_pending', {})
@@ -1781,7 +1910,7 @@ def scenario_cal(macros, delayed):
     sim.require('JKS: test stopped.', 'test stops')
     if '_JKS_CAL_TICK' in sim.timers or p['gcode_macro _JKS_CAL']['running']:
         err('[Calibrate] test timer still running after stop')
-    if sim.saw('Pick the best line'):
+    if sim.saw('Pick the sharpest arrow'):
         err('[Calibrate] a stopped test asked for a result')
     sim.autotick = True
     # temperature tower and retraction
@@ -1940,6 +2069,7 @@ def scenario_cal_more(macros, delayed):
             err('[Cal more] %s top %.2f mm, expected %s-%s' % (test, z, z_lo, z_hi))
         if p['gcode_macro _JKS_STATE']['phase'] != 'idle':
             err('[Cal more] %s did not finish' % test)
+        check_flat_numbers(sim, p)
         for want in picks:
             sim.require(want, '%s pick popup' % test)
         return g
@@ -1948,14 +2078,17 @@ def scenario_cal_more(macros, delayed):
     check_retract_tower(sim, p, ['20', '30', '40', '50', '60', '70'])
     sim.require('G1 E-0.6 F4200', 'retract speed band 6 at 70 mm/s with the saved length')
     sim.step('_JKS_CAL_PICK KEY=retract_speed VALUE=40 MATERIAL=PLA')
-    printed('_JKS_CAL_PA_TOWER GO=1 START=0 STEP=0.01', 'pa_tower', 2, 12, 54, 56, ['Band 11: PA 0.100'])
+    printed('_JKS_CAL_PA_TOWER GO=1 START=0 STEP=0.01', 'pa_tower', 12, 19, 109, 111, ['PA 0.1 (band 11 - top)'])
+    cb = p['gcode_macro _JKS_CAL']
+    check_raised_numbers(sim, p, ['0', '.01', '.02', '.03', '.04', '.05', '.06', '.07', '.08', '.09', '.1'], cb['x0'] + 15, 10)
     sim.require('SET_VELOCITY_LIMIT ACCEL=500 ACCEL_TO_DECEL=500 SQUARE_CORNER_VELOCITY=1', 'PA tower slow accel')
     if not any(l.startswith('SET_VELOCITY_LIMIT VELOCITY=') for l in sim.log):
         err('[Cal more] PA tower did not put the limits back')
     sim.step('_JKS_CAL_PICK KEY=pa VALUE=0.035 MATERIAL=PLA')
     if sv.get('jks_cal_pla_pa') != 0.035:
         err('[Cal more] PA tower pick not saved as pa: %s' % sv.get('jks_cal_pla_pa'))
-    printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25, ['Band 6: 0.06 s'])
+    printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 10, 18, 59, 61, ['0.06 s (band 6 - top)'])
+    check_raised_numbers(sim, p, ['.01', '.02', '.03', '.04', '.05', '.06'], p['gcode_macro _JKS_CAL']['x0'] + 25, 10)
     sim.require('SET_PRESSURE_ADVANCE ADVANCE=0.035 SMOOTH_TIME=0.06', 'smooth time bands use the saved PA')
     # The groove that marks a band stays in the middle third of each side, so it can not spoil a corner
     zc, rows = 0.0, {}
@@ -1965,7 +2098,7 @@ def scenario_cal_more(macros, delayed):
             zc = b.get('Z', zc)
             if zc > 1 and b.get('E', 0) > 0 and 'X' in b and 'Y' in b:  # above the purge line
                 rows.setdefault(round(zc, 2), []).append((b['X'], b['Y'], b['E']))
-    if sorted(rows) != [4.2, 8.2, 12.2, 16.2, 20.2]:
+    if sorted(rows) != [10.2, 20.2, 30.2, 40.2, 50.2]:
         err('[Cal more] band grooves at %s' % sorted(rows))
     cm = p['gcode_macro _JKS_CAL']
     for z, pts in rows.items():
@@ -1982,7 +2115,7 @@ def scenario_cal_more(macros, delayed):
     if any(l.startswith('SET_VELOCITY_LIMIT ACCEL=') for l in sim.log):
         err('[Cal more] smooth time changed the acceleration on a 5000 printer')
     acc0 = p['toolhead']['max_accel']
-    for cmd, test, g_lo, g_hi, z_lo, z_hi in (('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25), ('_JKS_CAL_PA GO=1', 'pa', 0.1, 3, 0.1, 0.7)):
+    for cmd, test, g_lo, g_hi, z_lo, z_hi in (('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 10, 18, 59, 61), ('_JKS_CAL_PA GO=1', 'pa', 0.6, 3, 0.75, 0.85)):
         p['toolhead']['max_accel'] = 25000.0
         printed(cmd, test, g_lo, g_hi, z_lo, z_hi, [])
         i1 = [i for i, l in enumerate(sim.log) if l.startswith('SET_VELOCITY_LIMIT ACCEL=5000')]
@@ -1990,9 +2123,9 @@ def scenario_cal_more(macros, delayed):
         if not i1 or not i2 or i2[-1] < i1[0]:
             err('[Cal more] %s: cal_accel not set, or the limits not put back' % test)
     p['toolhead']['max_accel'] = acc0
-    printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 2, 10, 23, 25, ['Band 6: 0.06 s'])
+    printed('_JKS_CAL_PA_SMOOTH GO=1', 'pa_smooth', 10, 18, 59, 61, ['0.06 s (band 6 - top)'])
     sim.step('_JKS_CAL_PICK KEY=pa_smooth VALUE=0.03 MATERIAL=PLA')
-    printed('_JKS_CAL_SCV GO=1', 'scv', 5, 12, 34.9, 35.3, ['Dent 1 (5mm): 1 mm/s', 'Dent 3 (15mm): 5 mm/s', 'Dent 7 (35mm): 20 mm/s'])
+    printed('_JKS_CAL_SCV GO=1', 'scv', 12, 20, 69.9, 70.3, ['1 mm/s (10mm up)', '5 mm/s (30mm up)', '20 mm/s (70mm up)'])
     sim.require('SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=20.00', 'top corner speed')
     cm = p['gcode_macro _JKS_CAL']
     pos, turns, scvs, retr = [0.0, 0.0, 0.0], [], [], 0
@@ -2005,7 +2138,7 @@ def scenario_cal_more(macros, delayed):
             turns[-1].append((pos, new, b.get('E', 0), b.get('F', 0)))
             pos = new
     turns = turns[:cm['steps']]
-    if len(turns) != 175 or any(y < x for x, y in zip(scvs, scvs[1:])) or max(y - x for x, y in zip(scvs, scvs[1:])) > 0.2:
+    if len(turns) != 350 or any(y < x for x, y in zip(scvs, scvs[1:])) or max(y - x for x, y in zip(scvs, scvs[1:])) > 0.2:
         err('[Cal more] corner speed should rise a little every turn: %d turns' % len(turns))
     area = cm['w'] * cm['h'] / (3.14159 * 0.875 ** 2)
     for i, t in enumerate(turns[2:-1], 2):
@@ -2018,14 +2151,33 @@ def scenario_cal_more(macros, delayed):
             err('[Cal more] corner tower turn %d pushes the wrong amount' % i); break
         if sum(ln) / (t[0][3] / 60) < 3.99:
             err('[Cal more] corner tower turn %d is under 4 s' % i); break
+    # the speeds pressed into the left wall, read from outside (left to right is back to front)
+    wx = cm['x0'] + cm['w'] / 2
+    for i, want in enumerate(['1', '3', '5', '8', '12', '16', '20']):
+        def dent(u, up):
+            t = turns[int((10 * i + 1 + up) / cm['h'])]
+            yy = cm['y0'] + cm['size'] / 2 + (8 * len(want) - 2) / 2 - u
+            return any(m[0][0] > wx + 0.39 and m[1][0] > wx + 0.39 and m[1][0] < wx + 1 and m[1][1] - 0.41 <= yy <= m[0][1] + 0.41 for m in t)
+        read = ''
+        for k in range(len(want)):
+            spots = {'a': (3, 7.7), 'b': (5, 5.4), 'c': (5, 2.6), 'd': (3, 0.9), 'e': (1, 2.6), 'f': (1, 5.4), 'g': (3, 4.1)}
+            got = ''.join(sorted(q for q, (u, up) in spots.items() if dent(8 * k + u, up)))
+            read += next((n for n, v in SEVEN.items() if v == got), '?')
+        if read != want:
+            err('[Cal more] corner tower band %d reads %s, should be %s' % (i + 1, read, want))
     sim.step('_JKS_CAL_PICK KEY=scv VALUE=8 MATERIAL=PLA')
     if sv.get('jks_scv') != 8.0:
         err('[Cal more] corner speed not saved: %s' % sv.get('jks_scv'))
-    g = printed('_JKS_CAL_OVERHANG GO=1', 'overhang', 0.5, 6, 23, 25, ['Band 6: 0% fan'])
+    g = printed('_JKS_CAL_OVERHANG GO=1', 'overhang', 5, 9, 59, 61, ['0% fan (band 6 - top)'])
+    check_raised_numbers(sim, p, ['100', '80', '60', '40', '20', '0'], p['gcode_macro _JKS_CAL']['x0'] + 12, 10)
+    fans = [l for l in sim.log[sim.log.index('M106 S255'):] if l.startswith('M106 S')][:6]
+    if fans != ['M106 S255', 'M106 S204', 'M106 S153', 'M106 S102', 'M106 S51', 'M106 S0']:
+        err('[Cal more] overhang fan steps %s' % fans)
     sim.require('M106 S0', 'last overhang band fan off')
     sim.require('M106 S255', 'first overhang band fan full')
     sim.step('_JKS_CAL_PICK KEY=overhang_fan VALUE=60 MATERIAL=PLA')
-    printed('_JKS_CAL_MIN_LAYER GO=1', 'min_layer', 0.3, 4, 27, 29, ['Band 7: 3 s'])
+    printed('_JKS_CAL_MIN_LAYER GO=1', 'min_layer', 2, 6, 59, 61, ['3 s (band 5 - top)'])
+    check_raised_numbers(sim, p, ['15', '10', '7', '5', '3'], p['gcode_macro _JKS_CAL']['x0'] + 7, 12, 0.6, 6.0)
     sim.step('_JKS_CAL_PICK KEY=min_layer_time VALUE=6 MATERIAL=PLA')
 
     # minimum layer time: what each layer really takes, with corners, Z and retraction
@@ -2040,7 +2192,7 @@ def scenario_cal_more(macros, delayed):
         return any(text in l for l in sim.out + sim.log)
     if has('Never slow down'):
         err('[Cal more] normal layer time test should not offer 0')
-    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 3, 29, ['Band 1: 5 s', 'Band 4: 2.5 s'])
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 6, 11, 61, ['5 s (band 1 - bottom)', '2 s (band 3'])
     c = p['gcode_macro _JKS_CAL']
     print('  fast cooling: %s at %s mm/s, top speed %s' % (c['vals'], c['spds'], c['fast']))
     for v, t in zip(c['vals'], layer_times()):
@@ -2050,18 +2202,18 @@ def scenario_cal_more(macros, delayed):
         err('[Cal more] layer time band faster than the material allows')
     acc0 = p['toolhead']['max_accel']
     p['toolhead']['max_accel'] = 1500.0
-    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 3, 27, ['Band 1: 5 s'])
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 6, 11, 61, ['5 s (band 1 - bottom)'])
     sim.require('JKS: left out', 'says which bands a slow printer cannot reach')
     if 1 in p['gcode_macro _JKS_CAL']['vals']:
         err('[Cal more] slow printer should not get the 1 s band')
     p['toolhead']['max_accel'] = 25000.0
     vmax0 = p['toolhead'].get('max_velocity')
     p['toolhead']['max_velocity'] = 40.0
-    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 3, 27, ['Band 1: 5 s'])
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 6, 11, 61, ['5 s (band 1 - bottom)'])
     if max(p['gcode_macro _JKS_CAL']['spds']) > 40 or p['gcode_macro _JKS_CAL']['fast'] > 40:
         err('[Cal more] layer time test faster than max_velocity')
     p['toolhead']['max_velocity'] = vmax0 or 500.0
-    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 0.3, 4, 27, 29, ['Band 7: 1 s'])
+    printed('_JKS_CAL_MIN_LAYER GO=1 KIND=fast', 'min_layer', 2, 6, 59, 61, ['1 s (band 5 - top)'])
     c = p['gcode_macro _JKS_CAL']
     for v, t in zip(c['vals'], layer_times()):
         if abs(v - t) > 0.05:
@@ -2072,16 +2224,16 @@ def scenario_cal_more(macros, delayed):
     if sv.get('jks_cal_pla_min_layer_time') != 0.0:
         err('[Cal more] never slow down not saved as 0: %s' % sv.get('jks_cal_pla_min_layer_time'))
     sim.require('untick Slow printing down', 'says how to turn it off in Orca')
-    printed('_JKS_CAL_MIN_LAYER GO=1 START=2 STEP=-0.5', 'min_layer', 0.05, 4, 3, 29, ['Band 1: 2 s'])
+    printed('_JKS_CAL_MIN_LAYER GO=1 START=2 STEP=-0.5', 'min_layer', 0.05, 6, 11, 61, ['2 s (band 1 - bottom)'])
     if any(v <= 0 for v in p['gcode_macro _JKS_CAL']['vals']):
         err('[Cal more] zero or negative layer time printed')
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_CAL_MIN_LAYER GO=1 START=0 STEP=0')
     sim.require('can not print a layer that fast', '0 seconds refused, not a crash')
-    printed('_JKS_CAL_PA_SMOOTH GO=1 START=0.02 STEP=0.005', 'pa_smooth', 2, 10, 23, 25, ['Band 2: 0.025 s'])
-    printed('_JKS_CAL_SCV GO=1 START=4 STEP=1.5', 'scv', 5, 12, 34.9, 35.3, ['Dent 2 (10mm): 5.5 mm/s'])
-    printed('_JKS_CAL_OVERHANG GO=1 START=50 STEP=-10', 'overhang', 0.5, 6, 23, 25, ['Band 6: 0% fan', 'Band 1: 50% fan'])
-    printed('_JKS_CAL_IRONING GO=1 START=8 STEP=2', 'ironing', 1, 5, 0.5, 0.7, ['Square 5: 16%'])
+    printed('_JKS_CAL_PA_SMOOTH GO=1 START=0.02 STEP=0.005', 'pa_smooth', 10, 18, 59, 61, ['0.025 s (band 2)'])
+    printed('_JKS_CAL_SCV GO=1 START=4 STEP=1.5', 'scv', 12, 20, 69.9, 70.3, ['5.5 mm/s (20mm up)'])
+    printed('_JKS_CAL_OVERHANG GO=1 START=50 STEP=-10', 'overhang', 5, 9, 59, 61, ['0% fan (band 6 - top)', '50% fan (band 1 - bottom)'])
+    printed('_JKS_CAL_IRONING GO=1 START=8 STEP=2', 'ironing', 2, 5, 0.75, 0.85, ['16% (square 5)'])
     sim.step('_JKS_CAL_FORGET')
     printed('_JKS_CAL_SIZE GO=1', 'size', 3, 15, 9.5, 10.5, ['_JKS_CAL_SIZE X=39.86'])
     sim.step('_JKS_CAL_SIZE X=39.8 Y=39.9 BOTTOM=40.2')
@@ -2094,7 +2246,7 @@ def scenario_cal_more(macros, delayed):
     sim.step('_JKS_CAL_HOLES A=5.8 B=9.8 C=15.8')
     if abs(sv.get('jks_cal_pla_hole_comp', 0) - 0.1) > 0.001:
         err('[Cal more] hole compensation wrong: %s' % sv.get('jks_cal_pla_hole_comp'))
-    printed('_JKS_CAL_IRONING GO=1', 'ironing', 1, 5, 0.5, 0.7, ['Square 5: 25%'])
+    printed('_JKS_CAL_IRONING GO=1', 'ironing', 2, 5, 0.75, 0.85, ['25% (square 5)'])
     sim.step('_JKS_CAL_PICK KEY=ironing_flow VALUE=15 MATERIAL=PLA')
     p['gcode_move']['homing_origin'] = {'x': 0.0, 'y': 0.0, 'z': -0.04}
     p['print_stats']['print_duration'] = 0.0
@@ -2127,7 +2279,7 @@ def scenario_cal_more(macros, delayed):
     if p['gcode_macro _JKS_CAL']['file']:
         err('[Cal more] file mode left on after the test')
     g_file = file_run('JKS_pressure_advance_tower_direct')[0]
-    if not 2 <= g_file <= 12:
+    if not 12 <= g_file <= 19:
         err('[Cal more] PA tower from its file drew %.2f g' % g_file)
     sim.step('_JKS_CAL_PICK KEY=first_layer VALUE=1 MATERIAL=PLA')
     printed('_JKS_CAL_TOOLS GO=1', 'tools', 0.05, 1, 0.15, 0.65, ['Which pair lines up? (X)', 'Line 11'])
@@ -2303,6 +2455,7 @@ def scenario_cal_tune(macros, delayed):
             err('[Cal tune] %s top %.2f mm, expected %s-%s' % (test, z, z_lo, z_hi))
         if p['gcode_macro _JKS_STATE']['phase'] != 'idle':
             err('[Cal tune] %s did not finish' % test)
+        check_flat_numbers(sim, p)
         for want in picks:
             sim.require(want, '%s pick popup' % test)
         return g
@@ -2327,7 +2480,7 @@ def scenario_cal_tune(macros, delayed):
 
     # --- Z offset strip: 11 tabs, the strip gets lower from left to right
     p['gcode_move']['homing_origin']['z'] = 0.0
-    printed('_JKS_CAL_Z_STRIP GO=1', 'z_strip', 0.6, 2, 0.15, 0.65, ['Tab 1: +0.100 mm', 'Tab 11: -0.120 mm', 'Long tabs are 1, 6 and 11'])
+    printed('_JKS_CAL_Z_STRIP GO=1', 'z_strip', 0.6, 2, 0.15, 0.65, ['+0.1 mm (tab 1)', '-0.12 mm (tab 11)'])
     strip = [f for f in flows(0) if cm['y0'] + 10 <= f[2] <= cm['y0'] + 35 and cm['x0'] <= f[1] <= cm['x0'] + 140]
     lo_x = min(strip, key=lambda f: f[1]); hi_x = max(strip, key=lambda f: f[1])
     if not (abs(lo_x[0] - 0.3) < 0.01 and abs(hi_x[0] - 0.08) < 0.01):
@@ -2340,7 +2493,7 @@ def scenario_cal_tune(macros, delayed):
         err('[Cal tune] Z pick did not move the offset: %s' % p['gcode_move']['homing_origin']['z'])
     sim.require('Save it into the Z offset', 'offer to save the babystep')
     sim.require('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'fine pass offered')
-    printed('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'z_strip', 0.6, 2, 0.15, 0.65, ['Tab 7: -0.008 mm'])
+    printed('_JKS_CAL_Z_STRIP GO=1 START=0.04 END=-0.04', 'z_strip', 0.6, 2, 0.15, 0.65, ['-0.008 mm (tab 7)'])
     sim.out.clear()
     sim.step('_JKS_CAL_Z_PICK OFF=-0.008 FINE=1')
     if abs(p['gcode_move']['homing_origin']['z'] - 0.026) > 1e-6:
@@ -2359,7 +2512,7 @@ def scenario_cal_tune(macros, delayed):
 
     # --- adaptive PA: 2 speeds x 3 accelerations, picks become the Orca table
     printed('_JKS_CAL_APA GO=1 START=0 STEP=0.01', 'apa', 1, 6, 0.55, 0.65,
-            ['Block 1 of 6: 40 mm/s, 1000 mm/s2', 'Point 11: PA 0.100'])
+            ['Block 1 of 6: 40 mm/s, 1000 mm/s2', 'PA 0.1 (point 11)'])
     # the marks for points 1, 6 and 11 must stay off the tips, where the pick is made
     gg = cm['geo']
     tipx = [cm['x0'] + 5 + k * gg['p'] for k in range(11)]
@@ -2387,10 +2540,16 @@ def scenario_cal_tune(macros, delayed):
     sim.require('_JKS_CAL_APA GO=1 START=0.03 STEP=0.002 MATERIAL=PLA', 'APA fine pass covers the picks')
     if sv.get('jks_cal_pending'):
         err('[Cal tune] APA left a pending result')
-    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.1', 'apa', 1, 6, 0.55, 0.65, ['Point 11: PA 1.000'])
+    printed('_JKS_CAL_APA GO=1 START=0 STEP=0.1', 'apa', 1, 6, 0.55, 0.65, ['PA 1 (point 11)'])
 
     # --- small area flow: a row of islands for each line length
-    printed('_JKS_CAL_SAFC GO=1', 'safc', 2, 5, 1.35, 1.45, ['Row 1 of 4: 2mm islands', 'Island 4: 73% flow'])
+    printed('_JKS_CAL_SAFC GO=1', 'safc', 3, 6, 1.35, 1.45, ['Row 1 of 4: 2mm islands', '73% flow (island 4)'])
+    lines, calls = test_lines(sim)
+    for r, L in enumerate((2, 3, 4, 6)):
+        for q in [q for q in calls if float(q['SIZE']) < 5][r * 5:r * 5 + 5]:
+            got = [m[5] / epm for m in lines if m[4] > 1.3 and abs((m[0] + m[2]) / 2 - float(q['X'])) < 0.01 and 0 < m[1] - float(q['Y']) < 20 and m[1] == m[3]]
+            if not got or any(abs(g * 100 - float(q['TEXT'])) > 0.6 for g in got):
+                err('[Cal tune] the %smm island marked %s%% is printed at %s' % (L, q['TEXT'], got[:1]))
     isl = [f[3] / epm for f in flows(0.7)]
     if not (0.59 < min(isl) and max(isl) < 1.01):
         err('[Cal tune] island flow %.2f-%.2f' % (min(isl), max(isl)))
@@ -2403,31 +2562,39 @@ def scenario_cal_tune(macros, delayed):
     sim.require('10, 1.0000', 'model ends at 1.0 for 10mm')
     sim.require('0.2, 0.2263', 'model value for 0.2mm')
     sim.require('_JKS_CAL_SAFC GO=1 CENTER=0.75 STEP=0.1 MATERIAL=PLA', 'SAFC fine pass')
-    printed('_JKS_CAL_SAFC GO=1 CENTER=0.75 STEP=0.1', 'safc', 2, 5, 1.35, 1.45, ['Island 1: '])
+    printed('_JKS_CAL_SAFC GO=1 CENTER=0.75 STEP=0.1', 'safc', 3, 6, 1.35, 1.45, ['% flow (island 1)'])
     if cm['vals'] != [0.55, 0.65, 0.75, 0.85, 0.95]:
         err('[Cal tune] SAFC fine values %s' % cm['vals'])
 
     # --- scarf seam: tubes with 0, 10, 20, 30 mm scarfs, bands of scarf flow
-    printed('_JKS_CAL_SCARF GO=1', 'scarf', 6, 14, 24.9, 25.1, ['Tube 4: 30 mm scarf'])
+    printed('_JKS_CAL_SCARF GO=1', 'scarf', 11, 19, 34.9, 35.1, ['30 mm scarf (tube 4)'])
+    check_raised_numbers(sim, p, ['120', '110', '100', '90', '80'], cm['x0'] + 141, 7, 0.5, 6.0, cm['y0'] + 11)
     fl = [f[3] / epm for f in flows(0.9)]
     if max(fl) > 1.21 or min(fl) <= 0:
         err('[Cal tune] scarf flow %.3f-%.3f' % (min(fl), max(fl)))
     sim.out.clear()
     sim.step('_JKS_CAL_TUNE_PICK V=20')
-    sim.require('Band 5: 80% flow', 'band pick after tube pick')
+    sim.require('80% flow (band 5)', 'band pick after tube pick')
     sim.step('_JKS_CAL_TUNE_PICK V=0.9')
     if sv.get('jks_cal_pla_scarf_len') != 20.0 or sv.get('jks_cal_pla_scarf_flow') != 0.9:
         err('[Cal tune] scarf saved as %s / %s' % (sv.get('jks_cal_pla_scarf_len'), sv.get('jks_cal_pla_scarf_flow')))
     sim.require('_JKS_CAL_SCARF GO=1 CENTER=20.0 STEP=5 FLOW=0.9 FSTEP=0.05', 'scarf fine pass')
     # a normal seam wins: no band to pick
-    printed('_JKS_CAL_SCARF GO=1', 'scarf', 6, 14, 24.9, 25.1, [])
+    printed('_JKS_CAL_SCARF GO=1', 'scarf', 11, 19, 34.9, 35.1, [])
     sim.out.clear()
     sim.step('_JKS_CAL_TUNE_PICK V=0')
     if sv.get('jks_cal_pla_scarf_len') != 0.0 or sim.saw('Pick the band'):
         err('[Cal tune] normal seam pick: %s' % sv.get('jks_cal_pla_scarf_len'))
 
     # --- overhang speeds: one pick per zone
-    printed('_JKS_CAL_OVERHANG_SPEED GO=1', 'overhang_speed', 4, 12, 12.9, 13.1, ['Zone 1 of 4: about 26 degrees', 'Box 5: 125 mm/s'])
+    printed('_JKS_CAL_OVERHANG_SPEED GO=1', 'overhang_speed', 6, 13, 16.9, 17.1, ['Zone 1 of 4: about 26 degrees', '125 mm/s (box 5)'])
+    lines, calls = test_lines(sim)
+    for k, q in enumerate(calls):
+        zone, box = k // 5, k % 5
+        bx, zz = cm['x0'] + box * 28 + 10, 1 + 4 * zone + 2
+        front = [m for m in lines if abs(m[4] - zz) < 0.11 and m[1] == m[3] and abs((m[0] + m[2]) / 2 - bx) < 0.01 and m[1] < cm['geo']['yb'] - 10]
+        if not front or any(abs(m[8] - float(q['TEXT'])) > 0.1 for m in front) or abs(float(q['X']) - bx) > 0.01:
+            err('[Cal tune] overhang box %d zone %d is marked %s, printed at %s' % (box + 1, zone + 1, q['TEXT'], front[:1]))
     for v in (62, 42, 23):
         sim.step('_JKS_CAL_TUNE_PICK V=%s' % v)
     sim.out.clear()
@@ -2458,7 +2625,7 @@ def scenario_cal_tune(macros, delayed):
         err('[Cal tune] bad readings changed the saved size')
 
     # --- fit: rings with pins printed in place
-    printed('_JKS_CAL_FIT GO=1', 'fit', 3, 8, 11.9, 12.1, ['Ring 5: 0.5 mm|_JKS_CAL_PICK KEY=fit VALUE=0.5 MATERIAL=PLA FINE=fit STEP=0.1'])
+    printed('_JKS_CAL_FIT GO=1', 'fit', 3, 8, 11.9, 12.1, ['0.5 mm (ring 5)|_JKS_CAL_PICK KEY=fit VALUE=0.5 MATERIAL=PLA FINE=fit STEP=0.1'])
     rings = [f for f in flows(0) if abs(f[0] - 0.2) < 0.01]
     px, py = cm['x0'] + 11, cm['y0'] + 11
     rs = sorted(set(round(((f[1] - px) ** 2 + (f[2] - py) ** 2) ** 0.5, 2) for f in rings if abs(f[1] - px) < 9 and abs(f[2] - py) < 9))
@@ -2472,11 +2639,18 @@ def scenario_cal_tune(macros, delayed):
     sim.require('_JKS_CAL_FIT GO=1 START=0.1 STEP=0.05 MATERIAL=PLA', 'fit fine pass')
 
     # --- fine pass offers on the older tests
-    printed('_JKS_CAL_PA GO=1 START=0 STEP=0.01', 'pa', 0.2, 4, 0.15, 0.65, ['FINE=pa STEP=0.01'])
+    printed('_JKS_CAL_PA GO=1 START=0 STEP=0.01', 'pa', 0.6, 3, 0.75, 0.85, ['FINE=pa STEP=0.01', 'PA 0.05 (arrow 6)'])
+    lines, calls = test_lines(sim)
+    if [q['TEXT'] for q in calls] != ['0', '0.01', '0.02', '0.03', '0.04', '0.05', '0.06', '0.07', '0.08', '0.09', '0.1']:
+        err('[Cal tune] PA numbers %s' % [q['TEXT'] for q in calls])
+    for q in calls:         # the arms above a number end there, and were printed with that PA
+        arms = [m for m in lines if m[2] > m[0] and m[1] != m[3] and abs(m[2] - float(q['X']) + cm['geo']['ts'] / 2) < 1 and m[3] < m[1]]
+        if len(arms) != 12 or any(abs(m[6] - float(q['TEXT'])) > 1e-6 for m in arms):
+            err('[Cal tune] the arrow marked %s has PA %s' % (q['TEXT'], sorted(set(m[6] for m in arms))))
     sim.out.clear()
     sim.step('_JKS_CAL_PICK KEY=pa VALUE=0.04 MATERIAL=PLA FINE=pa STEP=0.01')
     sim.require('_JKS_CAL_PA GO=1 START=0.03 STEP=0.002', 'PA fine pass')
-    printed('_JKS_CAL_PA GO=1 START=0.03 STEP=0.002', 'pa', 0.2, 4, 0.15, 0.65, ['Line 1: PA 0.030'])
+    printed('_JKS_CAL_PA GO=1 START=0.03 STEP=0.002', 'pa', 0.6, 3, 0.75, 0.85, ['PA 0.03 (arrow 1)'])
     if sim.saw('FINE=pa'):
         err('[Cal tune] fine PA pass offered another fine pass')
     sim.out.clear()
