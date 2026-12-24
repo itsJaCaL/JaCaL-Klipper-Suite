@@ -336,6 +336,39 @@ def play(k, name, secs=100):
     return bad
 
 
+def first(k):
+    """JKS_FIRST_CHECK from the first part to the last. Nobody presses the switches here, so that part says so and is skipped."""
+    k.run('G28'), k.run('M84')
+    k.out, seen, t = [], [], time.time()
+    bad = [e for e in (k.run('JKS_FIRST_CHECK NEW=1'), k.run('_JKS_FC_START')) if e]
+    while time.time() - t < 100:
+        k.until(lambda: False, 0.15)
+        fc = k.get('gcode_macro JKS_FIRST_CHECK')
+        if not fc['running']:
+            break
+        part = fc['steps'][0] if fc['steps'] else ''
+        if part and seen[-1:] != [part]:
+            seen.append(part)
+        go = buttons(k)
+        if any('_JKS_FC_BAD' in m or 'Not right yet' in m for m in k.out[-14:]) and '_JKS_FC_DO' in go and '_JKS_FC_GOOD' not in go:
+            if part == 'dir:X' and 'force_move' not in k.get('configfile')['config'] and any('enable_force_move: True' in m for m in k.out):
+                return bad + faults(k)      # it can't go on without that, and says so
+            if not part.startswith(('end', 'probe')):
+                return bad + ['%s: %s' % (part, k.out[-6:])]
+            go = ['_JKS_FC_GOOD']
+        pick = [b for b in go if b.startswith(('_JKS_FC_MOVE', '_JKS_FC_HOME', '_JKS_FC_GOOD')) or b in (
+            '_JKS_FC_WAY AXIS=X WAY=right', '_JKS_FC_WAY AXIS=Y WAY=back', '_JKS_FC_WAY AXIS=Z WAY=apart')]
+        if pick:
+            k.out = []
+            e = k.run(pick[0])
+            bad += ['%s, %s: %s' % (part, pick[0], e)] if e else []
+        if len(bad) > 3:
+            break
+    if not any('First check: all good' in m for m in k.out) or seen[-1:] not in (['home:Z'], ['buzz:extruder']):
+        bad.append('did not get to the end: %s %s' % (seen, k.out[-3:]))
+    return bad + faults(k)
+
+
 def running(k):
     if k.get('webhooks')['state'] != 'ready':
         log = k.tail(60000).split('\n')
@@ -573,6 +606,8 @@ def main():
             jobs.append((n, 'slicer, skip a part', lambda k: done.update(sliced=1) or skipped(k, tmp)))
             jobs.append((n, 'slicer, Benchy', lambda k: done.update(sliced=1) or sliced(k, tmp, '3DBenchy_nosupport', 'PLA')))
 
+            jobs.append((n, 'first check', first))
+
             def press(k, seed=a.seed * 100 + i):
                 bad, m = presses(k, seed, a.secs)
                 done.update(presses=m)
@@ -600,7 +635,8 @@ def main():
             n, what, f = job[:3]
             k = None
             try:
-                k = Klipper(where, board, *PRINTERS[n], jks=job[3] if len(job) > 3 else a.update_from if a.update_from else REPO + '/jks')
+                more = {'force_move': {'enable_force_move': 'True'}} if what == 'first check' and n in ('plain cartesian', 'bltouch bed slinger') else {}
+                k = Klipper(where, board, dict(PRINTERS[n][0], **more), PRINTERS[n][1], jks=job[3] if len(job) > 3 else a.update_from if a.update_from else REPO + '/jks')
                 k.until(lambda: False, 0.7)         # the popup of the first start
                 return ['%s, %s: %s' % (n, what, b) for b in f(k)]
             except (RuntimeError, Restarted, OSError) as e:

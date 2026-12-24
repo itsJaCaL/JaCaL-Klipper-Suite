@@ -8,12 +8,14 @@ Sonic Pad. Run it on your PC, next to the printer:
     python tools/jks_root.py 192.168.1.50 --restore jks-root-backups/FILE.tar.gz
 
 Root is a setting on the screen that Creality made. This shows you where it is and what it can cost you,
-then: looks at the printer, saves your config on this PC, sends JKS over, installs it, and adds its one line to
-printer.cfg. If Klipper does not start with it, the old printer.cfg goes back by itself. It asks before
+then: looks at the printer, saves your config on this PC, puts Moonraker and JKS Deck (the page in your browser) on it
+when it has none, sends JKS over, installs it, and adds its one line to printer.cfg. If Klipper does not start with it, the old printer.cfg goes back by itself. It asks before
 every change. Run it again any time: it looks at what is there and carries on from that.
 
 Your PC's own ssh asks for the password, once for each step. This tool never sees it.
 It does not flash firmware, does not use exploits and changes nothing else in your printer.cfg.
+Moonraker is fetched by this PC (GitHub and PyPI, one fixed version, checksums checked). It needs Python 3.8 on the
+printer, nothing is compiled there, and it is taken out again when it does not work.
 
 STATUS: tested on fake printers only, not on a real printer or pad yet.
 """
@@ -31,13 +33,16 @@ import tempfile
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jks_pad_parts as parts  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INCLUDE = '[include jks/jks_loader.cfg]'
+MOON_PORT = 7125
 WAIT = 90               # seconds Klipper gets to start
 SETTLE = 6              # seconds after a restart in which an error can still be the old one
 SEND = ('install_root.sh', 'LICENSE', 'README.md', 'CHANGELOG.md', 'jks', 'jks_user', 'test_files', 'engine', 'tools')
 TEXT = ('.sh', '.py', '.cfg', '.md', '.procd', '.service', '.example', '.json', '.gcode', '.css')
-HELPER = 'https://guilouz.github.io/Creality-Helper-Script-Wiki/'
 # name, where the setting is, the way back
 KINDS = [
     ('K1, K1C, K1 Max, K1 SE', 'Settings > Root account information', 'k1'),
@@ -46,8 +51,8 @@ KINDS = [
     ('Sonic Pad', 'Configure > Other settings > Root account', 'sonic'),
 ]
 BACK = {
-    'k1': "Switching root on changes nothing by itself. A full factory reset (see 'Reset Factory Settings' and "
-          "'Firmware Recovery' on %s) goes back to stock, also for a printer that no longer starts." % HELPER,
+    'k1': "Switching root on changes nothing by itself. To go back: factory reset on the screen, or put the firmware file "
+          "from Creality's site on a USB stick.",
     'k2': "Switching root on changes nothing by itself. To go back: factory reset on the screen, or put the firmware file "
           "from Creality's site on a USB stick.",
     'sonic': "Switching root on changes nothing by itself. To go back to stock, Creality has a guide and the files on "
@@ -428,6 +433,47 @@ def install(remote, facts):
         raise Stop('the installer stopped. %s' % bad[-300:])
 
 
+def no_moonraker(facts):
+    """Why this guide can't put Moonraker on it, or ''."""
+    if facts.get('moonconf') == '1':
+        return 'there is a moonraker.conf, so Moonraker is on it but not running. Restart the printer and run this again'
+    if facts['conf'].rsplit('/', 1)[1] != 'config':
+        return 'Moonraker wants printer.cfg in a folder called config, and here it is in %s' % facts['conf']
+    if not facts.get('uds'):
+        return "Klipper is not running, or was started without the socket Moonraker needs (-a)"
+    if facts.get('service') not in ('initd', 'procd', 'systemd'):
+        return 'there is no service system that could start it'
+    if facts.get('free', '').isdigit() and int(facts['free']) < 80:
+        return 'only %s MB is free and it needs 80 MB. Delete old G-code files first' % facts['free']
+    return ''
+
+
+def put_moonraker(host, remote, facts, deck):
+    """Send Moonraker and the Deck, start them, and see if they answer. The printer's side undoes itself when they don't."""
+    say('getting Moonraker (checked against its known checksums)...')
+    try:
+        data = parts.pack(deck)
+    except parts.Stop as e:
+        raise Stop('%s Nothing was changed.' % e)
+    where = home_for(facts).rsplit('/', 1)[0] + '/jks-pad'
+    say('sending it to %s (%d KB)' % (where, len(data) // 1024))
+    code, out, bad = remote.run(
+        'd=%s; if [ -e "$d" ]; then echo JKSTHERE; exit 0; fi; mkdir -p "$d" && cd "$d" && gzip -dc | tar xf - && '
+        'python3 jks_pad.py install --conf %s --uds %s --service %s; r=$?; '
+        'if [ $r != 0 ]; then cd / && rm -rf "$d"; fi; exit $r' % (quote(where), quote(facts['conf']), quote(facts['uds']), facts['service']), data)
+    if 'JKSTHERE' in out:
+        raise Stop('%s is there already, but Moonraker does not answer. Restart the printer and run this again. To start over, take it '
+                   'out first:  python3 %s/jks_pad.py remove --service %s  and delete that folder.' % (where, where, facts['service']))
+    print(out.rstrip())
+    if code:
+        raise Stop('Moonraker is not on it, and your printer is as it was. %s' % bad[-300:])
+    if not moonraker(host, MOON_PORT, '/server/info'):
+        raise Stop("Moonraker runs on the printer, but this PC can't reach http://%s:%d. Is something blocking that port?" % (host, MOON_PORT))
+    facts.update(moonraker='1', port=str(MOON_PORT), moonconf='1')
+    if deck:
+        say('open http://%s:7140 in your browser: that is JKS Deck.' % host)
+
+
 def go(a):
     say('JKS root guide. Tested on fake printers only so far, so stay with the printer.')
     if not shutil.which('ssh') and not os.environ.get('JKS_SSH'):
@@ -456,15 +502,25 @@ def go(a):
     if a.backup:
         backup(remote, facts, a.folder)
         return 0
+    pad, deck = False, ''
     if not facts['moonraker']:
-        say('Without Moonraker the macros work, but there is no Mainsail or Fluidd, and JKS Engine has nothing to talk to.')
-        say('K1, Ender-3 V3 and Nebula Pad: the Creality Helper Script installs it, %s' % HELPER)
-        if not yes('Go on with JKS anyway?'):
-            raise Stop('nothing was changed. Run this again after installing it, it carries on from there.')
+        say('Without Moonraker the macros work, but there is no page for your browser, and JKS Engine has nothing to talk to.')
+        why = no_moonraker(facts)
+        if why:
+            say("I can't put it on: %s." % why)
+        else:
+            deck = a.deck or parts.deck_file()
+            if not deck:
+                say('There is no jks-deck.zip next to this folder, so you get Moonraker without a page. Or stop, get it, and add --deck FILE.')
+            pad = yes('Put Moonraker%s on it? It is taken out again when it does not work' % (' and JKS Deck' if deck else ''))
+        if not pad and not yes('Go on with only the JKS macros?'):
+            raise Stop('nothing was changed. Run this again any time, it carries on from there.')
     not_printing(host, facts)
     if not yes('Save a backup on this PC, then send JKS over?'):
         raise Stop('nothing was changed.')
     path = backup(remote, facts, a.folder)
+    if pad:
+        put_moonraker(host, remote, facts, deck)
     install(remote, facts)
     say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % (host, path))
     if facts.get('included') != '1' and not add_line(host, facts):
@@ -481,6 +537,7 @@ def main(argv=None):
     ap.add_argument('--config', default='', help='the folder printer.cfg is in, if it finds the wrong one')
     ap.add_argument('--user', default='root')
     ap.add_argument('--ssh-port', type=int, default=22)
+    ap.add_argument('--deck', default='', metavar='FILE', help='jks-deck.zip, if it is not next to the JKS folder')
     ap.add_argument('--folder', default='jks-root-backups', help='where backups go on this PC')
     a = ap.parse_args(argv)
     try:

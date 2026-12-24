@@ -214,9 +214,84 @@ for what, answers, state in (('no to the start', ['n'], 'standby'), ('printing',
 root, conf = fake('/mnt/UDISK/printer_data')
 code, out, _ = run(answers=['y', 'n'])
 ok('no to the install: config not touched', code == 1 and not os.path.exists(conf + '/jks') and os.path.exists(root + '/mnt/UDISK/JaCaL-Klipper-Suite/jks'))
+# no Moonraker yet: the guide puts its own on. What it sends is a small stand-in here; check_pad.py runs the real one.
+def bare(argv=b'python\0/k/klippy.py\0/usr/data/printer_data/config/printer.cfg\0-a\0/tmp/klippy_uds\0', conffile=False, folder='config'):
+    root, conf = fake('/usr/data/printer_data', port=1, folder=folder)
+    clear()
+    if not conffile:
+        os.remove(conf + '/moonraker.conf')
+    os.makedirs(root + '/proc/10')
+    open(root + '/proc/10/cmdline', 'wb').write(argv)
+    os.makedirs(root + '/usr/data/printer_data', exist_ok=True)
+    return root, conf
+
+
+def pack(deck=''):
+    jr.MOON_PORT = moon.server_port if PAD['ok'] else 1
+    PAD['deck'] = deck
+    text = """import os, sys
+a = sys.argv
+conf = a[a.index('--conf') + 1]
+print('JKS: ' + ' '.join(a[1:]))
+if %r:
+    sys.exit(1)
+open(conf + '/moonraker.conf', 'w').write('[server]\\nport: %d\\n')
+""" % (PAD['fails'], moon.server_port)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as t:
+        i = tarfile.TarInfo('jks_pad.py')
+        i.size = len(text)
+        t.addfile(i, io.BytesIO(text.encode()))
+    return buf.getvalue()
+
+
+PAD = {'ok': True, 'fails': False, 'deck': None}
+real_pack, jr.parts.pack, real_deck, jr.parts.deck_file = jr.parts.pack, pack, jr.parts.deck_file, lambda: '/x/jks-deck.zip'
+root, conf = bare()
+Moon.conf = conf
+code, out, left = run(answers=['y', 'y', 'y', 'y', 'y'])
+ok('no Moonraker: puts it on, then JKS, then the line', code == 0 and not left and '--uds /tmp/klippy_uds --service initd' in out and ':7140' in out
+   and os.path.exists(conf + '/jks/jks_loader.cfg') and open(conf + '/printer.cfg').read().startswith('[include jks/') and PAD['deck'] == '/x/jks-deck.zip')
+ok('no Moonraker: the backup is from before it', len(backups()) == 1 and 'config/moonraker.conf' not in tarfile.open(os.path.join(BK, backups()[0])).getnames())
+ok('no Moonraker: Engine gets its port', 'port: %d' % moon.server_port in open(root + '/usr/data/JaCaL-Klipper-Suite/engine/jks_engine.cfg').read())
+jr.parts.deck_file = lambda: ''
+root, conf = bare()
+code, out, _ = run(answers=['y', 'y', 'y', 'n'])
+ok('no Deck file: says so, Moonraker goes on without it', 'without a page' in out and ':7140' not in out and PAD['deck'] == '' and os.path.exists(conf + '/moonraker.conf'))
+PAD['fails'] = True
+root, conf = bare()
+a = snap(root)
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('Moonraker does not work there: nothing stays behind', code == 1 and 'as it was' in out and snap(root) == a and not os.path.exists(root + '/usr/data/jks-pad'))
+PAD.update(fails=False, ok=False)
+root, conf = bare()
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('Moonraker runs but this PC can not reach it', code == 1 and "can't reach" in out)
+PAD['ok'] = True
+root, conf = bare()
+os.makedirs(root + '/usr/data/jks-pad')
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('a folder that is there already is left alone', code == 1 and 'there already' in out and os.path.isdir(root + '/usr/data/jks-pad'))
+
+
+def no_net(deck=''):
+    raise jr.parts.Stop('could not get it.')
+
+
+jr.parts.pack = no_net
+root, conf = bare()
+a = snap(root)
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('no internet: nothing changed', code == 1 and 'could not get it. Nothing was changed.' in out and snap(root) == a)
+for what, kw, word in (('it is there but off', {'conffile': True}, 'not running'), ('Klipper without a socket', {'argv': b'python\0/k/klippy.py\0/usr/data/printer_data/config/printer.cfg\0'}, '(-a)')):
+    root, conf = bare(**kw)
+    a = snap(root)
+    code, out, _ = run(answers=['n'])
+    ok('no Moonraker, %s: says why and asks' % what, code == 1 and word in out and snap(root) == a)
+jr.parts.pack, jr.parts.deck_file, jr.MOON_PORT = real_pack, real_deck, 7125
+ok('no word about other people\'s scripts', 'Helper' not in open(jr.__file__, encoding='utf-8').read())
 root, conf = fake('/usr/data/printer_data', port=1)
 a = snap(root)
-ok('no Moonraker: says what is missing and asks', 'Helper Script' in run(answers=['n'])[1] and snap(root) == a)
 ok("no Moonraker: asks if it's idle", run(answers=['y', 'n'])[0] == 1 and snap(root) == a)
 ok('no Moonraker: goes on if told', run(answers=['y', 'y', 'y', 'y'])[0] == 0 and os.path.exists(conf + '/jks'))
 

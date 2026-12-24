@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.6.13 and JKS Engine 0.6.10, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.6.14 and JKS Engine 0.6.10, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -73,7 +73,15 @@ Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It u
 python tools/jks_root.py 192.168.1.50
 ```
 
-Creality has a root switch on the screen of these printers. The guide shows where it is, says what it can cost you, looks at the printer, saves your config on your PC, then sends JKS over and installs it. At the end it can add the JKS line to `printer.cfg` and restart Klipper. If Klipper does not start with it, your old `printer.cfg` goes back by itself. It asks before each change, and your PC's own ssh asks for the password. Run it again any time, it carries on from what is there. `--check` only looks, `--backup` only saves, `--restore FILE` puts your config back. It does not flash firmware, and it does not make a printer.cfg.
+Creality has a root switch on the screen of these printers. The guide shows where it is, says what it can cost you, looks at the printer, saves your config on your PC, then sends JKS over and installs it. If the printer has no Moonraker yet (K1, Nebula Pad), it can put that on too, with JKS Deck as the page for your browser on port 7140. Your PC fetches Moonraker and checks it, nothing is compiled on the printer, and it is all taken out again when it does not work. For the page you need `jks-deck.zip` next to the JKS folder, or `--deck FILE`. At the end it can add the JKS line to `printer.cfg` and restart Klipper. If Klipper does not start with it, your old `printer.cfg` goes back by itself. It asks before each change, and your PC's own ssh asks for the password. Run it again any time, it carries on from what is there. `--check` only looks, `--backup` only saves, `--restore FILE` puts your config back. It does not flash firmware.
+
+**No printer.cfg yet** (a pad on another printer, a new board, a self-built one)? On the pad or Pi where Klipper is:
+
+```
+python3 tools/jks_make_cfg.py
+```
+
+It asks which printer or board you have and starts from the sample Klipper ships for it, so the pins are never a guess. It never writes over a file. Then type `JKS_FIRST_CHECK` in the console: it goes through temperatures, heaters, fans, switches, probe and motor directions one at a time, says what to change when something is wrong, and homes last.
 
 **By hand instead:**
 
@@ -163,7 +171,7 @@ Put an STL or 3MF in the G-code or config folder, or type `JKS_SLICE` and pick o
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.6.13-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.6.14-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -248,6 +256,9 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_NOZZLE_WEAR` | Filament and hours on each nozzle. `RESET=1` when you fit a new one |
 | `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |
 | `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
+| `JKS_FIRST_CHECK` | A new printer or new wiring: checks every part one at a time before the first home. It remembers what was good (`NEW=1` starts over) |
+| `JKS_GATE_TEST` | Happy Hare: shows how often each gate failed or slipped so far, then loads and unloads the gates you pick and names the bad ones (`GATE=2`, `ALL=1`, `ROUNDS=3`, `STOP=1`) |
+| `_JKS_CAL_COLORS` | Happy Hare: how much to flush from a dark color to a light one and back |
 | `_JKS_CAL_TEMP` / `_JKS_CAL_PA` / `_JKS_CAL_FLOW` / `_JKS_CAL_RETRACT` / `_JKS_CAL_MAX_FLOW` | Material tests. Finer passes: `_JKS_CAL_PA GO=1 START=0.02 STEP=0.002`, `_JKS_CAL_FLOW GO=1 CENTER=0.95 STEP=0.02` |
 | `_JKS_CAL_MIN_LAYER` / `_JKS_CAL_OVERHANG` / `_JKS_CAL_PA_SMOOTH` / `_JKS_CAL_SCV` / `_JKS_CAL_IRONING` | More tests, with your own numbers if you like: `GO=1 START=4 STEP=-0.5`. Overhang fan and ironing are in %. `_JKS_CAL_MIN_LAYER GO=1 KIND=fast` goes from 5 seconds a layer down to 1, for strong cooling |
 | `_JKS_CAL_EXTRUDER LEFT=20` / `_JKS_CAL_SKEW AC= BD= AD=` | Type your measurements in after those tests |
@@ -294,7 +305,7 @@ python tools/check_jks.py
 python tools/check_engine.py
 ```
 
-`check_engine.py` tests Engine. `check_buttons.py` presses random JKS buttons on made-up printers and looks for anything that fails, moves during a print or heats too far, and then plays whole print files with pauses, runouts and cancels in them. `check_chaos.py` runs Engine against a Moonraker that drops out, goes silent and fills its disk. `check_slicer.py` (the little slicer), `check_mainsail.py`, `check_fluidd.py`, and on Linux `check_rootguide.py` and `check_root.sh` do the same for the other parts. Two more for Linux: `check_install.py` cuts the installers off after every command and fills the disk, and `check_klipper.py /path/to/klipper` runs the macros, the test prints and sliced files inside the real Klipper code, without a printer (it needs a Klipper folder, gcc and Klipper's Python packages).
+`check_engine.py` tests Engine. `check_buttons.py` presses random JKS buttons on made-up printers and looks for anything that fails, moves during a print or heats too far, and then plays whole print files with pauses, runouts and cancels in them. `check_chaos.py` runs Engine against a Moonraker that drops out, goes silent and fills its disk. `check_slicer.py` (the little slicer), `check_mainsail.py`, `check_fluidd.py`, and on Linux `check_rootguide.py`, `check_root.sh` and `check_pad.py` (the real Moonraker, downloaded the first time) do the same for the other parts. `check_make_cfg.py /path/to/klipper` puts every sample config of Klipper through the printer.cfg maker. Two more for Linux: `check_install.py` cuts the installers off after every command and fills the disk, and `check_klipper.py /path/to/klipper` runs the macros, the test prints and sliced files inside the real Klipper code, without a printer (it needs a Klipper folder, gcc and Klipper's Python packages).
 
 ## Calibration notes
 

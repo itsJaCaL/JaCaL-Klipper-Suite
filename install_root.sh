@@ -52,6 +52,13 @@ running_klippers() {
     done | sort -u
 }
 KLIPPERS="$(running_klippers)"
+# the socket Klipper listens on for Moonraker (klippy.py ... -a SOCKET), when exactly one Klipper runs
+klipper_socket() {
+    for c in "$SYS"/proc/[0-9]*/cmdline; do
+        [ -r "$c" ] || continue
+        tr '\000' '\n' < "$c" 2>/dev/null | awk '/klippy\.py$/ {k = 1; next} k && last == "-a" {s = $0} {last = $0} END {if (s) print s}'
+    done | sort -u | awk '{n++; s = $0} END {if (n == 1) print s}'
+}
 HOW=""
 KLOG=""
 if [ -n "$CONF" ]; then HOW="you said so"
@@ -207,6 +214,9 @@ if [ "$MODE" = facts ]; then
         fact conf "$CONF"
         fact port "$PORT"
         fact notroot "$NOTROOT"
+        fact service "$SERVICE"
+        fact uds "$(klipper_socket)"
+        [ -f "$CONF/moonraker.conf" ] && fact moonconf 1
         fact free "$(free_mb "$CONF")"
         fact files "$(find "$CONF/" \( -type f -o -type l \) 2>/dev/null | grep -c .)"
         case "$CONF" in */config) [ -d "${CONF%/config}/database" ] && fact database 1 ;; esac

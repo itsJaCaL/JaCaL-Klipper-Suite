@@ -135,7 +135,7 @@ _JKS_USER_LAYER_HOOK _JKS_USER_END _JKS_USER_PAUSE _JKS_USER_RESUME _JKS_USER_CA
 SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDSTOP_CALIBRATE
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
-MMU_STATUS MMU_RECOVER MMU_CHECK_GATE PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE GET_POSITION SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
+MMU_STATUS MMU_RECOVER MMU_CHECK_GATE MMU_TEST_LOAD MMU_GATE_MAP PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE GET_POSITION SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 SET_TMC_CURRENT SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
 MMU_CALIBRATE_GATES MMU_CALIBRATE_TOOLHEAD MMU_TEST_CONFIG
@@ -231,6 +231,8 @@ class Sim:
         except ValueError:
             params = {}
         p = self.p
+        if self.changer and cmd.startswith('MMU_'):
+            self.changer(cmd, params)
         if cmd in self.macros:
             m = self.macros[cmd]
             if cmd in self.running:
@@ -366,6 +368,7 @@ class Sim:
 
     # a print file, read line by line like Klipper's virtual_sdcard
     in_sd, sd_next, sd_loops = False, 0, []
+    changer = None                              # a stand-in for Happy Hare: changer(command, params)
 
     def play(self, lines, limit=50):
         """Run the file from where it is, for up to `limit` lines or until it is paused / at the end."""
@@ -970,6 +973,415 @@ def scenario_happy_hare(macros, delayed):
     p['print_stats']['state'] = 'standby'
 
 
+class Changer:
+    """Happy Hare, as far as the gate and color tests look at it."""
+    def __init__(self, p, prefix='mmu_unit0_statistics_gate_'):
+        self.p, self.m, self.prefix = p, p['mmu'], prefix
+        self.slip, self.fail_in, self.stuck, self.lost_select, self.no_change = {}, {}, set(), set(), set()
+        self.ram = {}
+
+    def add(self, k, n):
+        d = self.ram.setdefault(self.m['gate'], dict.fromkeys(('loads', 'load_failures', 'unloads', 'unload_failures'), 0))
+        d[k] = round(d.get(k, 0) + n, 3)
+
+    def save(self):
+        # the real one writes after the command; the test waits for that on its own timer
+        for g, d in self.ram.items():
+            v = self.p['save_variables']['variables']
+            old = v.get(self.prefix + str(g), {})
+            v[self.prefix + str(g)] = {k: old.get(k, 0) + d.get(k, 0) for k in set(old) | set(d)}
+        self.ram = {}
+
+    def at(self, pos):
+        self.m.update(filament_pos=pos, filament='Unloaded' if pos == 0 else 'Loaded' if pos == 10 else 'Unknown')
+
+    def __call__(self, cmd, a):
+        g = self.m['gate']
+        si, so = self.slip.get(g, (0, 0))
+        if cmd == 'MMU_SELECT':
+            if int(a['GATE']) not in self.lost_select:
+                self.m['gate'] = int(a['GATE'])
+        elif cmd == 'MMU_TEST_LOAD':
+            assert self.m['filament'] == 'Unloaded', 'test load with filament in the tube'
+            self.add('loads', 1), self.add('load_distance', 1000.0), self.add('load_delta', 10.0 * si)
+            bad = self.fail_in.get(g, 0) > 0
+            if bad:
+                self.fail_in[g] -= 1
+                self.add('load_failures', 1)
+            self.at(3 if bad else 6)
+        elif cmd == 'MMU_UNLOAD' and self.m['filament'] != 'Unloaded':
+            self.add('unloads', 1), self.add('unload_distance', 1000.0), self.add('unload_delta', 10.0 * so)
+            self.at(-1 if g in self.stuck else 0)
+            self.save()
+        elif cmd == 'MMU_CHANGE_TOOL':
+            t = int(a['TOOL'])
+            if t in self.no_change:
+                return self.at(-1)
+            self.m.update(tool=t, gate=self.m['ttg_map'][t])
+            self.at(10)
+
+
+def scenario_mmu_tests(macros, delayed):
+    """The gate test and the color change test on Happy Hare."""
+    s = {'printer': {'kinematics': 'corexy'}, 'mmu_machine': {}, 'mmu_unit unit0': {}, 'pause_resume': {}, 'save_variables': {},
+         'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75, 'min_extrude_temp': 170}, 'heater_bed': {},
+         'bed_mesh': {'mesh_min': (10.0, 10.0), 'mesh_max': (290.0, 290.0), 'probe_count': (5, 5)}}
+    p = printer_base(s, (300, 300, 300))
+    p['print_stats']['state'] = 'standby'
+    zero = {'loads': 0, 'load_failures': 0, 'load_distance': 0.0, 'load_delta': 0.0, 'unloads': 0, 'unload_failures': 0,
+            'unload_distance': 0.0, 'unload_delta': 0.0}
+    p['mmu'] = {'num_gates': 6, 'enabled': True, 'filament': 'Unloaded', 'filament_pos': 0, 'gate': 0, 'tool': 0, 'encoder': {'encoder_pos': 0.0},
+                'ttg_map': [1, 0, 2, 3, 4, 5], 'gate_status': [-1, 1, 2, 0, 1, 1], 'gate_material': ['', 'ABS', 'PLA', '', 'ABS+', 'PETG'],
+                'gate_filament_name': ['', 'Black "best" ABS', "Red PLA", '', 'White | ABS', ''], 'gate_speed_override': [100] * 6,
+                'extruder_filament_remaining': 70.5, 'print_state': 'ready', 'reason_for_pause': ''}
+    v = p['save_variables']['variables']
+    v.update({'jks_material': 'ABS', 'mmu_state_gate_map_units': [['unit0', 6]]})
+    for g in range(6):
+        v['mmu_statistics_gate_%d' % g] = dict(zero, loads=999)              # left over from version 3
+        v['mmu_unit0_statistics_gate_%d' % g] = dict(zero)
+    v['mmu_unit0_statistics_gate_5'] = {'loads': 36, 'load_failures': 10, 'load_distance': 35082.66, 'load_delta': 4101.549,
+                                        'unloads': 37, 'unload_failures': 1, 'unload_distance': 35894.9, 'unload_delta': 6439.694}
+    v['mmu_unit0_statistics_gate_4'] = {'loads': 62, 'load_failures': 1, 'load_distance': 63358.3, 'load_delta': -885.999,
+                                        'unloads': 62, 'unload_failures': 0, 'unload_distance': 65934.9, 'unload_delta': -1145.993}
+    sim = Sim(macros, delayed, p, 'MMU tests')
+    sim.step('_JKS_DETECT')
+    fake = sim.changer = Changer(p)
+    t = p['gcode_macro JKS_GATE_TEST']
+
+    def go(cmd):
+        sim.out.clear(); sim.log.clear()
+        sim.step(cmd)
+        for _ in range(80):
+            if '_JKS_GATE_TICK' not in sim.timers:
+                break
+            sim.fire('_JKS_GATE_TICK')
+        if t['running']:
+            err('[MMU tests] %s never ended' % cmd)
+
+    go('JKS_GATE_TEST')
+    sim.require('Gate 5: 10 of 36 loads failed, 1 of 37 unloads. Slips 12% in, 18% out. LOOK AT THIS ONE.', 'the counts so far')
+    sim.require('Gate 4: 1 of 62 loads failed, 0 of 62 unloads. Slips -1% in, -2% out.', 'a good gate')
+    sim.require('Test all 4 gates with filament|JKS_GATE_TEST ALL=1', 'all gates')
+    if sim.saw('999 loads') or sim.saw('GATE=3') or any('JKS_GATE_TEST GATE=0' in o for o in sim.out):
+        err('[MMU tests] the popup shows old counts or an empty gate')
+    if sim.saw('Gate 4: 1 of 62 loads failed, 0 of 62 unloads. Slips -1% in, -2% out. LOOK'):
+        err('[MMU tests] called a good gate bad')
+
+    fake.slip = {2: (6.0, 2.0), 4: (12.0, 18.0), 5: (-0.5, 1.0)}
+    go('JKS_GATE_TEST ALL=1')
+    for want in ('Gate 1: good. 3 of 3 went in, 3 came back. Slip 0% in, 0% out.', 'Gate 2: slips. 3 of 3', 'Gate 4: SLIPS A LOT. 3 of 3 went in, 3 came back. Slip 12% in, 18% out.',
+                 'Gate 5: good. 3 of 3', 'Run gate 4 at 70% speed|_JKS_GATE_SLOW GATE=4'):
+        sim.require(want, 'the gate report')
+    if sum(l == 'MMU_TEST_LOAD FULL=1' for l in sim.log) != 12 or sim.saw('probably not the gates') or sim.saw('GATE=1|') or 'gates' not in v['jks_cal_done']:
+        err('[MMU tests] gate test: %d loads, done %s' % (sum(l == 'MMU_TEST_LOAD FULL=1' for l in sim.log), v['jks_cal_done']))
+    if any(l.startswith(('SET_HEATER_TEMPERATURE', 'G1 E')) for l in sim.log):
+        err('[MMU tests] the gate test heated or pushed filament')
+    if v['jks_mmu_gates'][4] != [3, 3, 3, 12.0, 18.0]:
+        err('[MMU tests] saved %s' % v['jks_mmu_gates'])
+
+    go('_JKS_GATE_SLOW GATE=4')
+    sim.require('MMU_GATE_MAP GATE=4 SPEED=70 QUIET=1', 'slower')
+    p['mmu']['gate_speed_override'][4] = 70
+    go('JKS_GATE_TEST GATE=4 ROUNDS=1')
+    if sim.saw('at 70% speed'):
+        err('[MMU tests] offers 70% to a gate that has it already')
+    fake.slip = {g: (7.0, 7.0) for g in range(6)}
+    go('JKS_GATE_TEST ALL=1 ROUNDS=1')
+    sim.require('probably not the gates', 'every gate the same')
+    fake.slip = {2: (-9.0, -9.0)}
+    go('JKS_GATE_TEST GATE=2')
+    sim.require('Gate 2: measures too much', 'encoder off')
+    fake.slip = {}
+
+    fake.fail_in = {2: 9}
+    go('JKS_GATE_TEST ALL=1')
+    sim.require('gate 2 failed twice', 'leave a bad gate alone')
+    sim.require('Gate 2: FAILS. 0 of 2 went in, 2 came back.', 'a gate that fails')
+    sim.require('Gate 5: good. 3 of 3', 'the others go on')
+    go('JKS_GATE_TEST GATE=2')
+    sim.require('Gate 2: FAILS. 0 of 2', 'only one gate, and it fails')
+    fake.fail_in, fake.stuck = {}, {4}
+    go('JKS_GATE_TEST ALL=1')
+    sim.require('Gate 4: stuck', 'stops when filament stays in the tube')
+    if sim.saw('Gate test: the result') or sum(l == 'MMU_TEST_LOAD FULL=1' for l in sim.log) != 3:
+        err('[MMU tests] went on with filament stuck in the tube')
+    go('JKS_GATE_TEST ALL=1')
+    sim.require('There is still filament in the tube', 'no start with filament in the tube')
+    fake.stuck = set()
+    fake.at(0)
+    fake.lost_select = {2}
+    p['mmu']['gate'] = 1
+    go('JKS_GATE_TEST GATE=2')
+    sim.require('could not go to gate 2', 'the selector failed')
+    if sim.saw('MMU_TEST_LOAD'):
+        err('[MMU tests] loaded the wrong gate')
+    fake.lost_select = set()
+
+    sim.step('JKS_GATE_TEST ALL=1')
+    sim.fire('_JKS_GATE_TICK')
+    sim.out.clear()
+    sim.step('JKS_GATE_TEST ALL=1')
+    sim.require('already running', 'only one at a time')
+    sim.step('JKS_GATE_TEST STOP=1')
+    if t['running'] or '_JKS_GATE_TICK' in sim.timers:
+        err('[MMU tests] Stop did not stop it')
+    sim.step('JKS_GATE_TEST ALL=1')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.fire('_JKS_GATE_TICK')
+    if t['running'] or sim.saw('MMU_SELECT'):
+        err('[MMU tests] the gate test went on into a print')
+    go('JKS_GATE_TEST ALL=1')
+    sim.require('not during a print', 'no start in a print')
+    p['print_stats']['state'] = 'standby'
+    for bad in ('JKS_GATE_TEST GATE=9', 'JKS_GATE_TEST GATE=x', 'JKS_GATE_TEST GATE=-1'):
+        go(bad)
+        sim.require('no such gate', bad)
+    del p['mmu']['encoder']
+    go('JKS_GATE_TEST GATE=1')
+    sim.require('no encoder', 'a changer without an encoder')
+    p['mmu']['encoder'] = {'encoder_pos': 0.0}
+    # version 3: one set of counts, no units
+    keep = {k: v.pop(k) for k in list(v) if k.startswith(('mmu_unit0', 'mmu_state'))}
+    fake.prefix, fake.slip = 'mmu_statistics_gate_', {1: (11.0, 0.0)}
+    go('JKS_GATE_TEST GATE=1')
+    sim.require('Gate 1: SLIPS A LOT. 3 of 3 went in, 3 came back. Slip 11% in, 0% out.', 'Happy Hare 3 counts')
+    fake.prefix, fake.slip = 'mmu_unit0_statistics_gate_', {}
+    v.update(keep)
+
+    # color change
+    go('_JKS_CAL_COLORS')
+    sim.require('T0 (gate 1) - Black best ABS|_JKS_CAL_COLORS TOOL=0', 'the dark one')
+    sim.require('T4 (gate 4) - White  ABS|_JKS_CAL_COLORS TOOL=4', 'the names are cleaned')
+    if sim.saw('_JKS_CAL_COLORS TOOL=2'):
+        err('[MMU tests] offers a material that has no partner')
+    go('_JKS_CAL_COLORS TOOL=0')
+    sim.require('_JKS_CAL_COLORS TOOL=0 LIGHT=4', 'the light one')
+    fake.at(10)
+    go('_JKS_CAL_COLORS TOOL=0 LIGHT=4')
+    c = p['gcode_macro _JKS_CAL']
+    change = [i for i, l in enumerate(sim.log) if l.startswith('MMU_CHANGE_TOOL') and 'SKIP_PURGE=1' in l]
+    if [sim.log[i] for i in change] != ['MMU_CHANGE_TOOL TOOL=%d STANDALONE=1 SKIP_PURGE=1 QUIET=1' % x for x in (4, 0)]:
+        err('[MMU tests] color change swaps: %s' % [sim.log[i] for i in change])
+    else:
+        area = 3.14159 * 0.875 ** 2
+        end = next(i for i, l in enumerate(sim.log) if l == '_JKS_CAL_END')
+        for a, b in ((change[0], change[1]), (change[1], end)):
+            out, patches, at = 0.0, [], 0.0
+            for l in sim.log[a:b]:
+                m = re.search(r'\bE(-?[\d.]+)', l) if l.startswith('G1 ') else None
+                if m and re.search('[XY]', l):
+                    out += float(m.group(1)) * area
+                elif l == 'G1 E-%s F2100' % c['rt']:
+                    patches.append(out)
+            if len(patches) != 11 or any(abs(q - 75 * (i + 1)) > 0.5 for i, q in enumerate(patches)):
+                err('[MMU tests] a row put down %s mm3' % [round(q, 1) for q in patches])
+    g, x0, x1, y0, y1, z = drawn(sim)
+    print('  colors: %.1f g, X %.1f-%.1f, Y %.1f-%.1f, top %.2f mm' % (g, x0, x1, y0, y1, z))
+    for want in ('Front row: dark to light', '0 (patch 1)', '750 (patch 11)', 'Still changing at the end|_JKS_CAL_COL_PICK V=825'):
+        sim.require(want, 'the color pick')
+    sim.out.clear()
+    sim.step('_JKS_CAL_COL_PICK V=450')
+    sim.require('Back row: light to dark', 'the second pick')
+    sim.step('_JKS_CAL_COL_PICK V=825')
+    sim.require('From T0 to T4: 450. From T4 to T0: 825.', 'the flush volumes')
+    sim.require('take 170 off', "what Happy Hare adds itself")
+    sim.require('the real number is higher', 'not clean at the end')
+    if v['jks_mmu_flush'] != {'material': 'ABS', 'dark': 0, 'light': 4, 'to_light': 450, 'to_dark': 825} or v['jks_cal_pending'] or 'colors' not in v['jks_cal_done']:
+        err('[MMU tests] saved %s, waiting %s' % (v.get('jks_mmu_flush'), v['jks_cal_pending']))
+
+    fake.no_change = {4}
+    fake.at(10)
+    p['mmu']['tool'] = 0
+    p['print_stats']['state'] = 'standby'
+    sim.autotick = False
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_COLORS TOOL=0 LIGHT=4')
+    for _ in range(60):
+        if '_JKS_CAL_COL_STOP' in sim.timers or '_JKS_CAL_TICK' not in sim.timers:
+            break
+        sim.fire('_JKS_CAL_TICK')
+    if '_JKS_CAL_COL_STOP' not in sim.timers:
+        err('[MMU tests] a failed color change was not noticed')
+    else:
+        sim.log.clear()
+        sim.fire('_JKS_CAL_COL_STOP')
+        sim.require('Color change failed', 'say so')
+        sim.require('JKS_CANCEL_PRINT', 'stop the test')
+        if any(l.startswith('G1 Y') for l in sim.log) or c['running']:
+            err('[MMU tests] kept drawing after a failed color change')
+    sim.autotick = True
+    p['mmu'].update(gate_material=['', 'ABS', 'PLA', '', '', 'PETG'])
+    go('_JKS_CAL_COLORS')
+    sim.require('two gates with the same material', 'no pair')
+    go('_JKS_CAL_MORE')
+    sim.require('Color change (how much to purge) (done)|_JKS_CAL_COLORS', 'in the menu')
+    go('_JKS_CAL_MORE_MACHINE')
+    sim.require('Gate test (which gates slip) (done)|JKS_GATE_TEST', 'in the menu')
+
+
+def scenario_first_check(macros, delayed):
+    """JKS_FIRST_CHECK on printers with one thing wrong each."""
+    def run(name, kin='cartesian', flip=(), swap=False, wrong=None, setup=None, probe='probe', extra=None, start=None):
+        """A printer that answers like a person would. Returns (sim, p, popups seen when it stopped, order of the parts)."""
+        s = {'printer': {'kinematics': kin, 'max_velocity': 300, 'max_accel': 3000}, 'extruder': {'nozzle_diameter': 0.4, 'max_temp': 250},
+             'heater_bed': {'max_temp': 110}, 'fan': {}, 'force_move': {'enable_force_move': True}, 'save_variables': {},
+             'stepper_x': {'endstop_pin': '^PC0', 'position_endstop': 0.0, 'position_max': 235.0},
+             'stepper_y': {'endstop_pin': '^PC1', 'position_endstop': 235.0, 'position_max': 235.0},
+             'stepper_z': {'endstop_pin': 'probe:z_virtual_endstop', 'position_min': -2.0, 'position_max': 250.0}, 'stepper_z1': {}}
+        if probe:
+            s[probe] = {}
+        if kin == 'delta':
+            for a, b in zip('xyz', 'abc'):
+                s['stepper_' + b] = dict(s.pop('stepper_' + a), endstop_pin='^P' + b)
+            s.pop('stepper_z1')
+        s.update(extra or {})
+        for k in [k for k, v in s.items() if v is None]:
+            del s[k]
+        p = printer_base(s, (235, 235, 250))
+        p['print_stats']['state'] = 'standby'
+        p['heaters'] = {'available_heaters': ['extruder', 'heater_bed'], 'available_sensors': []}
+        p['extruder']['temperature'], p['heater_bed']['temperature'] = 21.0, 20.0
+        names = [k[8:] for k in s if k.startswith('stepper_') and s[k].get('endstop_pin')]
+        p['query_endstops'] = {'last_query': {n: 0 for n in names}}
+        p['probe'], p['fan'] = {'last_query': False, 'last_z_result': 0.0}, {'speed': 0.0}
+        p['toolhead']['homed_axes'] = ''
+        if start:
+            p['save_variables']['variables']['jks_first_good'] = start
+        if setup:
+            setup(p)
+        rest, calm = dict(p['query_endstops']['last_query']), p['probe']['last_query']
+        sim = Sim(macros, delayed, p, 'First check ' + name)
+        sim.autotick = False
+        sim.step('_JKS_DETECT')
+        fc = p['gcode_macro JKS_FIRST_CHECK']
+        heat = {'extruder': 'extruder', 'heater_bed': 'heater_bed'}
+        if wrong == 'heaters':
+            heat = {'extruder': 'heater_bed', 'heater_bed': 'extruder'}
+        press = {n: n for n in names}
+        if wrong == 'switches':
+            press.update(x='y', y='x')
+        sim.step('JKS_FIRST_CHECK')
+        sim.step('_JKS_FC_START')
+        order = [] if start else ['temps']
+        for _ in range(900):
+            if '_JKS_FC_NEXT' in sim.timers:
+                sim.fire('_JKS_FC_NEXT')
+                continue
+            if not fc['running'] or any('prompt_begin Not right yet' in o or 'prompt_begin Still warm' in o for o in sim.out[-12:]):
+                order += [k for k in fc['steps'][:1] if fc['running'] and order[-1:] != [k]]
+                break
+            part = fc['steps'][0]
+            what, _, who = part.partition(':')
+            if not order or order[-1] != part:
+                order.append(part)
+            if '_JKS_FC_TICK' in sim.timers:
+                if what == 'heat' and wrong != 'cold':
+                    p[heat[who]]['temperature'] += 1.0
+                if what == 'end' and fc['ticks'] >= 2 and wrong != 'asleep':
+                    p['query_endstops']['last_query'][press[who]] = 1
+                if what == 'probe' and fc['ticks'] >= 2:
+                    p['probe']['last_query'] = True
+                sim.fire('_JKS_FC_TICK')
+                if part not in fc['steps']:
+                    p['query_endstops']['last_query'], p['probe']['last_query'] = dict(rest), calm
+                    p['extruder']['temperature'], p['heater_bed']['temperature'] = 21.0, 20.0
+                continue
+            sim.log.clear()
+            if what == 'dir':
+                sim.step('_JKS_FC_MOVE AXIS=' + who)
+                go = [l for l in sim.log if l.startswith('G1 ')]
+                if go != ['G1 %s%d F%d' % (who, 5 if who == 'Z' else 10, 300 if who == 'Z' else 1200)]:
+                    err('[First check %s] moved %s' % (name, go))
+                f = {'x': 1, 'y': 1, 'z': 1}
+                f.update((k, -1) for k in flip)
+                if who == 'Z':
+                    way = 'apart' if f['z'] > 0 else 'closer'
+                elif kin == 'corexy':
+                    a, b = (1, 1) if who == 'X' else (1, -1)           # what each driver is told
+                    a, b = a * f['x'], b * f['y']
+                    if swap:
+                        a, b = b, a
+                    dx, dy = a + b, a - b
+                    way = 'right' if dx > 0 else 'left' if dx < 0 else 'back' if dy > 0 else 'front'
+                else:
+                    real = ('Y' if who == 'X' else 'X') if swap else who
+                    way = ('right' if f[who.lower()] > 0 else 'left') if real == 'X' else ('back' if f[who.lower()] > 0 else 'front')
+                sim.step('_JKS_FC_WAY AXIS=%s WAY=%s' % (who, way))
+            elif what == 'home':
+                sim.step('_JKS_FC_HOME AXIS=' + who)
+                sim.step('_JKS_FC_GOOD')
+            else:
+                sim.step('_JKS_FC_GOOD')
+        return sim, p, order
+
+    parts = ['temps', 'heat:extruder', 'heat:heater_bed', 'fan', 'end:x', 'end:y', 'probe', 'buzz:extruder', 'buzz:stepper_x', 'buzz:stepper_y',
+             'buzz:stepper_z', 'buzz:stepper_z1', 'dir:X', 'dir:Y', 'dir:Z', 'home:X', 'home:Y', 'home:Z']
+    for kin in ('cartesian', 'corexy'):
+        sim, p, order = run(kin, kin)
+        sim.require('First check: all good', 'everything is right')
+        if sorted(order) != sorted(parts) or order[-6:] != parts[-6:] or 'hw' not in p['save_variables']['variables'].get('jks_cal_done', []):
+            err('[First check %s] parts: %s' % (kin, order))
+        sim.require('It goes to the left of the bed', 'X end')
+        sim.require('It goes to the back of the bed', 'Y end')
+    sim, p, order = run('delta', 'delta')
+    if any(o.startswith(('dir', 'home')) for o in order) or 'end:a' not in order or not sim.saw('of this kind of printer are for you'):
+        err('[First check delta] %s' % order)
+    for name, kw, want, at in (
+            ('temp', {'setup': lambda p: p['extruder'].update(temperature=-14.0)}, 'A sensor that reads far off', 'temps'),
+            ('warm', {'setup': lambda p: p['heater_bed'].update(temperature=60.0)}, 'Still warm', 'temps'),
+            ('heaters', {'wrong': 'heaters'}, 'heater_bed went up 8C, extruder 0C', 'heat:extruder'),
+            ('cold', {'wrong': 'cold'}, 'its sensor did not go up', 'heat:extruder'),
+            ('switches', {'wrong': 'switches'}, 'You pressed X, but this one changed: Y', 'end:x'),
+            ('nobody presses', {'wrong': 'asleep'}, 'I waited 40 seconds', 'end:x'),
+            ('switch the other way round', {'setup': lambda p: p['query_endstops']['last_query'].update(x=1)}, 'pressed while nobody touches it', 'end:x'),
+            ('probe the other way round', {'setup': lambda p: p['probe'].update(last_query=True)}, 'feels something while nothing is there', 'probe'),
+            ('no force_move', {'extra': {'force_move': None}}, 'enable_force_move: True', 'dir:X')):
+        sim, p, order = run(name, **kw)
+        sim.require(want, name)
+        if order[-1:] != [at] or any(o.startswith('home') for o in order) or any(l.startswith('G28') for l in sim.log):
+            err('[First check %s] stopped at %s' % (name, order[-1:]))
+        if 'TURN_OFF_HEATERS' not in sim.log and name != 'warm':
+            err('[First check %s] heaters stay on' % name)
+    # every wrong motor wiring: following the advice has to end with everything right
+    for kin in ('cartesian', 'corexy'):
+        for bits in range(8):
+            flip, swap = {k for i, k in enumerate('xy') if bits >> i & 1} | ({'z'} if bits == 1 else set()), bool(bits & 4)
+            for turn in range(8):
+                sim, p, order = run('%s %d' % (kin, bits), kin, flip=flip, swap=swap, start=parts[:12])
+                if sim.saw('First check: all good'):
+                    break
+                if any(o.startswith('home') for o in order):
+                    err('[First check] homes with a wrong direction')
+                m = [k for k in 'xyz' if sim.saw('Turn stepper_%s around' % k)]
+                if sim.saw('Turn both stepper_x and stepper_y'):
+                    m = ['x', 'y']
+                flip ^= set(m)
+                if sim.saw('motors of X and Y are swapped'):
+                    swap = not swap
+            else:
+                err('[First check] %s, wiring %d: the advice never ends' % (kin, bits))
+    sim, p, order = run('bltouch', probe='bltouch')
+    sim.require('Did the pin of the probe come down?', 'bltouch')
+    # Stop, and going on later
+    sim, p, order = run('resume', start=parts[:4])
+    if order[0] != 'end:x':
+        err('[First check] did not go on where it was: %s' % order[:2])
+    sim.step('JKS_FIRST_CHECK NEW=1')
+    sim.step('_JKS_FC_START')
+    if p['gcode_macro JKS_FIRST_CHECK']['running'] is not True or p['gcode_macro JKS_FIRST_CHECK']['steps'][0] != 'heat:extruder':
+        err('[First check] NEW=1 did not start again: %s' % p['gcode_macro JKS_FIRST_CHECK']['steps'][:2])
+    sim.fire('_JKS_FC_NEXT')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.fire('_JKS_FC_TICK')
+    if p['gcode_macro JKS_FIRST_CHECK']['running'] or 'TURN_OFF_HEATERS' in sim.log or 'M84' in sim.log:
+        err('[First check] touched a print: %s' % sim.log)
+    sim.out.clear()
+    sim.step('JKS_FIRST_CHECK')
+    sim.require('not during a print', 'no start in a print')
+
+
 def scenario_cooldown(macros, delayed):
     """Slow bed cooldown after ABS, straight off after PLA, cancelled by a new print."""
     s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4, 'min_extrude_temp': 170,
@@ -1197,7 +1609,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.13-macro', 'version in the link')
+    sim.require('jks_version=0.6.14-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -5576,7 +5988,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_mmu_tests, scenario_first_check):
         m, d = build(load())
         try:
             fn(m, d)

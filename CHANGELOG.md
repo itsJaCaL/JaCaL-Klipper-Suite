@@ -2,6 +2,18 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.14 (Macro)
+
+Not run on a real printer yet: everything here has only been tested on the PC. JKS Engine stays at 0.6.10.
+
+- **Gate test for Happy Hare** (`JKS_GATE_TEST`): shows how often each gate failed and how much it slipped so far, from Happy Hare's own counts. Then it can load and unload the gates you pick, 3 times each, and name the ones that slip or fail. The filament stops before the extruder, so nothing gets hot and no filament is used. A bad gate gets a button to run it at 70% speed. When filament gets stuck, it stops.
+- **Color change test for Happy Hare** (`_JKS_CAL_COLORS`): changes from a dark color to a light one and back without purging, and prints 11 patches after each. You pick the first clean one, and get the two flushing volumes for OrcaSlicer.
+- **First check for a new printer** (`JKS_FIRST_CHECK`): temperatures, heaters, fans, switches, probe, motors and directions, one at a time, and the first home last. When something is wrong it says what to change: swapped heaters, a switch the wrong way round, which motor to turn around, also on CoreXY.
+- **printer.cfg maker** (`python3 tools/jks_make_cfg.py`, on the pad or Pi): starts from the sample Klipper ships for your printer or board, asks for what you know, and lists what is still to check. Pins only come from that sample. It never writes over a file.
+- **Root guide:** a printer without Moonraker can get it from the guide now, with JKS Deck as the page on port 7140. No other script is needed. It is Moonraker 0.10.0, the last one for the old Python on these printers. When it does not reach Klipper, everything is taken out again.
+
+After updating, restart Klipper.
+
 ## 0.6.13 (Macro) and Engine 0.6.10
 
 Not run on a real printer yet: everything here has only been tested on the PC.
