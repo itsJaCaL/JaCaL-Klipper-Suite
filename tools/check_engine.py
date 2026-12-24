@@ -273,7 +273,7 @@ check(sent == ['_JKS_ENGINE_SPOOL ID=0'], 'cleared spool by an MMU unload: JKS s
 
 
 # soak history: a whole print and a heat soak test through a pretend Moonraker
-import json  # noqa: E402
+import json, time  # noqa: E402
 check(E.mesh_summary({'probed_matrix': [[0, 0.1, 0], [0.1, 0.2, 0.1], [0, 0.1, -0.1]]})
       == {'mid': 0.2, 'mean': 0.0556, 'min': -0.1, 'max': 0.2}, 'mesh summary')
 check(E.mesh_summary({'probed_matrix': [[]]}) is None and E.mesh_summary(None) is None, 'no mesh: no summary')
@@ -1315,7 +1315,10 @@ check('holds PETG' in why and why.materials == ('PETG',), 'MMU: name and gate di
 check(E.slice_cfg('p_PLA.stl', CFG1, SV, MM, DB, 'PETG')[0]['material'] == 'PETG', 'MMU: picked what the gate holds')
 check(E.slice_cfg('p_PETG.stl', CFG1, dict(SV, jks_material='PLA'), MM, DB)[0]['material'] == 'PETG', 'MMU: the gate counts, not the saved material')
 MM['mmu']['tool'] = -1
-check('Select a tool' in E.slice_cfg('p.stl', CFG1, SV, MM, DB)[1], 'MMU: no tool, no guess')
+c = E.slice_cfg('p.stl', CFG1, SV, dict(MM, mmu=dict(MM['mmu'], ttg_map=[1, 0, 2], gate_color=['', 'ffc0cbff', ''])), DB)[0]
+check(c and c['tool'] == 0 and c['material'] == 'PETG' and c['color'] == 'FFC0CB', 'MMU: no tool selected, one gate holds what is loaded: %r' % c)
+for q in ({'gate_material': ['PETG', 'PETG', 'ABS']}, {'gate_status': [1, 0, 1]}, {'gate_status': [1, -1, 1]}, {'gate_material': []}):
+    check('Select a tool' in E.slice_cfg('p.stl', CFG1, SV, dict(MM, mmu=dict(MM['mmu'], **q)), DB)[1], 'MMU: no guess with %r' % q)
 check('Select a tool' in E.slice_cfg('p_T9.stl', CFG1, SV, MM, DB)[1], 'MMU: a tool that is not there')
 names = ['part.stl', 'my part.stl', 'my_part.stl', 'old/my part.stl', 'old/part.stl', 'part.STL', '\u00e9.stl', '\u4e2d\u6587.stl', '\u0414\u0435.stl',
          '";M112.stl', 'a' * 70 + '.stl', 'a' * 71 + '.stl', '\udce9.stl']
@@ -1440,7 +1443,7 @@ async def turned():
         return True
     s.call, s.say, s.gcode, s._http_bytes = call, say, gcode, lambda path, most: data
     s._http_upload = lambda p, t, root='config': up.append((p, t))
-    await s.slice_ask('config', 'my hook.stl')
+    await s.slice_ask('config', 'my hook.stl', 0)
     await s.slice_task
     m = re.search(r'LABEL="Turn it: (\d+) x (\d+) down, (\d+) tall, no overhangs" CMD="_JKS_SLICE_SIDE FILE=(\S+) SIDE=(\d)"', sent[-1])
     check(m and 'It has supports' in sent[-1] and 'Support' in up[0][1], 'offers to turn it: %r' % sent)
@@ -1449,7 +1452,7 @@ async def turned():
     check(len(up) == 2 and up[1][0] == up[0][0] and 'Support' not in up[1][1] and 'Turn it' not in sent[-1], 'turned: no supports, nothing left to offer: %r' % sent[-1])
     await s.do_remote({'action': 'slice', 'args': {'file': 'gone_jks.gcode', 'side': '1'}})
     check('slice the STL again' in said[-1] and len(up) == 2, 'a button from before a restart: %r' % said[-1])
-    await s.slice_ask('gcodes', 'PLA hook.stl')     # PETG is loaded
+    await s.slice_ask('gcodes', 'PLA hook.stl', 0)     # PETG is loaded
     await s.slice_task
     m = re.findall(r'LABEL="Slice it for (\S+)" CMD="_JKS_SLICE_SIDE FILE=(\S+) SIDE=0 MATERIAL=(\S+)"', sent[-1])
     check(len(up) == 2 and [q[0] for q in m] == ['PETG', 'PLA'], 'asks which material, slices nothing yet: %r' % sent[-1])
@@ -1469,11 +1472,11 @@ async def turned():
         return dict(r, status=dict(r['status'], **TH2)) if 'status' in r else r
     s.call = low
     data2 = cube_stl(12)
-    await s.slice_ask('config', 'my hook.stl')
+    await s.slice_ask('config', 'my hook.stl', 0)
     await s.slice_task
     # Settings: each press goes to the next choice, and Slice it uses them
     s.call = call
-    await s.slice_ask('gcodes', 'part.stl')
+    await s.slice_ask('gcodes', 'part.stl', 0)
     await s.slice_task
     m = re.search(r'LABEL="Settings" CMD="_JKS_SLICE_SET FILE=(\S+) SIDE=(\d)"', sent[-1])
     check(m and '; layer_height = 0.3\n' in up[-1][1], 'a Settings button, normal without it: %r' % sent[-1])
@@ -1506,6 +1509,8 @@ async def turned():
           and '; wall_loops = 5\n' in g and '; sparse_infill_density = 35%\n' in g and '5 walls, 35% infill, 0.18 mm layers' in sent[-1], 'the numbers are used: %r' % sent[-1])
     await s.do_remote({'action': 'slice', 'args': {'file': 'part.stl'}})
     await s.slice_task
+    await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': '0'}})
+    await s.slice_task
     check('3 walls, 15% infill' in sent[-1], 'JKS_SLICE starts with the saved numbers again')
 
     async def kept(method, params=None, timeout=30):
@@ -1514,30 +1519,151 @@ async def turned():
             r['status']['save_variables'] = {'variables': dict(SV, jks_slice={'walls': 1, 'infill': 50, 'supports': 0})}
         return r
     s.call = kept
-    await s.slice_ask('gcodes', 'part.stl')
+    await s.slice_ask('gcodes', 'part.stl', 0)
     await s.slice_task
     check('1 wall, 50% infill' in sent[-1] and '; wall_loops = 1\n' in up[-1][1], 'an upload uses the saved numbers: %r' % sent[-1])
     await press('show')
     check('Walls: 1"' in sent[-1] and 'Supports: off"' in sent[-1] and 'every STL' not in sent[-1], 'and Settings shows them: %r' % sent[-1])
     s.call = call
-    await s.slice_ask('gcodes', 'other.stl')
+    await s.slice_ask('gcodes', 'other.stl', 0)
     await s.slice_task
     check('3 walls, 15% infill' in sent[-1], 'only for that STL')
     await s.do_remote({'action': 'slice', 'args': {'file': 'gone_jks.gcode', 'side': '0', 'set': 'brim:3'}})
     check('slice the STL again' in said[-1], 'Settings from before a restart')
     del up[2:]
-    await s.slice_ask('gcodes', 'bad\udce9.stl')        # a name that can't be printed or asked for
-    await s.slice_ask('gcodes', 'good.stl')
+    await s.slice_ask('gcodes', 'bad\udce9.stl', 0)        # a name that can't be printed or asked for
+    await s.slice_ask('gcodes', 'good.stl', 0)
     await s.slice_task
     check(not s.slice_todo and up[-1][0] == 'good_jks.gcode', 'a name nobody can print does not block the next one: %r' % s.slice_todo)
     up[2:] = []
     s.call = low
-    await s.slice_ask('config', 'my hook.stl')
+    await s.slice_ask('config', 'my hook.stl', 0)
     await s.slice_task
     check('was not sliced' in said[-1] and len(up) == 2 and data2, 'too tall every way: refused: %r' % said[-1])
 
 
 asyncio.run(turned())
+
+
+async def picked():
+    """How should it lie? Asked before it slices, with pictures, and picking another side stops the first."""
+    p, n = [(0, 0), (40, 0), (40, 4), (4, 4), (4, 20), (0, 20)], 6
+    t = []
+    for i in range(n):
+        a, b = p[i], p[(i + 1) % n]
+        t += [((*a, 0), (*b, 0), (*b, 30)), ((*a, 0), (*b, 30), (*a, 30))]
+        if 0 < i < n - 1:
+            t += [((*p[0], 30), (*a, 30), (*b, 30)), ((*p[0], 0), (*b, 0), (*a, 0))]
+    hook = flat_stl(E.jks_slicer.lay_down(t, (0.0, 1.0, 0.0)))
+    s = E.PrinterSession('t/1', 'nowhere')
+    s.has_hello, s.state, s.data_dir = True, 'ready', tempfile.mkdtemp()
+    s.commands = ['_JKS_SLICE_PROGRESS', '_JKS_SLICE_SIDES']
+    said, sent, up, runs, files = [], [], [], [], {'hook.stl': hook, 'cube.stl': cube_stl(12), 'other.stl': hook}
+
+    async def call(method, params=None, timeout=30):
+        if method == 'printer.objects.list':
+            return {'objects': ['gcode_macro _JKS_MATERIALS', 'save_variables', 'toolhead']}
+        return {'status': dict(TH, configfile={'settings': CFG1}, save_variables={'variables': SV}, **{'gcode_macro _JKS_MATERIALS': {'db': DB}})}
+
+    async def say(m):
+        said.append(m)
+
+    async def gcode(m, timeout=60):
+        sent.append(m)
+        return True
+    s.call, s.say, s.gcode, s._http_bytes = call, say, gcode, lambda path, most: files[path.split('/')[-1]]
+    s._http_upload = lambda p, t, root='config': up.append((p, t))
+    real = asyncio.create_subprocess_exec
+
+    async def run(*a, **k):
+        runs.append(json.loads(a[4]))
+        return await real(*a, **k)
+    asyncio.create_subprocess_exec = run
+
+    def press(cmd):
+        m = re.search(r'_JKS_SLICE_SIDE FILE=(\S+) SIDE=(-?\d)', cmd)
+        return s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2)}})
+
+    async def drop(name):
+        await s.on_notify('notify_filelist_changed', [{'action': 'create_file', 'item': {'root': 'gcodes', 'path': name}}])
+    folder = os.path.join(s.data_dir, 'slicer')
+    try:
+        await drop('cube.stl')
+        await s.slice_task
+        check(len(up) == 1 and not any('How should' in q for q in sent), 'a cube is the same on every side: no question')
+        check('sides' in runs[1] and len(runs[1]['sides']) == 6, 'the sides are not worked out twice')
+        del sent[:], runs[:]
+        await drop('hook.stl')
+        await s.slice_task
+        ask = next((q for q in sent if 'How should hook.stl lie?' in q), '')
+        ways = re.findall(r'LABEL="([^"]+)" CMD="(_JKS_SLICE_SIDE FILE=\S+ SIDE=\d)"( STYLE=primary)?', ask)
+        check(len(up) == 1 and len(ways) > 1 and ways[0][0].startswith('As it is: ') and [bool(q[2]) for q in ways].count(True) == 1, 'asks, and slices nothing yet: %r' % ask)
+        good = next((q for q in ways if q[2]), ('', '', ''))
+        check('no overhangs' in good[0] and good[0].startswith('Turned'), 'points at the best one: %r' % (ways,))
+        pics = sorted(os.listdir(folder))
+        check(len(pics) == len(ways) and all(open(os.path.join(folder, q), 'rb').read(8) == b'\x89PNG\r\n\x1a\n' for q in pics), 'a picture of each: %r' % pics)
+        m = re.match(r'_JKS_SLICE_SIDES FILE=\S+ NAME="hook.stl" SIDES=((?:\d:\d+:\d+:\d+:[\d.]+,?)+) BEST=\d PICTURES="slicer/(\S+)"$', sent[-1])
+        check(m and [m.group(2) + q.split(':')[0] + '.png' for q in m.group(1).split(',')] == pics, 'the Deck hears where the pictures are: %r' % sent[-1])
+        await press(good[1])
+        await s.slice_task
+        check(len(up) == 2 and 'Support' not in up[1][1] and runs[-1]['side'] == int(good[1][-1]) and not os.listdir(folder), 'slices the side that was picked')
+        # two at once: the second question may not lose the first
+        await drop('hook.stl')
+        await drop('other.stl')
+        await s.slice_task
+        check(list(s.slice_open.values()) == ['hook.stl', 'other.stl'], 'both wait for an answer: %r' % s.slice_open)
+        await press(next(q for q in sent if 'How should other.stl' in q))
+        await s.slice_task
+        check('LABEL="Next: hook.stl"' in sent[-1], 'then the other one: %r' % sent[-1])
+        await press(re.search(r'LABEL="Next: hook.stl" CMD="([^"]+)"', sent[-1]).group(1))
+        await s.slice_task
+        check(any('How should hook.stl' in q for q in sent[-2:]), 'asks for the other one again')
+        name = E.slice_name('hook.stl')
+        await s.do_remote({'action': 'slice', 'args': {'file': name, 'side': '-2'}})
+        check(not s.slice_open and not s.slice_todo, 'Not now: nothing waits')
+        # changing your mind, a second press, stopping, and a new version while it slices
+        slow = os.path.join(s.data_dir, 'slow.py')
+        with open(slow, 'w') as f:
+            f.write("import sys, time, json\ncfg = json.loads(sys.argv[3])\nif cfg.get('look'):\n    print(json.dumps({'found': [{'down': [0, 0, -1], 'size': [9, 9, 9], 'hang': 0, 'flat': 9}] * 2, 'ways': [0, 1], 'best': 0}))\n    sys.exit()\n"
+                    "open(cfg['show'], 'w').write('x')\nfor i in range(1, 100):\n    print('%d%%' % i, flush=True)\n    time.sleep(0.005 if cfg['side'] else 0.3)\n"
+                    "open(sys.argv[2], 'w').write('side %d' % cfg['side'])\nprint(json.dumps({'seconds': 60, 'size': [1, 1, 1], 'layer': 0.2, 'walls': 3, 'infill': 15, 'grams': 1, 'brim': 0, 'supports': False, 'warn': [], 'sides': []}))\n")
+        was, E.jks_slicer.__file__ = E.jks_slicer.__file__, slow
+        try:
+            await s.slice_ask('gcodes', 'hook.stl')
+            await s.slice_task
+            del up[:], sent[:]
+            await press('_JKS_SLICE_SIDE FILE=%s SIDE=0' % name)
+            await asyncio.sleep(3.2)
+            bar = [q for q in sent if q.startswith('_JKS_SLICE_PROGRESS FILE="hook.stl"')]
+            check(len(bar) == 1 and re.search(r'PERCENT=\d+ LEFT=\d+ PICTURE="slicer/t_1_\w{8}\.png"$', bar[0]), 'says how far it is: %r' % sent)
+            await s.do_remote({'action': 'slice', 'args': {'file': 'hook.stl'}})
+            check('is being sliced already' in said[-1] and len(s.slice_todo) == 1, 'pressed again: %r' % said[-1])
+            t0 = time.time()
+            await press('_JKS_SLICE_SIDE FILE=%s SIDE=1' % name)
+            await s.slice_task
+            check([q[1] for q in up] == ['side 1'] and time.time() - t0 < 8, 'another side: the first one stops: %r' % up)
+            check(sent[-2] == '_JKS_SLICE_PROGRESS' or '_JKS_SLICE_PROGRESS' in sent, 'the bar goes away: %r' % sent)
+            await press('_JKS_SLICE_SIDE FILE=%s SIDE=0' % name)
+            await asyncio.sleep(1)
+            await s.do_remote({'action': 'slice', 'args': {'stop': '1'}})
+            await s.slice_task
+            check(len(up) == 1 and 'stopped' in said[-1] and not s.slice_todo and s.slice_now is None and not os.listdir(folder), 'stopped: %r' % said[-1])
+            await s.do_remote({'action': 'slice', 'args': {'stop': '1'}})
+            check('nothing is being sliced' in said[-1], 'nothing to stop')
+            await press('_JKS_SLICE_SIDE FILE=%s SIDE=1' % name)
+            await asyncio.sleep(0.2)
+            files['hook.stl'] = hook + b'x'
+            await drop('hook.stl')
+            del sent[:]
+            await s.slice_task
+            check(len(up) == 1 and any('How should hook.stl' in q for q in sent), 'a new version: asks again: %r %r' % (up, sent))
+        finally:
+            E.jks_slicer.__file__ = was
+    finally:
+        asyncio.create_subprocess_exec = real
+asyncio.run(picked())
+
+
 said, sent, up, runs, left = slice_run(cube_stl(15))
 g = up.get(('gcodes', 'cube_jks.gcode'), '')
 check('EXTRUDER_TEMP=245' in g and g.endswith('_JKS_PRINT_END\n') and len(up) == 1, 'STL to G-code: %r %r' % (said, list(up)))

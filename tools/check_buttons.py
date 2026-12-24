@@ -146,7 +146,7 @@ def walk(seed):
     with contextlib.redirect_stdout(io.StringIO()):
         do('_JKS_DETECT')
         if r.random() < 0.5:
-            do('_JKS_ENGINE_HELLO VERSION=0.6.8 FEATURES=slicer,slice_stl,speed_curve,spool,flow_guard')
+            do('_JKS_ENGINE_HELLO VERSION=0.6.9 FEATURES=slicer,slice_stl,speed_curve,spool,flow_guard')
         for _ in range(45):
             at = max([i for i, q in enumerate(sim.log) if q.startswith('_JKS_PROMPT_OPEN')] or [0])
             buttons = re.findall(r'^_JKS_PROMPT_BUTTON .*CMD="([^"]*)"', '\n'.join(sim.log[at:]), re.M)
@@ -324,7 +324,7 @@ def job(seed):
     with contextlib.redirect_stdout(io.StringIO()):
         do('_JKS_DETECT')
         if r.random() < 0.4:
-            do('_JKS_ENGINE_HELLO VERSION=0.6.8 FEATURES=slicer,slice_stl,speed_curve,flow_guard')
+            do('_JKS_ENGINE_HELLO VERSION=0.6.9 FEATURES=slicer,slice_stl,speed_curve,flow_guard')
         for turn in range(2):
             lines, taps, z, ready = file_lines(r, p), [], 0.0, False
             sim.sd_next, sim.sd_loops, stuck = 0, [], 0

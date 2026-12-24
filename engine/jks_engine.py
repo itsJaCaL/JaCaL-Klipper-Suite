@@ -40,7 +40,7 @@ import zlib
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.8'
+VERSION = '0.6.9'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -692,9 +692,14 @@ def slice_cfg(name, cfg, saved, st, db, pick=''):
     if mmu.get('gate_status') is not None:
         tool = next((int(w[1:]) for w in words if re.match(r'T\d+$', w)), mmu.get('tool', -1))
         ttg = mmu.get('ttg_map') or []
-        if tool is None or not 0 <= tool < len(ttg):
-            return None, 'Select a tool first, or put it in the file name, like part_T2.stl.'
         gates = mmu.get('gate_material') or []
+        if tool in (None, -1):              # none selected: fine when only one gate holds what it should be
+            want, there = material or str(saved.get('jks_material') or '').upper(), mmu['gate_status']
+            fits = [t for t, g in enumerate(ttg) if g < min(len(gates), len(there)) and there[g] > 0
+                    and str(gates[g] or '').upper().replace(' ', '-') == want]
+            tool = fits[0] if want and len(fits) == 1 else -1
+        if not 0 <= tool < len(ttg):
+            return None, 'Select a tool first, or put it in the file name, like part_T2.stl.'
         in_gate = str(gates[ttg[tool]] if ttg[tool] < len(gates) else '').upper().replace(' ', '-')
         if material and in_gate and material != in_gate:
             return None, Pick.of('The file name says %s, but T%d holds %s.' % (material, tool, in_gate), [in_gate])
@@ -747,6 +752,9 @@ def slice_cfg(name, cfg, saved, st, db, pick=''):
            'scv': between(saved.get('jks_scv'), 0.1, 50, between(pr.get('square_corner_velocity'), 0.1, 50, None)),
            'cruise': between(pr.get('minimum_cruise_ratio'), 0, 0.99, None), 'max_speed': between(use.get('v'), 10, 3000, between(pr.get('max_velocity'), 10, 3000, None)), 'bed': bed, 'round': round_bed, 'height': hi[2] - max(0.0, lo[2]),
            'supports': not {'NOSUPPORT', 'NOSUPPORTS'} & set(words)}
+    colors = mmu.get('gate_color') or []
+    if tool is not None and mmu['ttg_map'][tool] < len(colors) and re.match(r'[0-9A-Fa-f]{6}', str(colors[mmu['ttg_map'][tool]])):
+        out['color'] = str(colors[mmu['ttg_map'][tool]])[:6].upper()
     if out['nozzle_temp'] > float(e.get('max_temp') or 999) - 5:
         return None, '%s needs %dC and this hotend stops at %s.' % (material, out['nozzle_temp'], e.get('max_temp'))
     return {k: v for k, v in out.items() if v is not None}, ''
@@ -1615,6 +1623,10 @@ class PrinterSession:
         self.slice_after = False       # it waited for a print
         self.slice_again = set()       # STLs that changed while they were being sliced
         self.slice_crc = 0             # which version was sliced last
+        self.slice_sides = {}          # sliced file name -> (checksum of the STL, the ways it can lie)
+        self.slice_open = {}           # sliced file name -> the STL that waits for an answer to how it should lie
+        self.slice_stop = False        # JKS_SLICE_STOP was typed
+        self.slice_now = None          # what is being sliced: {'file', 'pct', 't0', 'shown', 'task', ...}
         self.slice_tries = 0           # times in a row the connection got in the way
         self.sliced = {}               # sliced file name -> the STL it came from, to turn it over later
         self.spoolman = False
@@ -2014,8 +2026,12 @@ class PrinterSession:
                 return
 
     # ---- the little slicer: an STL in the G-code or config folder becomes a print
-    async def slice_ask(self, root, path, side=0, material=''):
+    async def slice_ask(self, root, path, side=-1, material=''):
+        """Put an STL in the queue. side -1: ask first how it should lie, when there is something to choose."""
         if not self.slicing or not self.has_hello or self.dry_run:
+            return
+        if side < 0 and self.slice_now and self.slice_now['key'] == (root, path):
+            self.slice_again.add((root, path))
             return
         if (root, path, side, material) not in self.slice_todo:
             self.slice_todo.append((root, path, side, material))
@@ -2035,7 +2051,14 @@ class PrinterSession:
             root, path, side, material = self.slice_todo[0]
             name = os.path.basename(path)
             try:
-                done = await self.slice_one(root, path, side, material)
+                try:
+                    done = await self.slice_one(root, path, side, material)
+                except asyncio.CancelledError:      # Engine stops: _JKS_ENGINE_BYE takes the bar away
+                    raise
+                except Exception:
+                    await self.slice_over()
+                    raise
+                await self.slice_over()
             except jks_slicer.Refuse as e:
                 done = True
                 await self.say('%s was not sliced: %s.' % (name, str(e).rstrip('.')))
@@ -2061,11 +2084,23 @@ class PrinterSession:
             if done and not await self.slice_newer(root, path):
                 self.slice_tries = 0
                 self.slice_todo.remove((root, path, side, material))
+            elif done:
+                self.slice_renew(root, path, side, material)
         self.slice_after = False
 
     async def slice_fetch(self, root, path):
         return await asyncio.get_event_loop().run_in_executor(
             None, self._http_bytes, '/server/files/%s/%s' % (root, urllib.parse.quote(path)), jks_slicer.MAX_BYTES + 1)
+
+    def slice_renew(self, root, path, side, material):
+        """A new version came in: the side that was picked may not be there any more, so look again."""
+        now, new = (root, path, side, material), (root, path, -1, material)
+        if new != now and now in self.slice_todo:
+            self.slice_todo[self.slice_todo.index(now)] = new
+
+    def slice_changed_mind(self, root, path, side, material):
+        """Another side or material was picked for this STL, so what is being sliced now is not wanted."""
+        return any(q[:2] == (root, path) and q != (root, path, side, material) for q in self.slice_todo)
 
     async def slice_newer(self, root, path):
         """Did another version come in while this one was sliced? Moonraker can tell one upload twice, so look."""
@@ -2077,8 +2112,47 @@ class PrinterSession:
         except Exception as e:                      # gone, or no connection: slicing it again finds out
             return getattr(e, 'code', 0) != 404
 
+    def slice_show(self):
+        """Pass on how far it is. Moonraker keeps every command in the console history, so only every 5 seconds and 5%."""
+        q = self.slice_now
+        if not q or '_JKS_SLICE_PROGRESS' not in self.commands or q['task'] and not q['task'].done():
+            return
+        now, pct = time.time(), q['pct']
+        if q['shown'] is not None and (pct < q['shown'] + 5 and not (pct >= 99 > q['shown']) or now - q['at'] < 5):
+            return
+        took = now - q['t0']
+        left = int(took * (100 - pct) / pct) if pct >= 8 and took > 4 else 0
+        loud = pct // 25 > (q['shown'] or 0) // 25 and took > 15
+        q['shown'], q['at'] = pct, now
+        q['task'] = asyncio.ensure_future(self.gcode('_JKS_SLICE_PROGRESS FILE="%s" PERCENT=%d LEFT=%d PICTURE="%s"%s' % (
+            clean(q['file']), pct, left, q['picture'] if os.path.exists(q['png']) else '', ' SAY=1' if loud else '')))
+
+    async def slice_over(self):
+        """Take the bar away."""
+        q, self.slice_now = self.slice_now, None
+        if q and q['shown'] is not None:
+            await asyncio.wait([q['task']])
+            if self.state == 'ready':               # after a restart it is gone anyway
+                await self.gcode('_JKS_SLICE_PROGRESS')
+
+    async def slice_listen(self, proc):
+        """What the slicer prints: how far it is, and its answer at the end. Returns (answer, errors)."""
+        async def answer():
+            rest = b''
+            async for line in proc.stdout:
+                m = re.match(rb'(\d{1,3})%\s*$', line)
+                if not m:
+                    rest += line
+                elif self.slice_now:
+                    self.slice_now['pct'] = min(99, int(m.group(1)))
+            return rest
+        got = await asyncio.gather(answer(), proc.stderr.read())
+        await proc.wait()
+        return got
+
     async def slice_one(self, root, path, side=0, material=''):
         """True when it is dealt with, False to try again later because a print started."""
+        self.slice_stop = False
         loop = asyncio.get_event_loop()
         name = os.path.basename(path)
         objs = {o.lower(): o for o in (await self.call('printer.objects.list'))['objects']}
@@ -2093,6 +2167,7 @@ class PrinterSession:
         saved = (st.get('save_variables') or {}).get('variables') or {}
         cfg, missing = slice_cfg(name, st['configfile']['settings'], saved, st, db, material)
         self.sliced[slice_name(path, root)] = (root, path, material)
+        self.slice_open.pop(slice_name(path, root), None)
         self.slice_again.discard((root, path))
         if not cfg:
             e = jks_slicer.Refuse(missing)
@@ -2102,7 +2177,7 @@ class PrinterSession:
         target = slice_name(path, root)
         self.slice_base[target] = cfg['nozzle'], saved.get('jks_slice')
         cfg = slice_sets(cfg, slice_numbers(saved.get('jks_slice'), self.slice_opts.get(target) or {}, cfg['nozzle']))
-        cfg['side'] = side
+        cfg['side'] = max(side, 0)
         # after a print, that part can still be on the bed
         after = self.slice_after or (st.get('print_stats') or {}).get('state') in ('complete', 'cancelled', 'error')
         data = await self.slice_fetch(root, path)
@@ -2110,22 +2185,46 @@ class PrinterSession:
         folder = os.path.join(self.data_dir, 'slicer')
         os.makedirs(folder, exist_ok=True)
         base = os.path.join(folder, re.sub(r'[^\w.-]', '_', self.name))
-        stl, out = base + '.stl', base + '.gcode'
+        stl, out, png = base + '.stl', base + '.gcode', '%s_%08x.png' % (base, self.slice_crc)
+        cfg['show'] = png
         proc = None
+        for p in os.listdir(folder):                        # pictures of the last question
+            if re.match(re.escape(os.path.basename(base)) + r'_[0-9a-f]{8}(_\d)?\.png(\.part)?$', p):
+                os.remove(os.path.join(folder, p))
         try:
             with open(stl, 'wb') as f:
                 f.write(data)
+            if side < 0:
+                asked = await self.slice_look(name, target, cfg, stl, png[:-4] + '_', (root, path, side, material))
+                if asked is not None:
+                    return asked
+            crc, found = self.slice_sides.get(target, (None, None))
+            if crc == self.slice_crc:
+                cfg['sides'] = found
+            elif cfg['side'] and crc is not None:           # it was picked for another version
+                self.slice_renew(root, path, side, material)
+                return False
             await self.say('slicing %s for %s...' % (name, cfg['material']))
             proc = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(jks_slicer.__file__), stl, out, json.dumps(cfg),
-                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            wait = asyncio.ensure_future(proc.communicate())
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=1 << 20)
             t0 = time.time()
+            self.slice_now = {'key': (root, path), 'file': name, 'pct': 0, 't0': t0, 'at': 0, 'shown': None, 'task': None,
+                              'png': png, 'picture': 'slicer/' + os.path.basename(png)}
+            wait = asyncio.ensure_future(self.slice_listen(proc))
             while not wait.done():
                 await asyncio.wait([wait], timeout=2)
                 if not wait.done() and (self.busy() or self.state != 'ready'):
                     return False                    # the printer comes first
+                if not wait.done() and self.slice_stop:
+                    self.slice_stop = False
+                    await self.say('stopped slicing %s.' % name)
+                    return True
+                if not wait.done() and self.slice_changed_mind(root, path, side, material):
+                    return True
                 if not wait.done() and time.time() - t0 > SLICE_MAX:
                     raise jks_slicer.Refuse('it took longer than %d minutes. It is too detailed for this printer' % (SLICE_MAX // 60))
+                if not wait.done():
+                    self.slice_show()
             text, err = wait.result()
             try:
                 info = json.loads(text.decode('utf-8'))
@@ -2144,16 +2243,80 @@ class PrinterSession:
                 except ProcessLookupError:
                     pass                            # it just finished
                 await proc.wait()
-            for p in (stl, out, out + '.part'):
+            for p in (stl, out, out + '.part', png, png + '.part'):
                 if os.path.exists(p):
                     os.remove(p)
         if self.busy():
             return False
         if await self.slice_newer(root, path):
+            self.slice_renew(root, path, side, material)
             return False
+        if self.slice_now and self.slice_now['shown'] is not None:
+            self.slice_now['pct'] = 99                      # saving it takes a moment too
+            self.slice_show()
         await loop.run_in_executor(None, lambda: self._http_upload(target, gcode, 'gcodes'))
+        await self.slice_over()
         await self.slice_done(name, target, cfg, info, after)
         return True
+
+    async def slice_look(self, name, target, cfg, stl, base, me):
+        """Ask how it should lie. None: nothing to choose, so go on. True: asked. False: try again later."""
+        proc = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(jks_slicer.__file__), stl, base, json.dumps(dict(cfg, look=True)),
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1 << 20)
+        try:
+            wait, t0, said = asyncio.ensure_future(proc.stdout.readline()), time.time(), False
+            while not wait.done():
+                await asyncio.wait([wait], timeout=1)
+                if not wait.done() and (self.busy() or self.state != 'ready'):
+                    return False
+                if not wait.done() and self.slice_stop:
+                    self.slice_stop = False
+                    await self.say('stopped slicing %s.' % name)
+                    return True
+                if not wait.done() and not said and time.time() - t0 > 3:
+                    said = True
+                    await self.say('looking at the ways %s can lie on the bed...' % name)
+            try:
+                got = json.loads(wait.result().decode('utf-8'))
+                found, ways, best = got['found'], got['ways'], got['best']
+            except (ValueError, KeyError):                  # refused or broken: slicing it says why
+                return None
+            self.slice_sides[target] = self.slice_crc, found
+            if len(ways) < 2:
+                if ways and ways != [0]:                    # only another side fits: slicing it says so, with a button
+                    del self.slice_sides[target]
+                return None
+            lines = ['_JKS_PROMPT_OPEN TITLE="How should %s lie?"' % clean(name),
+                     '_JKS_PROMPT_TEXT MSG="Pick one and it gets sliced for %s. Low and flat with nothing hanging over prints best."' % cfg['material']]
+            for i in ways:
+                x, y, z = found[i]['size']
+                hang = round(found[i]['hang'] / 100, 1)
+                lines.append('_JKS_PROMPT_BUTTON LABEL="%s%d x %d down, %d tall, %s" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d"%s' % (
+                    'As it is: ' if i == 0 else 'Turned: ', round(x), round(y), round(z), 'no overhangs' if hang < 0.05 else '%s cm2 hangs' % hang,
+                    target, i, ' STYLE=primary' if i == best else ''))
+            lines += ['_JKS_PROMPT_BUTTON LABEL="Settings" CMD="_JKS_SLICE_SET FILE=%s SIDE=-1"' % target,
+                      '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=-2" FOOTER=1' % target, '_JKS_PROMPT_SHOW']
+            tell = '_JKS_SLICE_SIDES FILE=%s NAME="%s" SIDES=%s BEST=%d' % (
+                target, clean(name), ','.join('%d:%d:%d:%d:%s' % (i, *(round(v) for v in found[i]['size']), round(found[i]['hang'] / 100, 1)) for i in ways), best)
+            deck = '_JKS_SLICE_SIDES' in self.commands
+            if not await self.gcode('\n'.join([tell] * deck + lines)):
+                return False
+            self.slice_open[target] = name
+            done = asyncio.ensure_future(proc.wait())       # it draws the pictures now, but nobody has to wait for those
+            while not done.done():
+                await asyncio.wait([done], timeout=0.5)
+                if not done.done() and (self.busy() or self.state != 'ready' or self.slice_changed_mind(*me) or me[:2] in self.slice_again):
+                    return True
+            if deck and not self.slice_changed_mind(*me) and os.path.exists('%s%d.png' % (base, ways[-1])):
+                await self.gcode('%s PICTURES="slicer/%s"' % (tell, os.path.basename(base)))
+            return True
+        finally:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
 
     @staticmethod
     def side_buttons(target, sides):
@@ -2230,6 +2393,7 @@ class PrinterSession:
                   '_JKS_PROMPT_BUTTON LABEL="Look at it first" CMD="_JKS_SLICE_LOOK FILE=%s"' % target,
                   *self.side_buttons(target, info.get('sides') or []),
                   '_JKS_PROMPT_BUTTON LABEL="Settings" CMD="_JKS_SLICE_SET FILE=%s SIDE=%d"' % (target, cfg.get('side') or 0),
+                  *['_JKS_PROMPT_BUTTON LABEL="Next: %s" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=-1"' % (clean(n), t) for t, n in list(self.slice_open.items())[:1]],
                   '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
         tries = 0
         for _ in range(60):             # Klipper may just be restarting: the popup waits for it
@@ -3111,6 +3275,17 @@ class PrinterSession:
         if action == 'slice':
             path, side = str(args.get('file') or ''), args.get('side')
             root, material = 'gcodes', ''
+            if args.get('stop'):
+                self.slice_stop = bool(self.slice_todo) and not self.busy()
+                if not self.slice_stop:
+                    await self.say('nothing is being sliced.')
+                return
+            turn = int(side) if re.match(r'(-[12]|\d)$', str(side)) else 0
+            if turn == -2:                      # Not now: then the next one that waits
+                self.slice_open.pop(path, None)
+                path, turn = next(iter(self.slice_open), ''), -1
+                if not path:
+                    return
             if side is not None:
                 root, path, material = self.sliced.get(path, ('', '', ''))
                 material = str(args.get('material') or material).upper()
@@ -3123,11 +3298,13 @@ class PrinterSession:
             elif not path.lower().endswith('.stl'):
                 await self.say('there is no STL file in the G-code folder. Put one there, or in the config folder.')
             elif 'set' in args:
-                await self.slice_settings(str(args.get('file')), str(args['set']), int(side) if re.match(r'\d$', str(side)) else 0)
+                await self.slice_settings(str(args.get('file')), str(args['set']), turn)
             else:
                 if side is None:                # from the start: with the saved numbers
                     self.slice_opts.pop(slice_name(path, root), None)
-                await self.slice_ask(root, path, int(side) if re.match(r'\d$', str(side)) else 0, material)
+                    if self.slice_now and self.slice_now['key'] == (root, path):
+                        await self.say('%s is being sliced already, %d%% done. JKS_SLICE_STOP stops it.' % (os.path.basename(path), self.slice_now['pct']))
+                await self.slice_ask(root, path, -1 if side is None else turn, material)
         elif action == 'ping':
             await self.say('Engine %s is answering, with: %s.' % (VERSION, ', '.join(self.features)))
         elif action in ('spool_set', 'spoolman_sync') and not self.spoolman:

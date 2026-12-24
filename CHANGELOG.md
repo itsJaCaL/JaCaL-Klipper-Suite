@@ -2,6 +2,17 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.12 (Macro) and Engine 0.6.9
+
+- **Fixed: sliced STLs stopped straight away on Happy Hare.** With any tool but T0 the print was cancelled at the start with "MMU_SLICER_TOOL_MAP ... unable to parse". The start line listed the temperature and material once, and Happy Hare wants them for every tool up to the one in use. **Slice those STLs again:** the old files keep the old line.
+- **Pick how the part lies before it slices.** When an STL could lie another way, JKS first asks "How should it lie?" with the size and how much hangs over for each way, the best one marked. So you no longer wait for a slice you don't want. A part with one good way is sliced straight away as before.
+- **See how far slicing is.** The console and the printer's screen show the percentage and about how long it still takes. JKS Deck shows a bar with a picture of the part, and pictures of every way it can lie.
+- **`JKS_SLICE_STOP`** stops slicing. Picking another side while it slices stops the old one and starts the new one.
+- **Faster on small computers.** Printers with 1 GB of memory used one core for the slowest step. Now it uses as many as fit in the free memory, and always leaves one for Klipper.
+- **No tool selected on Happy Hare?** If exactly one gate holds the material JKS has as loaded, that one is used. Otherwise it still asks you to select a tool.
+
+After updating: restart Klipper, then JKS Engine.
+
 ## 0.6.11 (Macro) and Engine 0.6.8
 
 - **Numbers instead of light, normal and strong.** Settings in the slicer popup now shows walls, infill in %, layer height in mm and brim in mm, and you pick a number. `JKS_SLICE_NUMBERS WALLS=4 INFILL=20 LAYER=0.16 BRIM=5` sets them for every STL (`auto` lets JKS pick again), and `SUPPORTS=0` leaves supports out. The popup says which numbers a part was sliced with.

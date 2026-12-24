@@ -1197,7 +1197,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.11-macro', 'version in the link')
+    sim.require('jks_version=0.6.12-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1493,6 +1493,38 @@ def scenario_stl(macros, delayed):
     sim.step('_JKS_SLICE_SIDE FILE=my_part_jks.gcode SIDE=2')
     if not sim.saw("'side': '2'") and not sim.saw("'side': 2"):
         err('[stl] the side did not reach Engine: %s' % sim.log[-3:])
+    side = p['gcode_macro _JKS_SLICE_SIDES']
+    sim.step('_JKS_SLICE_SIDES FILE=my_part_jks.gcode NAME="my part\'s.stl" SIDES=0:162:12:173:0.8,1:162:173:12:0.0 BEST=1 PICTURES="slicer/a_"')
+    if (side['file'], side['name'], side['best'], side['pictures']) != ('my_part_jks.gcode', 'my parts.stl', 1, 'slicer/a_') or side['sides'] != '0:162:12:173:0.8,1:162:173:12:0.0':
+        err('[stl] the sides for the Deck: %r' % side)
+    sim.step('_JKS_SLICE_SIDE FILE=my_part_jks.gcode SIDE=-1')
+    if side['file'] or not sim.saw('prompt_end'):
+        err('[stl] the question is still open after an answer')
+    bar = p['gcode_macro _JKS_SLICE_PROGRESS']
+    shown = p.setdefault('display_status', {})
+    for line, want, text in (('FILE="a \'b.stl" PERCENT=26 LEFT=130 PICTURE="slicer/a.png" SAY=1', ('a b.stl', 26, 130, 'slicer/a.png'), 'M117 Slicing 26%, about 3 min left'),
+                             ('FILE="a.stl" PERCENT=80 LEFT=20', ('a.stl', 80, 20, ''), 'M117 Slicing 80%, under a minute left'),
+                             ('FILE="a.stl" PERCENT=99 LEFT=4', ('a.stl', 99, 4, ''), 'M117 Slicing 99%'), ('FILE="a.stl" PERCENT=abc', ('a.stl', 0, 0, ''), 'M117 Slicing 0%')):
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_SLICE_PROGRESS ' + line)
+        if (bar['file'], bar['percent'], bar['left'], bar['picture']) != want or text not in sim.log:
+            err('[stl] progress %s: %r %r' % (line, bar, sim.log[-3:]))
+        if sim.saw('[==--------] 26% of a b.stl sliced, about 3 min left') != ('SAY=1' in line):
+            err('[stl] progress in the console: %s %r' % (line, sim.out[-3:]))
+    for message, clears in (('Slicing 80%', True), ('my own message', False), (None, False)):
+        bar['file'], shown['message'] = 'a.stl', message
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_SLICE_PROGRESS')
+        if bar['file'] or ('M117' in sim.log) != clears:
+            err('[stl] the end of progress with %r on the screen: %r' % (message, sim.log[-3:]))
+    for cmd in ('_JKS_ENGINE_BYE', '_JKS_ENGINE_HELLO VERSION=1 FEATURES=slice_stl'):
+        bar['file'] = 'a.stl'
+        sim.step(cmd)
+        if bar['file']:
+            err('[stl] a bar that stays after %s' % cmd)
+    sim.step('JKS_SLICE_STOP')
+    if not sim.saw("'stop': '1'"):
+        err('[stl] stopping did not reach Engine: %s' % sim.log[-3:])
     sim.step('_JKS_SLICE_SET FILE=my_part_jks.gcode SIDE=1 SET=infill:20')
     if not sim.saw("'set': 'infill:20'"):
         err('[stl] the setting did not reach Engine: %s' % sim.log[-3:])

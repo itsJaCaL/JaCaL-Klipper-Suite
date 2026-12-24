@@ -32,6 +32,18 @@ REAL = {'slicer': E.jks_slicer.__file__, 'open': open}
 SLICER = '''import sys, json, time, zlib
 data = open(sys.argv[1], 'rb').read()
 time.sleep(0.05 + data[0] / 400.0)
+cfg = json.loads(sys.argv[3])
+if cfg.get('look') and data[-3:] == b'END':
+    ways = [0, 1, 2][:1 + data[1] % 3]
+    print(json.dumps({'found': [{'down': [0, 0, -1], 'size': [9, 9, 9], 'hang': 200 * i, 'flat': 9} for i in range(3)], 'ways': ways, 'best': 0}), flush=True)
+    for i in ways:
+        time.sleep(0.1)
+        open(sys.argv[2] + '%d.png' % i, 'w').write('x')
+    sys.exit(0)
+for i in range(0, 100, 20):
+    print('%d%%' % i, flush=True)
+    time.sleep(data[2] / 5000.0)
+open(cfg['show'], 'w').write('x')
 if len(data) < 60 or data[-3:] != b'END':
     print(json.dumps({'refused': 'the file is damaged', 'sides': []})); sys.exit(1)
 open(sys.argv[2] + '.part', 'w').write('x')
@@ -66,7 +78,7 @@ class World:
         self.r, self.files, self.state, self.print_state = rnd, {}, 'ready', 'standby'
         self.conns, self.scripts, self.deaf, self.fail_http, self.cut, self.slow, self.fail_call = [], [], False, 0, 0, 0.0, 0
         self.subscribed = self.hello = False
-        self.port = 0
+        self.port, self.asked, self.turned = 0, {}, 0
 
     async def start(self):
         self.srv = await asyncio.start_server(self.serve, '127.0.0.1', 0)
@@ -118,10 +130,10 @@ class World:
         n = len(data)
         w.write(b'\x81' + (bytes([n]) if n < 126 else b'\x7e' + struct.pack('!H', n) if n < 65536 else b'\x7f' + struct.pack('!Q', n)) + data)
 
-    def tell(self, method, *params):
+    def tell(self, method, *params, call=None):
         if not self.deaf:
             for w in self.conns:
-                self.frame(w, {'jsonrpc': '2.0', 'method': method, 'params': list(params)})
+                self.frame(w, {'jsonrpc': '2.0', 'method': method, 'params': call or list(params)})
 
     def changed(self, root, path, action='create_file'):
         self.tell('notify_filelist_changed', {'action': action, 'item': {'root': root, 'path': path}})
@@ -186,9 +198,12 @@ class World:
                 raise RuntimeError('Klippy Host not connected')
             return {'status': {k: v for k, v in dict(self.status(), webhooks={'state_message': 'mcu: Timer too close'}).items() if k in params['objects']}}
         if method == 'printer.gcode.help':
-            return {'JKS': 'menu'}
+            return {'JKS': 'menu', '_JKS_SLICE_PROGRESS': '', '_JKS_SLICE_SIDES': ''}
         if method == 'printer.gcode.script':
             self.scripts.append(params['script'])
+            m = re.search(r'TITLE="How should', params['script']) and re.findall(r'_JKS_SLICE_SIDE FILE=(\S+) SIDE=(\d)"', params['script'])
+            if m:                                       # somebody picks a side, sometimes later, sometimes twice
+                self.asked[m[0][0]] = [self.r.choice(m)[1] for _ in range(self.r.choice((1, 1, 2)))]
             self.hello = self.hello or '_JKS_ENGINE_HELLO' in params['script']
             return 'ok'
         if method == 'server.files.metadata':
@@ -224,6 +239,9 @@ def stl(rnd):
     return bytes([rnd.randrange(120)]) + bytes(rnd.randrange(256) for _ in range(rnd.randrange(80, 4000))) + b'END'
 
 
+TURNED = [0]
+
+
 async def run(seed, plan=None):
     r = random.Random(seed)
     w = World(r)
@@ -253,6 +271,19 @@ async def run(seed, plan=None):
                 return True
             await asyncio.sleep(0.025)
         return False
+
+    async def press():
+        while True:
+            await asyncio.sleep(r.uniform(0.05, 0.6))
+            for g, picks in list(w.asked.items()):
+                if heard() and w.print_state != 'printing':
+                    w.turned += 1
+                    w.tell('jks_engine', call={'action': 'slice', 'args': {'file': g, 'side': picks[0]}})
+                    if len(picks) > 1:
+                        picks.pop(0)
+                    elif w.r.random() < 0.7:            # not: pressed again, as nothing seemed to happen
+                        w.asked.pop(g, None)
+    presses = asyncio.ensure_future(press())
 
     def heard():
         return s.state == 'ready' and s.has_hello and bool(w.conns) and not w.deaf
@@ -339,10 +370,13 @@ async def run(seed, plan=None):
                 bad.append(q)
     await until(lambda: not s.slice_task or s.slice_task.done(), 3)
     left = os.listdir(os.path.join(folder, 'slicer')) if os.path.isdir(os.path.join(folder, 'slicer')) else []
+    left = [q for q in left if not re.match(r't_%08x_\d\.png$' % s.slice_crc, q)]      # the pictures of the last question may stay
     if left:
         bad.append('left on the disk: %s' % left)
     bad += ['log: ' + m for m in logs if 'error handling' in m or m.startswith('error:')]
+    presses.cancel()
     main.cancel()
+    TURNED[0] += w.turned
     for t in (s.ready_task, s.beat_task, s.job_task, s.slice_task, s.speed_task):
         if t:
             t.cancel()
@@ -353,28 +387,33 @@ async def run(seed, plan=None):
 
 
 def one(seed):
+    TURNED[0] = 0
     try:
         bad, plan, _ = asyncio.run(run(seed))
     except Exception as e:                              # noqa: BLE001
         bad, plan = ['the check itself: %r' % e], []
-    return seed, bad, plan
+    return seed, bad, plan, TURNED[0]
 
 
 def main():
     import multiprocessing
     n, first = int(sys.argv[1]) if len(sys.argv) > 1 else 60, int(sys.argv[2]) if len(sys.argv) > 2 else 0
-    kinds, steps = collections.OrderedDict(), 0
+    kinds, steps, presses = collections.OrderedDict(), 0, 0
     with multiprocessing.Pool(6) as pool:
-        for seed, bad, plan in pool.imap(one, range(first, first + n)):
+        for seed, bad, plan, turned in pool.imap(one, range(first, first + n)):
             steps += len(plan)
+            presses += turned
             for b in bad:
                 kinds.setdefault(re.sub(r'[\d.]+|\b[abc]\b|gcodes|config', '#', b)[:110], [b, seed, 0])[2] += 1
     for b, seed, times in kinds.values():
         print('ERROR: %s   (run %d, %d times)' % (b[:260], seed, times))
+    if presses < n / 2:
+        print('ERROR: only %d times a side was picked' % presses)
+        kinds['sides'] = 1
     if steps < n * 5:
         print('ERROR: only %d things went wrong, so this checked very little' % steps)
         kinds['few'] = 1
-    print('%d problem(s). %d things done to Engine in %d runs.' % (len(kinds), steps, n))
+    print('%d problem(s). %d things done to Engine in %d runs, and %d times a side was picked.' % (len(kinds), steps, n, presses))
     return 1 if kinds else 0
 
 

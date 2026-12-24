@@ -2,6 +2,7 @@
 """Tests engine/jks_slicer.py on shapes whose maths is known: is every line inside the part, is a solid layer
 really solid, does the plastic add up to the part's volume. The checks do not use the slicer's own geometry."""
 import io
+import json
 import zlib
 import base64
 import math
@@ -10,6 +11,7 @@ import random
 import re
 import struct
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'engine'))
@@ -404,6 +406,11 @@ ok('a tiny part slows down for its layer time', small['seconds'] / small['layers
 ok('no MMU lines without an MMU', 'MMU' not in text)
 text = cut(box, tool=3)[2]
 ok('MMU: its lines, with the tool', 'MMU_START_SETUP INITIAL_TOOL=3' in text and 'INITIAL_TOOL=3 MESH' in text and text.endswith('MMU_END\n_JKS_PRINT_END\n'))
+for t in (0, 1, 3, 11):
+    line = next(l for l in cut(box, tool=t, material='ABS', nozzle_temp=250)[2].split('\n') if l.startswith('MMU_START_SETUP'))
+    lists = {k: v.split(',') for k, v in re.findall(r'(TOOL_\w+|FILAMENT_NAMES)=(\S+)', line)}
+    ok('MMU: T%d has its own entry in every list: %s' % (t, line), len(lists) == 4 and all(len(v) > t and v[t] for v in lists.values())
+       and lists['TOOL_TEMPS'][t] == '250' and lists['TOOL_MATERIALS'][t] == 'ABS')
 wide = cut(box, shrink=99.0)[1]
 ok('shrinkage makes it bigger', wide['size'][0] == 20.2)
 tall = cut(prism(rect(0, 0, 8, 8), 0, 40), brim=None)[1]
@@ -783,6 +790,53 @@ for most, want in ((400, 240), (765, 300), (100, 100), (200, 150)):
     got = {int(f) for f in re.findall(r'^G0 .*F(\d+)', cut(prism(rect(0, 0, 10, 10), 0, 2), max_speed=most)[2], re.M)}
     ok('travel at %d mm/s when the limit is %d: %r' % (want, most, got), got == {want * 60})
 
+# which ways can it lie, before it slices, and how far it is
+def look_at(tris, **c):
+    d = tempfile.mkdtemp()
+    f = os.path.join(d, 'p.stl')
+    with open(f, 'wb') as h:
+        h.write(b'\0' * 80 + struct.pack('<I', len(tris)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *e, 0) for a, b, e in tris))
+    was, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        js.look(f, os.path.join(d, 'x_'), c)
+        return json.loads(sys.stdout.getvalue()), sorted(q for q in os.listdir(d) if q != 'p.stl')
+    finally:
+        sys.stdout = was
+
+
+got, pics = look_at(prism(rect(0, 0, 20, 20), 0, 20))
+ok('a cube has nothing to choose: %r' % got['ways'], len(got['ways']) == 1 and not pics)
+plate = js.lay_down(prism(rect(0, 0, 60, 80), 0, 5), (0.0, 1.0, 0.0))
+got, pics = look_at(plate)
+flat_ = [i for i in got['ways'] if got['found'][i]['size'][2] == 5]
+ok('a plate on its edge can lie flat: %r %r' % (got['ways'], pics), got['ways'][0] == 0 and flat_ and pics == ['x_%d.png' % i for i in got['ways']])
+got, pics = look_at(plate, bed=[0, 0, 100, 100], height=50)
+ok('only what fits: %r' % got, got['ways'] and all(got['found'][i]['size'][2] < 50 for i in got['ways']) and got['best'] in got['ways'])
+got, pics = look_at(plate, bed=[0, 0, 30, 30], height=30)
+ok('nothing fits: %r' % got['ways'], got['ways'] == [] and not pics)
+try:
+    look_at(plate[3:])
+    ok('holes are refused before you choose', False)
+except js.Refuse as e:
+    ok('holes are refused before you choose', 'holes' in str(e))
+for name, tris, c in (('plate', plate, {}), ('ball', ball(14, 60), {}), ('ball with helpers', ball(14, 90), {'helpers': 3}), ('no supports', ball(14, 60), {'supports': False})):
+    job, seen = js.Job([tuple(q) for q in tris], dict({'bed': [0, 0, 220, 220]}, **c)), []
+    job.progress.tell = seen.append
+    job.plan()
+    job.gcode(io.StringIO())
+    ok('progress of a %s goes up to the end: %r' % (name, seen[-3:]), seen == sorted(set(seen)) and seen[0] >= 0 and 90 <= seen[-1] <= 99 and len(seen) > 5)
+    ok('%s: what a step costs is a number: %r' % (name, job.progress.steps), all(q >= 0 for _, q in job.progress.steps) and sum(q for _, q in job.progress.steps) > 0)
+found = js.sides(plate)
+ok('sides that were worked out before give the same part', all(js.Job(plate, {'side': i, 'sides': json.loads(json.dumps(found))}).size == js.Job(plate, {'side': i}).size for i in range(len(found))))
+
+def helped_with(places):
+    was, js.room = js.room, lambda: places
+    try:
+        return few[1].helped(few[1].outline)
+    finally:
+        js.room = was
+
+
 if hasattr(os, 'fork'):
     ball_ = ball(14, 90)
     few = [js.Job([tuple(t) for t in ball_], {'bed': [0, 0, 220, 220], 'helpers': k}) for k in (0, 3)]
@@ -795,6 +849,7 @@ if hasattr(os, 'fork'):
     ok('with helpers: the same file', texts[0] == texts[1])
     got = few[1].with_helpers(list(range(few[1].count)), 3)
     ok('the helpers did the work', len(got) == few[1].count)
+    ok('with little memory free: no helpers', helped_with(0) == 1 and helped_with(1) == 2 and helped_with(9) == 3)
     few[1].wall_lines = None                            # they all fail
     ok('a helper that fails is no problem', few[1].with_helpers(list(range(few[1].count)), 3) == {})
 print('%d problem(s). %d slicer checks ran in %.0f s.' % (len(BAD), N[0], time.time() - t0))

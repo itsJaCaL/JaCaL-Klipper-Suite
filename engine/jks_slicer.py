@@ -13,12 +13,15 @@ guessing. For anything that matters use a real slicer.
 Standard library only, Python 3.7 or newer, so it also runs on a Sonic Pad or a rooted printer.
 """
 import base64
+import gc
 import json
 import math
+import mmap
 import os
 import pickle
 import random
 import re
+import select
 import struct
 import sys
 import time
@@ -30,12 +33,33 @@ DEFAULTS = {'picture': True, 'label': False,
     'bridge_flow': 1.0, 'bridge_speed': 25, 'min_layer_time': 8, 'accel': 3000, 'scv': 5.0, 'cruise': 0.5, 'max_speed': 250, 'max_accel': None,
     'bed': [0, 0, 220, 220], 'round': False, 'height': 250, 'tool': None, 'nozzle_type': '',
     'layer': 0, 'walls': 3, 'infill': 0.15, 'bottom': 0.8, 'top': 1.0, 'brim': None, 'supports': True, 'side': 0, 'name': 'part.stl',
-    'helpers': 0,
+    'helpers': 0, 'sides': None, 'color': 'FFFFFF',
 }
 SPEED = {'outer': 50, 'thin': 40, 'inner': 90, 'solid': 90, 'sparse': 110, 'first': 25, 'travel': 150, 'brim': 25, 'support': 70, 'roof': 50}
 MAX_SIZE = 500          # mm, each way. The bed is the real limit
 MAX_TRIANGLES = 300000
 MAX_BYTES = 40 * 1024 * 1024
+
+
+class Progress:
+    """How far it is, for the bar on the screen. steps is [(name, its share of the time)]."""
+
+    def __init__(self):
+        self.tell, self.last = None, -1
+        self.steps = [('outlines', 1), ('rest', 9)]     # until the outlines are there, nobody knows better
+
+    def at(self, step, part):
+        if not self.tell:
+            return
+        before = 0
+        for name, share in self.steps:
+            if name == step:
+                now = min(99, int(100 * (before + share * min(1.0, max(0.0, part))) / sum(q[1] for q in self.steps)))
+                if now > self.last:                     # only forwards, and 100 is for when the file is there
+                    self.last = now
+                    self.tell(now)
+                return
+            before += share
 
 
 class Refuse(Exception):
@@ -761,7 +785,7 @@ class Job:
         self.s = self.w - self.h * (1 - math.pi / 4)      # distance between lines that just touch
         self.warn = []
         k = 100.0 / c['shrink'] if 90 <= c['shrink'] <= 101 else 1.0
-        self.sides = sides(tris)
+        self.sides = c['sides'] or sides(tris)          # Engine may have asked before, see look()
         if not 0 <= c['side'] < len(self.sides):
             raise Refuse('it has no side number %s' % c['side'])
         if c['side']:
@@ -798,6 +822,7 @@ class Job:
             except Exception:                       # a file without a picture prints just as well
                 pass
         self.paths = []
+        self.progress = Progress()
         self.midair = []            # (layer, outline) of every bit that starts on nothing
 
     def pieces(self):
@@ -864,6 +889,7 @@ class Job:
         self.outline = []
         last, was = [], None
         for z, loops in slice_mesh(self.mesh, [(i + 0.5) * self.h for i in range(self.count)]):
+            self.progress.at('outlines', z / self.h / self.count)
             loops = tidy(loops)
             if was and alike(loops, was):
                 self.outline.append(last)               # nothing changed, so everything worked out for it still holds
@@ -920,6 +946,7 @@ class Job:
         tops = [[{} for _ in range(n)] for _ in ways]
         some = False
         for i in range(gap + 1, n):
+            self.progress.at('supports', 0.6 * i / n)
             plain = (scan(shape[i], ways[0], self.s), scan(shape[i - 1], ways[0], self.s))
             if self.hanging(*plain) or self.hanging(scan(shape[i], ways[1], self.s), scan(shape[i - 1], ways[1], self.s)):
                 if not min(self.hanging(scan(shape[i], q, self.s), scan(shape[i - 1], q, self.s))
@@ -966,6 +993,7 @@ class Job:
             return got
         out, body, most, above = [None] * n, {}, 0.0, {}
         for j in range(n - 1, -1, -1):
+            self.progress.at('supports', 1 - 0.4 * j / n)
             above[j] = dict(body)                   # walls that go on up past this roof
             for t, row in under_roof(j, 1.0).items():
                 body[t] = union(body.get(t, []), row)
@@ -1066,6 +1094,7 @@ class Job:
         """Every layer as [(kind, points, closed, flow)], in printing order."""
         c, w, s, h = self.c, self.w, self.s, self.h
         self.outlines()
+        self.progress.steps = self.costs()
         up, down = max(2, int(math.ceil(c['top'] / h - 0.01))), max(2, int(math.ceil(c['bottom'] / h - 0.01)))
         walls = max(1, int(c['walls']))
         dense = min(1.0, max(0.0, c['infill']))
@@ -1122,6 +1151,7 @@ class Job:
         new = sorted(set(twin))
         ahead, new = self.with_helpers(new, walls), set(new)
         for i, shape in enumerate(self.outline):
+            self.progress.at('lines', i / self.count)
             todo = []
             inner_below = inner
             if i in new:
@@ -1211,6 +1241,23 @@ class Job:
         if base < 20 and not brim:
             self.warn.append('it stands on only %.0f mm2' % base)
 
+    def costs(self):
+        """About how long each step takes, compared to the others. Measured on parts from a cube to an 82000 triangle Santa."""
+        new = [l for i, l in enumerate(self.outline) if not i or l is not self.outline[i - 1]]
+        n = self.count / 1000.0
+        corners, each = (sum(len(l) for q in some for l in q) / 1000.0 for some in (self.outline, new))
+        walls = 0.06 * each + 0.0125 * len(new)
+        helpers = self.helped(new)
+        return [('outlines', 0.02 * len(self.mesh.t) / 1000 + 0.026 * corners), ('supports', (0.02 * corners + 4.5 * n) if self.c['supports'] else 0),
+                ('walls', walls / helpers if helpers > 1 else 0), ('lines', 0.008 * corners + n + (0 if helpers > 1 else walls)),
+                ('file', 0.01 * corners + 1.3 * n + 0.001)]
+
+    def helped(self, shapes):
+        """How many copies of this program work on the walls at once, itself included. Starting more takes time and memory."""
+        if self.c['helpers'] < 2 or not hasattr(os, 'fork') or sum(len(l) for q in shapes for l in q) < 5000:
+            return 1
+        return max(1, min(self.c['helpers'], 1 + room()))
+
     def wall_lines(self, shape, walls):
         """[[(loop, flow)]] from the outside in, and the thin lines for what is left between them.
         Walls take the width that is there. Two lines side by side in a wall get what fits between its faces,
@@ -1239,13 +1286,27 @@ class Job:
         return rings, bits, offset(shape, w / 2 + (walls - 1) * s + 0.6 * s) if len(rings) == walls else []
 
     def with_helpers(self, todo, walls):
-        """{layer: its walls}, worked out by a few copies of this program at once: most of the time goes there.
+        """{layer: its walls}, worked out by this program and a few copies of it at once: most of the time goes there.
         A layer that is missing is done the normal way, so nothing depends on a helper."""
-        many, done, pipes = self.c['helpers'], {}, []
-        if many < 2 or not hasattr(os, 'fork') or sum(len(l) for i in todo for l in self.outline[i]) < 5000:
+        done, pipes = {}, []
+        many = self.helped([self.outline[i] for i in todo])
+        if many < 2:
             return done
         me = os.getpid()
-        for k in range(many):
+        ticks = mmap.mmap(-1, 4 * many)                 # how many layers each has done
+        gc.collect()
+        gc.freeze()                                     # what is there now stays shared, instead of a copy for each
+
+        def work(k, got):
+            for n, i in enumerate(todo[k::many]):
+                struct.pack_into('<I', ticks, 4 * k, n)
+                if k and os.getppid() != me:            # stopped, so stop too: nobody reads this any more
+                    os._exit(1)
+                if not k:
+                    self.progress.at('walls', sum(struct.unpack('<%dI' % many, ticks[:])) / len(todo))
+                got[i] = self.wall_lines(self.outline[i], walls)
+            return got
+        for k in range(1, many):
             try:
                 r, w = os.pipe()
             except OSError:
@@ -1258,12 +1319,9 @@ class Job:
                 break
             if not child:
                 try:
+                    gc.disable()
                     die_with_parent()
-                    got = {}
-                    for i in todo[k::many]:
-                        if os.getppid() != me:          # stopped, so stop too: nobody reads this any more
-                            os._exit(1)
-                        got[i] = self.wall_lines(self.outline[i], walls)
+                    got = work(k, {})
                     with os.fdopen(w, 'wb') as f:
                         pickle.dump(got, f, 4)
                 except BaseException:                   # noqa: B902
@@ -1272,13 +1330,21 @@ class Job:
                     os._exit(0)
             os.close(w)
             pipes.append((child, r))
+        try:
+            work(0, done)
+        except Exception:                               # the normal way says what is wrong with it
+            pass
         for child, r in pipes:
+            while self.progress.tell and not select.select([r], [], [], 1)[0]:
+                self.progress.at('walls', sum(struct.unpack('<%dI' % many, ticks[:])) / len(todo))
             try:
                 with os.fdopen(r, 'rb') as f:
                     done.update(pickle.load(f))
             except (EOFError, OSError, pickle.UnpicklingError):
                 pass
             os.waitpid(child, 0)
+        gc.unfreeze()
+        ticks.close()
         return done
 
     def hanging(self, here, under):
@@ -1523,6 +1589,7 @@ class Job:
                 lines.append('EXCLUDE_OBJECT_END NAME=%s' % name)
         body = []
         for i in range(self.count):
+            self.progress.at('file', i / self.count)
             keep = (list(pos), e_all[0], t_all[0])
             slow = 1.0
             todo = self.in_order(i, list(pos))
@@ -1550,8 +1617,10 @@ class Job:
             start.append('EXCLUDE_OBJECT_DEFINE NAME=%s CENTER=%.2f,%.2f POLYGON=[[%.2f,%.2f],[%.2f,%.2f],[%.2f,%.2f],[%.2f,%.2f]]'
                          % (name, (a + p) / 2, (b + q) / 2, a, b, p, b, p, q, a, q))
         if tool is not None:
-            start += ['MMU_START_SETUP INITIAL_TOOL=%d TOTAL_TOOLCHANGES=0 REFERENCED_TOOLS=%d TOOL_TEMPS=%d TOOL_MATERIALS=%s'
-                      % (tool, tool, c['nozzle_temp'], c['material']), 'MMU_START_CHECK']
+            # Happy Hare looks up entry number tool in each list, so every list needs that many
+            each = [','.join([str(q)] * (tool + 1)) for q in (c['color'], c['nozzle_temp'], c['material'], c['material'])]
+            start += ['MMU_START_SETUP INITIAL_TOOL=%d TOTAL_TOOLCHANGES=0 REFERENCED_TOOLS=%d TOOL_COLORS=%s TOOL_TEMPS=%s TOOL_MATERIALS=%s FILAMENT_NAMES=%s'
+                      % (tool, tool, *each), 'MMU_START_CHECK']
         start += ['_JKS_PRINT_START BED_TEMP=%d EXTRUDER_TEMP=%d CHAMBER_TEMP=%d FILAMENT_TYPE=%s NOZZLE_DIAMETER=%s%s LAYER_HEIGHT=%s '
                   'LINE_WIDTH=%s INITIAL_TOOL=%d MESH_MIN=%.1f,%.1f MESH_MAX=%.1f,%.1f WAIT=1'
                   % (c['bed_temp'], c['nozzle_temp'], c['chamber'], c['material'], c['nozzle'],
@@ -1684,8 +1753,8 @@ def choices(better):
     return [{'side': i, 'size': [int(round(v)) for v in q['size']], 'hang': round(q['hang'] / 100, 1)} for i, q in better]
 
 
-def run(stl, gcode, cfg):
-    """Slice one file. Returns what to tell the user, or raises Refuse."""
+def run(stl, gcode, cfg, tell=None):
+    """Slice one file. Returns what to tell the user, or raises Refuse. tell(percent) hears how far it is."""
     with open(stl, 'rb') as f:
         data = f.read(MAX_BYTES + 1)
     cfg = dict(DEFAULTS, **{k: v for k, v in dict({'name': os.path.basename(stl)}, **cfg).items() if v is not None})
@@ -1695,6 +1764,9 @@ def run(stl, gcode, cfg):
     try:
         job = Job(tris, cfg)
         better = job.better
+        job.progress.tell = tell
+        if cfg.get('show'):                             # a picture to look at while it works
+            show(job.pictures, cfg['show'])
         job.plan()
     except Refuse as e:
         if not better and tris:                     # stopped before it looked: too tall, or it does not fit
@@ -1722,6 +1794,34 @@ def run(stl, gcode, cfg):
     return info
 
 
+def look(stl, base, cfg):
+    """Which ways can it lie? Prints them at once, and then draws a picture of each, as that takes longer."""
+    with open(stl, 'rb') as f:
+        tris = read_stl(f.read(MAX_BYTES + 1))
+    c = dict(DEFAULTS, **cfg)
+    found = sides(tris)
+    x0, y0, x1, y1 = c['bed']
+    k = 100.0 / c['shrink'] if 90 <= c['shrink'] <= 101 else 1.0
+    ways, seen = [], set()
+    for i, q in enumerate(found):
+        a, b, high = (v * k for v in q['size'])
+        fits = math.hypot(a, b) <= x1 - x0 - 10 if c['round'] else any(p <= x1 - x0 - 10 and r <= y1 - y0 - 10 for p, r in ((a, b), (b, a)))
+        same = (sorted((round(a), round(b))), round(high), round(q['hang'] / 25), round(q['flat'] / 25))
+        if fits and high <= c['height'] - 1 and str(same) not in seen:
+            seen.add(str(same))
+            ways.append(i)
+    if len(ways) > 1:                               # a model with holes is refused before anyone has to choose
+        mesh = Mesh(tris)
+        for _ in slice_mesh(mesh, [mesh.lo[2] + (mesh.hi[2] - mesh.lo[2]) * (i + 0.5) / 12 for i in range(12)]):
+            pass
+        del mesh
+    best = [i for i, _ in better_sides(found, 0, (x1 - x0 - 10, y1 - y0 - 10), c['height']) if i in ways] + ways + [0]
+    print(json.dumps({'found': found, 'ways': ways, 'best': best[0]}), flush=True)
+    if len(ways) > 1:
+        for i in ways:
+            show(thumbnails(lay_down(tris, found[i]['down'])), '%s%d.png' % (base, i))
+
+
 def keep_memory_free():
     """Use at most 60% of the memory that is free now, so a big part can't push Klipper out."""
     try:
@@ -1744,13 +1844,41 @@ def die_with_parent():
 
 
 def spare_cores():
-    """How many helpers there is room for. One core stays free for Klipper, and each helper needs its own memory."""
+    """How many cores it may use. One stays free for Klipper."""
+    try:
+        return min(len(os.sched_getaffinity(0)) - 1, 4)
+    except (AttributeError, OSError):
+        return 0
+
+
+def room():
+    """How many copies of this program fit in the memory that is free now. A copy shares most of it: measured, it
+    takes about a quarter of its own. 100 MB stays free for the rest of the printer."""
     try:
         with open('/proc/meminfo') as f:
-            free = next(int(q.split()[1]) for q in f if q.startswith('MemAvailable')) // 1024
-        return min(len(os.sched_getaffinity(0)) - 1, free // 200, 4)
-    except (AttributeError, OSError, StopIteration, ValueError):
+            free = next(int(q.split()[1]) for q in f if q.startswith('MemAvailable')) / 1024
+        with open('/proc/self/statm') as f:
+            mine = int(f.read().split()[1]) * os.sysconf('SC_PAGE_SIZE') / 1048576
+        return max(0, int((free - 100) / (15 + 0.35 * mine)))
+    except (AttributeError, OSError, StopIteration, ValueError, IndexError):
         return 0
+
+
+def show(pictures, path):
+    """Save the biggest picture as a PNG file."""
+    try:
+        text = '\n'.join(pictures).split('; thumbnail begin ')[1:]
+        big = max(text, key=len).split('; thumbnail end')[0]
+        with open(path + '.part', 'wb') as f:
+            f.write(base64.b64decode(''.join(q.lstrip('; ') for q in big.split('\n')[1:])))
+        os.replace(path + '.part', path)
+    except (OSError, ValueError):
+        pass
+
+
+def tell(percent):
+    """A line for Engine. The last line is the answer."""
+    print('%d%%' % percent, flush=True)
 
 
 def main():
@@ -1762,7 +1890,11 @@ def main():
     keep_memory_free()
     t = time.time()
     try:
-        info = run(sys.argv[1], sys.argv[2], dict({'helpers': spare_cores()}, **(json.loads(sys.argv[3]) if len(sys.argv) > 3 else {})))
+        cfg = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+        if cfg.get('look'):
+            look(sys.argv[1], sys.argv[2], cfg)
+            return 0
+        info = run(sys.argv[1], sys.argv[2], dict({'helpers': spare_cores()}, **cfg), tell)
     except Refuse as e:
         print(json.dumps({'refused': str(e), 'sides': getattr(e, 'sides', [])}))
         return 1
