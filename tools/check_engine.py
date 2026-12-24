@@ -1351,7 +1351,7 @@ check(E.slice_sets({'nozzle': 0.4, 'supports': False}, E.slice_numbers({}, {'sup
 check(E.slice_numbers({'layer': 0.3}, {}, 0.2) == {'layer': 0.15} and E.slice_numbers({'layer': 0.08}, {}, 0.8) == {'layer': 0.16}, 'a saved layer height after a nozzle change')
 for bad in (None, 5, 'x', [], {'walls': None}, {'walls': 'nan'}, {'walls': 'inf'}, {'infill': [1]}, {'layer': 'thick'}, {'brim': True}, {'other': 1}):
     check(E.slice_numbers(bad, {}) == {}, 'broken saved numbers %r' % bad)
-check(E.slice_show({'infill': 0, 'brim': 0}) == {'walls': '3', 'infill': '0%', 'layer': '0.2 mm', 'brim': '0 mm', 'supports': 'automatic'}, 'as people read them')
+check(E.slice_show({'infill': 0, 'brim': 0}) == {'walls': '3', 'infill': '0%', 'layer': '0.2 mm', 'brim': '0 mm', 'supports': 'automatic', 'copies': '1', 'scale': '100%'}, 'as people read them')
 
 
 def cube_stl(size, holes=False):
@@ -1414,6 +1414,13 @@ def slice_run(data, busy_for=0, sections=('extruder', 'exclude_object'), notify=
 def flat_stl(tris):
     import struct
     return b'\0' * 80 + struct.pack('<I', len(tris)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *c, 0) for a, b, c in tris)
+
+
+for name, yes in (('part.stl', 1), ('a/b c.STL', 1), ('part.3mf', 1), ('x/Part.3MF', 1), ('part.gcode.3mf', 0), ('A.GCODE.3MF', 0), ('.hidden.stl', 0), ('a/.x.3mf', 0), ('part.gcode', 0), ('stl', 0), ('my.gcode.thing.3mf', 1)):
+    check(bool(E.MODEL.search(name)) == bool(yes), 'is %s something to slice' % name)
+check(E.slice_name('part.3mf') != E.slice_name('part.stl') and E.slice_name('part.3mf').endswith('_jks.gcode'), 'part.stl and part.3mf do not share a file')
+check(E.slice_numbers({'copies': 4, 'scale': 50}, {}) == {}, 'saved copies or size are never used')
+check(E.slice_sets({}, E.slice_numbers({}, {'copies': 999, 'scale': '150'})) == {'copies': 50, 'scale': 150}, 'copies and size to slicer values')
 
 
 async def turned():
@@ -1500,18 +1507,36 @@ async def turned():
         await press(key)
     check(len(up) == before and all(q in sent[-1] for q in ('Walls: 5"', 'Infill: 35%"', 'Layer height: 0.18 mm"', 'Brim: 4 mm"', 'Supports: off"')), 'nothing sliced yet: %r' % sent[-1])
     check('CMD="JKS_SLICE_NUMBERS WALLS=5 INFILL=35 LAYER=0.18 BRIM=4 SUPPORTS=0"' in sent[-1], 'can be kept: %r' % sent[-1])
+    await press('copies')
+    check('LABEL="6"' in sent[-1] and 'SET=copies:1" STYLE=primary' in sent[-1], 'copies to pick: %r' % sent[-1])
+    await press('copies:3')
+    await press('scale:200')
+    check('Copies: 3"' in sent[-1] and 'Size: 200%"' in sent[-1] and 'SUPPORTS=0"' in sent[-1] and 'COPIES=' not in sent[-1] and 'SCALE=' not in sent[-1], 'copies and size are not kept for every STL: %r' % sent[-1])
     await press('infill')
     check('LABEL="35%"' in sent[-1] and sent[-1].index('"30%"') < sent[-1].index('"35%"') < sent[-1].index('"40%"'), 'your own number is in the list')
     await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': m.group(2)}})
     await s.slice_task
     g = up[-1][1]
     check(len(up) == before + 1 and '; layer_height = 0.18\n' in g and 'TYPE:Brim' in g and 'TYPE:Support' not in g
+          and g.count('EXCLUDE_OBJECT_DEFINE') in (0, 3) and '3 copies, and the size is of one. Printed at 200% of its size.' in sent[-1]
           and '; wall_loops = 5\n' in g and '; sparse_infill_density = 35%\n' in g and '5 walls, 35% infill, 0.18 mm layers' in sent[-1], 'the numbers are used: %r' % sent[-1])
     await s.do_remote({'action': 'slice', 'args': {'file': 'part.stl'}})
     await s.slice_task
     await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': '0'}})
     await s.slice_task
-    check('3 walls, 15% infill' in sent[-1], 'JKS_SLICE starts with the saved numbers again')
+    check('3 walls, 15% infill' in sent[-1] and 'copies' not in sent[-1], 'JKS_SLICE starts with the saved numbers again')
+    await s.do_remote({'action': 'slice', 'args': {'file': 'part.stl', 'copies': '2', 'scale': '50'}})
+    await s.slice_task
+    if 'How should' in sent[-1]:
+        await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': '0'}})
+        await s.slice_task
+    check('2 copies, and the size is of one. Printed at 50% of its size.' in sent[-1], 'copies and size with the command: %r' % sent[-1])
+    await s.do_remote({'action': 'slice', 'args': {'file': m.group(1), 'side': '0', 'scale': '5000'}})
+    await s.slice_task
+    check('was not sliced' in sent[-1] and 'LABEL="Another size" CMD="_JKS_SLICE_SET FILE=%s SIDE=0 SET=scale"' % m.group(1) in sent[-1], 'too big: a button for another size: %r' % sent[-1])
+    await press('scale')
+    check('SET=scale:5000" STYLE=primary' in sent[-1] and 'SET=scale:100"' in sent[-1], 'sizes to pick: %r' % sent[-1])
+    s.slice_opts.clear()
 
     async def kept(method, params=None, timeout=30):
         r = await call(method, params, timeout)

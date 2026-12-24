@@ -1197,7 +1197,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.12-macro', 'version in the link')
+    sim.require('jks_version=0.6.13-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1546,6 +1546,13 @@ def scenario_stl(macros, delayed):
     sim.step('JKS_SLICE FILE="my part.stl"')
     if not sim.saw("'file': 'my part.stl'"):
         err('[stl] the file name did not reach Engine: %s' % sim.log[-3:])
+    for line, want in (('JKS_SLICE FILE="my part.3mf" COPIES=4 SCALE=150%', ("'file': 'my part.3mf'", "'copies': '4'", "'scale': '150'")), ('JKS_SLICE COPIES=2', ("'copies': '2'",)),
+                       ('_JKS_SLICE_SIDE FILE=my_part_jks.gcode SIDE=1 COPIES=3 SCALE=50', ("'side': '1'", "'copies': '3'", "'scale': '50'")),
+                       ('JKS_SLICE FILE=a.stl COPIES=x SCALE=-5', ("'file': 'a.stl'",)), ('JKS_SLICE FILE=a.stl COPIES= SCALE=', ("'file': 'a.stl'",))):
+        sim.out.clear(); sim.log.clear()
+        sim.step(line)
+        if not all(sim.saw(q) for q in want) or any(sim.saw(q) for q in ("'copies'", "'scale'") if not any(q in w for w in want)):
+            err('[stl] %s reached Engine as %s' % (line, sim.log[-4:]))
     p['print_stats']['state'] = 'printing'
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_SLICE_PRINT FILE=part_jks.gcode')

@@ -13,6 +13,7 @@ import struct
 import sys
 import tempfile
 import time
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'engine'))
 import jks_slicer as js
@@ -828,6 +829,136 @@ for name, tris, c in (('plate', plate, {}), ('ball', ball(14, 60), {}), ('ball w
     ok('%s: what a step costs is a number: %r' % (name, job.progress.steps), all(q >= 0 for _, q in job.progress.steps) and sum(q for _, q in job.progress.steps) > 0)
 found = js.sides(plate)
 ok('sides that were worked out before give the same part', all(js.Job(plate, {'side': i, 'sides': json.loads(json.dumps(found))}).size == js.Job(plate, {'side': i}).size for i in range(len(found))))
+
+# ---- more of the same part, another size
+cube_ = prism(rect(0, 0, 20, 20), 0, 6)
+
+
+def made(tris, **c):
+    job = js.Job(tris, dict({'bed': [0, 0, 220, 220], 'label': True, 'picture': False}, **c))
+    job.plan()
+    f = io.StringIO()
+    info = job.gcode(f)
+    return job, info, f.getvalue()
+
+
+one = made(cube_)
+for n in (2, 3, 7):
+    job, info, text = made(cube_, copies=n)
+    names = re.findall(r'^EXCLUDE_OBJECT_DEFINE NAME=(\S+)', text, re.M)
+    ok('%d copies: each has its own name: %r' % (n, names), len(set(names)) == n == info['copies'] and not info['warn'])
+    ok('%d copies: that many times the plastic: %r %r' % (n, info['filament_mm'], one[1]['filament_mm']), abs(info['filament_mm'] / (n * one[1]['filament_mm']) - 1) < 0.02)
+    boxes = [b for _, b in job.bodies]
+    ok('%d copies: apart, on the bed, in the middle' % n, all(min(b[0] for b in boxes) >= 5 and max(b[2] for b in boxes) <= 215 for _ in (0,))
+       and all(a[2] + 4.9 < b[0] or b[2] + 4.9 < a[0] or a[3] + 4.9 < b[1] or b[3] + 4.9 < a[1] for i, a in enumerate(boxes) for b in boxes[:i])
+       and abs(min(b[0] for b in boxes) + max(b[2] for b in boxes) - 220) < 0.1 and abs(min(b[1] for b in boxes) + max(b[3] for b in boxes) - 220) < 0.1)
+    for b in boxes:                                     # every copy is really printed, up to the top
+        top = text.split(';LAYER_CHANGE')[-1]
+        ok('%d copies: the top layer of each' % n, any(b[0] < float(x) < b[2] and b[1] < float(y) < b[3] for x, y in re.findall(r'^G1 X([\d.]+) Y([\d.]+) E', top, re.M)))
+job, info, _ = made(prism(rect(0, 0, 90, 30), 0, 2), copies=20)
+ok('as many as fit, and it says so: %r %r' % (info['copies'], info['warn']), 4 <= info['copies'] < 20 and '%d of the 20 copies fit' % info['copies'] in info['warn'][0])
+job, info, _ = made(prism(rect(0, 0, 150, 60), 0, 2), copies=2, brim=0)
+ok('two long ones side by side', info['copies'] == 2 and not info['warn'])
+job, info, _ = made(prism(rect(0, 0, 200, 60), 0, 2), copies=3, bed=[0, 0, 120, 220], brim=0)
+ok('long ones turned to fit: %r' % info['size'], info['copies'] == 1 and info['size'][:2] == [60, 200])
+job, info, text = made(cube_, copies=30, bed=[-60, -60, 60, 60], round=True)
+ok('round bed: all inside the circle: %r' % info['copies'], info['copies'] > 1 and all(math.hypot(float(x), float(y)) <= 56 for x, y in re.findall(r'^G1 X(-?[\d.]+) Y(-?[\d.]+) E', text, re.M)))
+for bad in (0, 1):
+    ok('copies=%r is one' % bad, made(cube_, copies=bad)[1]['copies'] == 1)
+for size, wide, deep, n, want in (((20, 20), 100, 100, 4, 4), ((20, 20), 100, 100, 50, 16), ((90, 20), 100, 100, 9, 4), ((101, 20), 100, 100, 3, 0)):
+    got = js.layout(size, wide, deep, n, 5)
+    ok('layout %r of %d: %r' % (size, n, got), (min(n, got[0] * got[1]) if got else 0) == want)
+job, info, _ = made(cube_, scale=150)
+ok('150%%: %r' % info['size'], info['size'] == [30, 30, 9])
+ok('150%: the volume goes with it', abs(info['volume'] / one[1]['volume'] - 1.5 ** 3) < 0.001)
+job, info, _ = made([tuple(tuple(q / 25.4 for q in p) for p in t) for t in cube_], scale=2540)
+ok('drawn in inches: %r' % info['size'], info['size'] == [20, 20, 6])
+try:
+    made([tuple(tuple(q / 25.4 for q in p) for p in t) for t in cube_])
+    ok('drawn in inches: says what to do', False)
+except js.Refuse as e:
+    ok('drawn in inches: says what to do', '2540%' in str(e))
+tee = [tuple(t) for t in js.lay_down(prism(rect(0, 0, 40, 60), 0, 5), (0.0, 1.0, 0.0))]
+a_, b_ = look_at(tee)[0], look_at(tee, scale=50)[0]
+ok('another size: the same sides under the same numbers', a_['found'] == b_['found'] and set(b_['ways']) <= set(range(len(a_['found']))))
+ok('the sides are still right at another size', all(made(tee, side=i, scale=200, sides=a_['found'])[1]['size'][2] == round(2 * a_['found'][i]['size'][2], 1) for i in a_['ways']))
+
+# ---- 3MF
+CORE = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02'
+
+
+def mesh_xml(tris):
+    pts = sorted({p for t in tris for p in t})
+    at = {p: i for i, p in enumerate(pts)}
+    return '<mesh><vertices>%s</vertices><triangles>%s</triangles></mesh>' % (
+        ''.join('<vertex x="%r" y="%r" z="%r"/>' % tuple(float(q) for q in p) for p in pts), ''.join('<triangle v1="%d" v2="%d" v3="%d" paint_color="4"/>' % tuple(at[p] for p in t) for t in tris))
+
+
+def zipped(**files):
+    f = io.BytesIO()
+    with zipfile.ZipFile(f, 'w', zipfile.ZIP_DEFLATED) as z:
+        for n, text in files.items():
+            z.writestr({'main': '3D/3dmodel.model', 'obj': '3D/Objects/object_1.model', 'conf': 'Metadata/model_settings.config', 'gcode': 'Metadata/plate_1.gcode'}[n], text)
+    return f.getvalue()
+
+
+def model(objects, items, unit='millimeter', head=''):
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n%s<model unit="%s" xmlns="%s" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><metadata name="Title">a</metadata>'
+            '<resources>%s</resources><build>%s</build></model>' % (head, unit, CORE, objects, items))
+
+
+def span(tris):
+    return [round(max(p[i] for t in tris for p in t) - min(p[i] for t in tris for p in t), 3) for i in range(3)]
+
+
+def full(tris):
+    return round(js.Mesh(tris).volume, 1)
+
+
+M = mesh_xml(cube_)
+got, say = js.read_model(zipped(main=model('<object id="1" type="model">%s</object>' % M, '<item objectid="1"/>')))
+ok('3MF: the same part as the STL', sorted(map(sorted, got)) == sorted(map(sorted, [tuple(tuple(float(q) for q in p) for p in t) for t in cube_])) and not say)
+ok('3MF: slices', made(got)[1]['size'] == [20, 20, 6])
+got, _ = js.read_model(zipped(main=model('<object id="1">%s</object>' % M, '<item objectid="1" transform="2 0 0 0 1 0 0 0 1 5 5 5"/>', 'centimeter')))
+ok('3MF: unit and transform: %r' % span(got), span(got) == [400, 200, 60] and min(p[0] for t in got for p in t) == 50)
+got, _ = js.read_model(zipped(main=model('<object id="1">%s</object>' % M, '<item objectid="1" transform="0 1 0 -1 0 0 0 0 1 0 0 0"/><item objectid="1" transform="-1 0 0 0 1 0 0 0 1 100 0 0"/><item objectid="1" printable="0"/>')))
+ok('3MF: a turned and a mirrored one, and one that is switched off: %r' % full(got), len(got) == 2 * len(cube_) and full(got) == round(2 * 20 * 20 * 6, 1))
+orca = dict(main=model('<object id="3" type="model"><components><component p:path="/3D/Objects/object_1.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+                       '<component p:path="/3D/Objects/object_1.model" objectid="2" transform="1 0 0 0 1 0 0 0 1 0 0 6"/></components></object><object id="4"><components><component p:path="/3D/Objects/object_1.model" objectid="1"/></components></object>',
+                       '<item objectid="3" transform="1 0 0 0 1 0 0 0 1 50 50 0"/><item objectid="4" transform="1 0 0 0 1 0 0 0 1 400 50 0"/>'),
+            obj=model('<object id="1" type="model">%s</object><object id="2" type="model">%s</object>' % (M, M), ''))
+ok('3MF from Orca: parts in other files: %r' % span(js.read_model(zipped(**orca))[0]), span(js.read_model(zipped(**orca))[0]) == [370, 20, 12])
+part = '<config><object id="3"><metadata key="name" value="x"/><part id="1" subtype="normal_part"/><part id="2" subtype="%s"/></object>%s</config>'
+plate_ = '<plate><metadata key="plater_id" value="%d"/><model_instance><metadata key="object_id" value="%d"/></model_instance></plate>'
+got, say = js.read_model(zipped(conf=part % ('modifier_part', plate_ % (1, 3) + plate_ % (2, 4)), **orca))
+ok('3MF from Orca: no modifier, only the first plate: %r %r' % (span(got), say), span(got) == [20, 20, 6] and len(say) == 1 and '2 plates' in say[0])
+for name, data, word in (('hole', zipped(conf=part % ('negative_part', ''), **orca), 'negative'), ('sliced', zipped(gcode='G28'), 'sliced already'), ('empty', zipped(main=model('', '')), 'nothing to print'),
+                         ('cut off', zipped(**orca)[:900], 'damaged'), ('not xml', zipped(main='hello'), 'damaged'), ('entity', zipped(main=model('', '', head='<!DOCTYPE a [<!ENTITY b "c">]>')), 'does not belong'),
+                         ('bad number', zipped(main=model('<object id="1">%s</object>' % M.replace('x="0.0"', 'x="abc"'), '<item objectid="1"/>')), 'damaged'),
+                         ('not a number', zipped(main=model('<object id="1">%s</object>' % M.replace('x="0.0"', 'x="nan"'), '<item objectid="1"/>')), 'damaged'),
+                         ('corner that is not there', zipped(main=model('<object id="1">%s</object>' % M.replace('v1="0"', 'v1="99"'), '<item objectid="1"/>')), 'damaged'),
+                         ('negative corner', zipped(main=model('<object id="1">%s</object>' % M.replace('v1="0"', 'v1="-1"'), '<item objectid="1"/>')), 'damaged'),
+                         ('itself', zipped(main=model('<object id="1"><components><component objectid="1"/></components></object>', '<item objectid="1"/>')), 'damaged'),
+                         ('missing file', zipped(main=orca['main']), 'damaged'), ('missing object', zipped(main=model('', '<item objectid="7"/>')), 'damaged')):
+    try:
+        js.read_model(data)
+        ok('3MF %s: refused' % name, False)
+    except js.Refuse as e:
+        ok('3MF %s: refused with a reason: %s' % (name, e), word in str(e))
+rnd_ = random.Random(5)
+whole_ = zipped(**orca)
+for _ in range(150):                                    # damaged on the way: a reason, never a crash
+    data = bytearray(whole_)
+    for _ in range(rnd_.randint(1, 6)):
+        data[rnd_.randrange(4, len(data))] = rnd_.randrange(256)
+    try:
+        js.read_model(bytes(data))
+    except js.Refuse:
+        pass
+    except Exception as e:
+        ok('3MF with random damage: %r' % e, False)
+ok('3MF with random damage', True)
+
 
 def helped_with(places):
     was, js.room = js.room, lambda: places

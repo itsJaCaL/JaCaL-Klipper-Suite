@@ -2,6 +2,18 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.13 (Macro) and Engine 0.6.10
+
+Not run on a real printer yet: everything here has only been tested on the PC.
+
+- **More than one:** `JKS_SLICE FILE=part.stl COPIES=4`, or Copies under Settings in the popup. They are laid out in the middle of the bed. When fewer fit, it says how many. With `[exclude_object]` each copy can be skipped on its own.
+- **Another size:** `SCALE=150` prints it at 150%, also under Settings as Size. A part drawn in inches comes out right with 2540. When a part is too big or too small, the popup has a button for another size.
+- **3MF files:** drop a `.3mf` where you would drop an STL. Units, turned and moved parts, and files from OrcaSlicer, Bambu Studio and PrusaSlicer work. It uses the shape only, not the colors or settings in the file. Of a file with several plates it takes the first one and says so. A `.gcode.3mf` was sliced already, so it leaves that alone.
+- Copies and Size count for one file. They are never kept for every STL.
+- **Root guide:** `tools/jks_root.py` can now do the last step too. It adds the JKS line to `printer.cfg` and restarts Klipper, if you say yes. When Klipper does not start with it, your old `printer.cfg` goes back by itself and it tells you what Klipper said.
+
+After updating, restart Klipper. Engine restarts by itself.
+
 ## 0.6.12 (Macro) and Engine 0.6.9
 
 - **Fixed: sliced STLs stopped straight away on Happy Hare.** With any tool but T0 the print was cancelled at the start with "MMU_SLICER_TOOL_MAP ... unable to parse". The start line listed the temperature and material once, and Happy Hare wants them for every tool up to the one in use. **Slice those STLs again:** the old files keep the old line.

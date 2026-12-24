@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The JKS little slicer: one small, single-colour STL in, G-code for JKS out.
+"""The JKS little slicer: one small, single-colour STL or 3MF in, G-code for JKS out.
 
-JKS Engine runs it when an STL lands in the G-code or config folder. By hand, for a look:
+JKS Engine runs it when an STL or 3MF lands in the G-code or config folder. By hand, for a look:
 
     python3 jks_slicer.py part.stl part.gcode '{"material": "PLA"}'
 
@@ -14,6 +14,7 @@ Standard library only, Python 3.7 or newer, so it also runs on a Sonic Pad or a 
 """
 import base64
 import gc
+import io
 import json
 import math
 import mmap
@@ -25,6 +26,8 @@ import select
 import struct
 import sys
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 
 DEFAULTS = {'picture': True, 'label': False, 
@@ -33,12 +36,13 @@ DEFAULTS = {'picture': True, 'label': False,
     'bridge_flow': 1.0, 'bridge_speed': 25, 'min_layer_time': 8, 'accel': 3000, 'scv': 5.0, 'cruise': 0.5, 'max_speed': 250, 'max_accel': None,
     'bed': [0, 0, 220, 220], 'round': False, 'height': 250, 'tool': None, 'nozzle_type': '',
     'layer': 0, 'walls': 3, 'infill': 0.15, 'bottom': 0.8, 'top': 1.0, 'brim': None, 'supports': True, 'side': 0, 'name': 'part.stl',
-    'helpers': 0, 'sides': None, 'color': 'FFFFFF',
+    'helpers': 0, 'sides': None, 'color': 'FFFFFF', 'copies': 1, 'scale': 100,
 }
 SPEED = {'outer': 50, 'thin': 40, 'inner': 90, 'solid': 90, 'sparse': 110, 'first': 25, 'travel': 150, 'brim': 25, 'support': 70, 'roof': 50}
 MAX_SIZE = 500          # mm, each way. The bed is the real limit
 MAX_TRIANGLES = 300000
 MAX_BYTES = 40 * 1024 * 1024
+MAX_COPIES = 50
 
 
 class Progress:
@@ -64,6 +68,11 @@ class Progress:
 
 class Refuse(Exception):
     """This part is not for the little slicer. The text says why, for a person."""
+    resize = False              # another size would help
+
+
+class WrongSize(Refuse):
+    resize = True
 
 
 # ---- reading the file
@@ -100,6 +109,169 @@ def read_stl(data):
     return out
 
 
+UNITS = {'micron': 0.001, 'millimeter': 1.0, 'centimeter': 10.0, 'inch': 25.4, 'foot': 304.8, 'meter': 1000.0}
+EXTRA = ('modifier_part', 'parameter_modifier', 'support_blocker', 'support_enforcer', 'parametermodifier', 'supportblocker', 'supportenforcer')
+
+
+def bare(tag):
+    return tag.rsplit('}', 1)[-1]
+
+
+def xml_parts(z, name, want):
+    """Every element of a file in the zip whose name is in want, thrown away after use. Big models never sit in memory whole."""
+    with z.open(name) as f:
+        head = f.read(65536)
+        if b'<!DOCTYPE' in head or b'<!ENTITY' in head or head[:2] in (b'\xff\xfe', b'\xfe\xff'):
+            raise Refuse('the 3MF file has something in it that does not belong there')
+    with z.open(name) as f:
+        above = []
+        for event, e in ET.iterparse(f, ('start', 'end')):
+            if event == 'start':
+                if not above:
+                    yield 'root', e
+                above.append(e)
+                continue
+            above.pop()
+            if bare(e.tag) in want:
+                yield bare(e.tag), e
+                if above:
+                    above[-1].remove(e)
+
+
+def read_3mf(data):
+    """(triangles, things to tell) from a 3MF: every printable item where the file has it. Colours and settings are not used."""
+    say = []
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        names = {q.filename.lstrip('/').lower(): q for q in z.infolist()}
+        if sum(q.file_size for q in names.values() if q.filename.lower().endswith(('.model', '.config'))) > 10 * MAX_BYTES:
+            raise Refuse('the 3MF file is too big for this printer when it is unpacked')
+        main = next((q for n, q in names.items() if n == '3d/3dmodel.model'), None) or next((q for n, q in names.items() if n.endswith('.model')), None)
+        if not main:
+            raise Refuse('there is no model in this 3MF file. Is it one that was sliced already?')
+        skip, plates = set(), []                        # what Orca, Bambu Studio and PrusaSlicer say about the parts
+        conf = names.get('metadata/model_settings.config')
+        for tag, e in xml_parts(z, conf, ('object', 'plate')) if conf else ():
+            if tag == 'object':
+                for p in e:
+                    if bare(p.tag) == 'part' and p.get('subtype') in EXTRA + ('negative_part',):
+                        if p.get('subtype') == 'negative_part':
+                            raise Refuse('it has a part that cuts a hole in another one (a negative part). Export it as an STL first')
+                        skip.add((e.get('id'), p.get('id')))
+            elif tag == 'plate':
+                ids = {m.get('value') for i in e if bare(i.tag) == 'model_instance' for m in i if m.get('key') == 'object_id'}
+                if ids:
+                    plates.append(ids)
+        files, count = {}, [0]                          # file name -> {object id: (points, triangles, components)}
+
+        def load(info):
+            key = info.filename.lstrip('/').lower()
+            if key in files:
+                return files[key]
+            objs, k, items = {}, [1.0], []
+            files[key] = objs, k, items
+            pts, tris, comps = [], [], []
+            for tag, e in xml_parts(z, info, ('vertex', 'triangle', 'component', 'object', 'item')):
+                if tag == 'root':
+                    k[0] = UNITS.get(e.get('unit', 'millimeter'), 1.0)
+                elif tag == 'vertex':
+                    pts.append((float(e.get('x')), float(e.get('y')), float(e.get('z'))))
+                elif tag == 'triangle':
+                    tris.append((int(e.get('v1')), int(e.get('v2')), int(e.get('v3'))))
+                    if len(tris) > MAX_TRIANGLES:
+                        raise Refuse('it has more than %d triangles' % MAX_TRIANGLES)
+                elif tag == 'component':
+                    path = next((v for a, v in e.attrib.items() if bare(a) == 'path'), None)
+                    comps.append((e.get('objectid'), e.get('transform'), path))
+                elif tag == 'object':
+                    objs[e.get('id')] = pts, tris, comps, e.get('type', 'model')
+                    pts, tris, comps = [], [], []
+                elif tag == 'item':
+                    path = next((v for a, v in e.attrib.items() if bare(a) == 'path'), None)
+                    if e.get('printable', '1') != '0':
+                        items.append((e.get('objectid'), e.get('transform'), path))
+            return files[key]
+
+        def place(text, ways):
+            """The 12 numbers of a transform, added in front of the ones that come after it."""
+            m = [float(q) for q in text.split()] if text else [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
+            if len(m) != 12:
+                raise ValueError('transform')
+            return [m] + ways
+
+        def add(info, oid, ways, deep, out):
+            objs, k, _ = load(info)
+            if deep > 8 or oid not in objs:
+                raise ValueError('objects')
+            pts, tris, comps, kind = objs[oid]
+            if kind in ('support', 'solidsupport', 'surface', 'other'):
+                return
+            count[0] += len(tris)
+            if count[0] > MAX_TRIANGLES:
+                raise Refuse('it has more than %d triangles' % MAX_TRIANGLES)
+            if tris:
+                for m in ways:
+                    pts = [(x * m[0] + y * m[3] + v * m[6] + m[9], x * m[1] + y * m[4] + v * m[7] + m[10], x * m[2] + y * m[5] + v * m[8] + m[11]) for x, y, v in pts]
+                    if m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]) < 0:
+                        tris = [(a, c, b) for a, b, c in tris]          # mirrored
+                if any(min(t) < 0 for t in tris):
+                    raise ValueError('corner')
+                out += [tuple(tuple(q * k[0] for q in pts[i]) for i in t) for t in tris]
+            for sub, text, path in comps:
+                if (oid, sub) not in skip:
+                    add(names[path.lstrip('/').lower()] if path else info, sub, place(text, ways), deep + 1, out)
+        items, out = load(main)[2], []
+        if len(plates) > 1 and any(q[0] in plates[0] for q in items):
+            items = [q for q in items if q[0] in plates[0]]
+            say.append('the file has %d plates, and this is the first one' % len(plates))
+        for oid, text, path in items:
+            add(names[path.lstrip('/').lower()] if path else main, oid, place(text, []), 0, out)
+    except Refuse:
+        raise
+    except (zipfile.BadZipFile, ET.ParseError, zlib.error, KeyError, ValueError, TypeError, IndexError, EOFError, NotImplementedError, RuntimeError, OSError, OverflowError):
+        raise Refuse('the 3MF file is damaged, or it did not arrive whole')
+    if not out:
+        raise Refuse('there is nothing to print in the 3MF file%s' % ('. It was sliced already, for one printer' if any(n.endswith('.gcode') for n in names) else ''))
+    if not all(math.isfinite(c) for t in out for p in t for c in p):
+        raise Refuse('the 3MF file is damaged')
+    return out, say
+
+
+def read_model(data):
+    """(triangles, things to tell) from whatever it is."""
+    if len(data) > MAX_BYTES:
+        raise Refuse('the file is over %d MB' % (MAX_BYTES // 1048576))
+    return read_3mf(data) if data[:4] == b'PK\x03\x04' else (read_stl(data), [])
+
+
+def bigger(found, k):
+    """What sides() found, for the part made k times as big."""
+    return [dict(q, size=[v * k for v in q['size']], hang=q['hang'] * k * k, flat=q['flat'] * k * k) for q in found] if k != 1 else found
+
+
+def layout(size, wide, deep, most, gap, round_bed=False):
+    """How copies go on the bed: (columns, rows, turned a quarter), as compact as it can. It may hold fewer than asked."""
+    best = None
+    for turned in (False, True):
+        a, b = (size[1], size[0]) if turned else (size[0], size[1])
+        for n in range(1, most + 1):
+            w = n * a + (n - 1) * gap
+            if w > wide + 1e-6:
+                break
+            rows = 0
+            while rows < -(-most // n):
+                d = (rows + 1) * b + rows * gap
+                if d > deep + 1e-6 or round_bed and math.hypot(w, d) > wide + 1e-6:
+                    break
+                rows += 1
+            if rows:
+                d = rows * b + (rows - 1) * gap
+                key = (-min(most, n * rows), max(w / wide, d / deep), turned)
+                if best is None or key < best[0]:
+                    best = key, (n, rows, turned)
+    return best[1] if best else None
+
+
 class Mesh:
     def __init__(self, tris, scale=1.0, scale_z=1.0):
         ids, self.v, self.t = {}, [], []
@@ -124,6 +296,21 @@ class Mesh:
         self.volume = abs(vol) / 6
         if vol < 0:                                 # inside out
             self.t = [(a, c, b) for a, b, c in self.t]
+
+    def repeat(self, places):
+        """The part again at every (dx, dy)."""
+        n, v, t = len(self.v), self.v, self.t
+        self.v = [(x + dx, y + dy, z) for dx, dy in places for x, y, z in v]
+        self.t = [(a + i * n, b + i * n, c + i * n) for i in range(len(places)) for a, b, c in t]
+        for i, f in ((0, min), (1, min), (0, max), (1, max)):
+            to = self.lo if f is min else self.hi
+            by = f(p[i] for p in places)
+            to = tuple(q + by if j == i else q for j, q in enumerate(to))
+            if f is min:
+                self.lo = to
+            else:
+                self.hi = to
+        self.volume *= len(places)
 
     def _rel(self, p):
         return p[0] - self.lo[0], p[1] - self.lo[1], p[2] - self.lo[2]
@@ -785,7 +972,9 @@ class Job:
         self.s = self.w - self.h * (1 - math.pi / 4)      # distance between lines that just touch
         self.warn = []
         k = 100.0 / c['shrink'] if 90 <= c['shrink'] <= 101 else 1.0
-        self.sides = c['sides'] or sides(tris)          # Engine may have asked before, see look()
+        by = min(max(float(c['scale']), 1), 10000) / 100
+        self.sides = bigger(c['sides'] or sides(tris), by)      # Engine may have asked before, see look()
+        k *= by
         if not 0 <= c['side'] < len(self.sides):
             raise Refuse('it has no side number %s' % c['side'])
         if c['side']:
@@ -797,19 +986,22 @@ class Job:
         wide, deep = bx1 - bx0 - rim, by1 - by0 - rim
         if not c['round'] and (size[0] > wide or size[1] > deep) and size[1] <= wide and size[0] <= deep:
             tris = [tuple((-p[1], p[0], p[2]) for p in t) for t in tris]        # it fits the other way round
-        m = self.mesh = Mesh(tris, k)
+        m = self.mesh = Mesh(tris, k, by)
         size = self.size = [m.hi[i] - m.lo[i] for i in range(3)]
         if max(size) < 2:
-            raise Refuse('it is only %.2f mm big. Was it drawn in inches or metres? Export it in mm' % max(size))
+            raise WrongSize('it is only %.2f mm big. Was it drawn in inches or metres? For inches set Size to 2540%%' % max(size))
         x0, y0, x1, y1 = c['bed']
         edge = 0 if c['round'] else 5
         if max(size) > MAX_SIZE:
-            raise Refuse('it is %.0f x %.0f x %.0f mm. The little slicer stops at %d mm' % (size[0], size[1], size[2], MAX_SIZE))
+            raise WrongSize('it is %.0f x %.0f x %.0f mm. The little slicer stops at %d mm' % (size[0], size[1], size[2], MAX_SIZE))
         if size[2] > c['height'] - 1:
-            raise Refuse('it is %.0f mm tall and the printer has %.0f mm' % (size[2], c['height']))
+            raise WrongSize('it is %.0f mm tall and the printer has %.0f mm' % (size[2], c['height']))
         fits = math.hypot(size[0], size[1]) <= x1 - x0 - 10 if c['round'] else size[0] <= x1 - x0 - 2 * edge and size[1] <= y1 - y0 - 2 * edge
         if not fits:
-            raise Refuse('it is %.0f x %.0f mm and does not fit on the bed' % (size[0], size[1]))
+            raise WrongSize('it is %.0f x %.0f mm and does not fit on the bed' % (size[0], size[1]))
+        self.copies = 1
+        if c['copies'] > 1:
+            self.spread(min(int(c['copies']), MAX_COPIES))
         m.move((x0 + x1) / 2 - (m.lo[0] + m.hi[0]) / 2, (y0 + y1) / 2 - (m.lo[1] + m.hi[1]) / 2, -m.lo[2])
         self.count = max(1, int(round(size[2] / self.h)))
         if abs(self.count * self.h - size[2]) > 0.05 * size[2]:
@@ -818,12 +1010,32 @@ class Job:
         self.pictures = []
         if c['picture']:
             try:
-                self.pictures = thumbnails(tris)
+                self.pictures = thumbnails(tris if self.copies == 1 else [tuple(m.v[q] for q in t) for t in m.t])
             except Exception:                       # a file without a picture prints just as well
                 pass
         self.paths = []
         self.progress = Progress()
         self.midair = []            # (layer, outline) of every bit that starts on nothing
+
+    def spread(self, want):
+        """Put more of the same part on the bed. As many as fit, and it says so when that is fewer."""
+        c, m = self.c, self.mesh
+        x0, y0, x1, y1 = c['bed']
+        room = [x1 - x0 - 10, y1 - y0 - 10]
+        most = min(want, max(1, MAX_TRIANGLES // len(m.t)))
+        gap = max(5, 3 + 2 * (5 if c['brim'] is None else c['brim']))       # both brims, and the nozzle between them
+        got = layout(self.size, room[0], room[1], most, gap, c['round'])
+        if not got:
+            return
+        n, rows, turned = got
+        if turned:
+            m.v = [(-y, x, z) for x, y, z in m.v]
+            m.lo, m.hi = (-m.hi[1], m.lo[0], m.lo[2]), (-m.lo[1], m.hi[0], m.hi[2])
+            self.size = [self.size[1], self.size[0], self.size[2]]
+        self.copies = min(want, most, n * rows)
+        m.repeat([(i % n * (self.size[0] + gap), i // n * (self.size[1] + gap)) for i in range(self.copies)])
+        if self.copies < want:
+            self.warn.append('%d of the %d copies fit%s' % (self.copies, want, '' if most == want else '. It is too detailed for more'))
 
     def pieces(self):
         """The triangles of the mesh, sorted into pieces that hang together."""
@@ -1104,7 +1316,7 @@ class Job:
             n += (i % 2) / 2.0 / dense
             return math.floor(n * dense + 1e-9) != math.floor((n - 1) * dense + 1e-9)
         first = self.outline[0]
-        base = abs(sum(area(l) for l in first))
+        base = abs(sum(area(l) for l in first)) / self.copies
         brim = c['brim']
         if brim is None:
             slim = self.size[2] > 3 * min(self.size[0], self.size[1]) or base < 80 or self.size[2] ** 2 > 12 * base
@@ -1606,7 +1818,7 @@ class Job:
         grams = e_all[0] * fil / 1000 * DENSITY.get(c['material'].split('-')[0], 1.24)
         self.info = {'layers': self.count, 'grams': round(grams, 1), 'filament_mm': round(e_all[0]), 'seconds': int(t_all[0]),
                      'size': [round(q, 1) for q in self.size], 'layer': h, 'width': w, 'walls': max(1, int(c['walls'])), 'infill': int(round(100 * c['infill'])), 'brim': self.brim, 'supports': self.supported, 'warn': self.warn,
-                     'material': c['material'], 'volume': round(self.mesh.volume, 1)}
+                     'copies': self.copies, 'scale': c['scale'], 'material': c['material'], 'volume': round(self.mesh.volume, 1)}
         tool = c['tool']
         start = ['; generated by JKS little slicer 1', '; file: %s' % ''.join(q for q in c['name'] if 31 < ord(q) < 127),
                  '; layer_height = %s' % h, '; line_width = %s' % w, '; wall_loops = %d' % self.info['walls'], '; sparse_infill_density = %d%%' % self.info['infill'],
@@ -1758,11 +1970,12 @@ def run(stl, gcode, cfg, tell=None):
     with open(stl, 'rb') as f:
         data = f.read(MAX_BYTES + 1)
     cfg = dict(DEFAULTS, **{k: v for k, v in dict({'name': os.path.basename(stl)}, **cfg).items() if v is not None})
-    tris = read_stl(data)
+    tris, say = read_model(data)
     del data
     better = []
     try:
         job = Job(tris, cfg)
+        job.warn += say
         better = job.better
         job.progress.tell = tell
         if cfg.get('show'):                             # a picture to look at while it works
@@ -1770,7 +1983,7 @@ def run(stl, gcode, cfg, tell=None):
         job.plan()
     except Refuse as e:
         if not better and tris:                     # stopped before it looked: too tall, or it does not fit
-            found = sides(tris)
+            found = bigger(sides(tris), cfg['scale'] / 100.0)
             x0, y0, x1, y1 = cfg['bed']
             k = 0.7 if cfg['round'] else 1
             if 0 <= cfg['side'] < len(found):
@@ -1797,13 +2010,14 @@ def run(stl, gcode, cfg, tell=None):
 def look(stl, base, cfg):
     """Which ways can it lie? Prints them at once, and then draws a picture of each, as that takes longer."""
     with open(stl, 'rb') as f:
-        tris = read_stl(f.read(MAX_BYTES + 1))
+        tris, _ = read_model(f.read(MAX_BYTES + 1))
     c = dict(DEFAULTS, **cfg)
     found = sides(tris)
     x0, y0, x1, y1 = c['bed']
     k = 100.0 / c['shrink'] if 90 <= c['shrink'] <= 101 else 1.0
+    big = bigger(found, c['scale'] / 100.0)
     ways, seen = [], set()
-    for i, q in enumerate(found):
+    for i, q in enumerate(big):
         a, b, high = (v * k for v in q['size'])
         fits = math.hypot(a, b) <= x1 - x0 - 10 if c['round'] else any(p <= x1 - x0 - 10 and r <= y1 - y0 - 10 for p, r in ((a, b), (b, a)))
         same = (sorted((round(a), round(b))), round(high), round(q['hang'] / 25), round(q['flat'] / 25))
@@ -1815,7 +2029,7 @@ def look(stl, base, cfg):
         for _ in slice_mesh(mesh, [mesh.lo[2] + (mesh.hi[2] - mesh.lo[2]) * (i + 0.5) / 12 for i in range(12)]):
             pass
         del mesh
-    best = [i for i, _ in better_sides(found, 0, (x1 - x0 - 10, y1 - y0 - 10), c['height']) if i in ways] + ways + [0]
+    best = [i for i, _ in better_sides(big, 0, (x1 - x0 - 10, y1 - y0 - 10), c['height']) if i in ways] + ways + [0]
     print(json.dumps({'found': found, 'ways': ways, 'best': best[0]}), flush=True)
     if len(ways) > 1:
         for i in ways:
@@ -1896,7 +2110,7 @@ def main():
             return 0
         info = run(sys.argv[1], sys.argv[2], dict({'helpers': spare_cores()}, **cfg), tell)
     except Refuse as e:
-        print(json.dumps({'refused': str(e), 'sides': getattr(e, 'sides', [])}))
+        print(json.dumps({'refused': str(e), 'sides': getattr(e, 'sides', []), 'resize': e.resize}))
         return 1
     except MemoryError:
         print(json.dumps({'refused': 'it needs more memory than this printer has free. Use a real slicer for it', 'sides': []}))

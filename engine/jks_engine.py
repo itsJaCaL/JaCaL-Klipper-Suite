@@ -40,7 +40,7 @@ import zlib
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.9'
+VERSION = '0.6.10'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -763,7 +763,10 @@ def slice_cfg(name, cfg, saved, st, db, pick=''):
 # What the printer can't know: what the part is for. Numbers, as JKS_SLICE_NUMBERS saves them and the popup offers them.
 SLICE_NUMS = [('walls', 'Walls', '%s', (1, 2, 3, 4, 5, 6, 8, 10)), ('infill', 'Infill', '%s%%', (0, 5, 10, 15, 20, 25, 30, 40, 50, 70, 100)),
               ('layer', 'Layer height', '%s mm', (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75)),         # layer: parts of the nozzle
-              ('brim', 'Brim', '%s mm', ('auto', 0, 3, 5, 8, 10, 15)), ('supports', 'Supports', '%s', ('auto', 'off'))]
+              ('brim', 'Brim', '%s mm', ('auto', 0, 3, 5, 8, 10, 15)), ('supports', 'Supports', '%s', ('auto', 'off')),
+              ('copies', 'Copies', '%s', (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20)), ('scale', 'Size', '%s%%', (25, 50, 75, 90, 100, 110, 125, 150, 200, 300, 2540))]
+SLICE_ONCE = ('copies', 'scale')        # for one file, never kept for all of them
+MODEL = re.compile(r'(^|/)(?![^/]*\.gcode\.3mf$)[^./][^/]*\.(stl|3mf)$', re.I)     # a .gcode.3mf was sliced already
 
 
 def slice_number(key, value, nozzle=0.4):
@@ -778,20 +781,20 @@ def slice_number(key, value, nozzle=0.4):
         return None
     if key == 'layer':
         return round(min(max(v, 0.08, 0.2 * nozzle), max(0.08, 0.75 * nozzle)), 3)
-    lo, hi = {'walls': (1, 10), 'infill': (0, 100), 'brim': (0, 20)}[key]
+    lo, hi = {'walls': (1, 10), 'infill': (0, 100), 'brim': (0, 20), 'copies': (1, jks_slicer.MAX_COPIES), 'scale': (1, 10000)}[key]
     return int(round(min(max(v, lo), hi)))
 
 
 def slice_numbers(saved, chosen, nozzle=0.4):
     """{'walls': 4, ...}: what was picked for this STL, else what is saved for all of them. Automatic ones are left out."""
     saved = saved if isinstance(saved, dict) else {}
-    out = {k: slice_number(k, chosen.get(k, saved.get(k)), nozzle) for k, _, _, _ in SLICE_NUMS}
+    out = {k: slice_number(k, chosen.get(k, None if k in SLICE_ONCE else saved.get(k)), nozzle) for k, _, _, _ in SLICE_NUMS}
     return {k: v for k, v in out.items() if v is not None}
 
 
 def slice_show(numbers, nozzle=0.4):
     """{'walls': '4', 'infill': '15%', ...} for the popup."""
-    normal = {'walls': 3, 'infill': 15, 'layer': round(nozzle * 0.5, 3)}
+    normal = {'walls': 3, 'infill': 15, 'copies': 1, 'scale': 100, 'layer': round(nozzle * 0.5, 3)}
     normal.update(numbers)
     return {k: unit % normal[k] if k in normal else 'automatic' for k, _, unit, _ in SLICE_NUMS}
 
@@ -799,7 +802,7 @@ def slice_show(numbers, nozzle=0.4):
 def slice_sets(cfg, numbers):
     """The slicer's settings with those numbers put in."""
     out = dict(cfg)
-    out.update({k: numbers[k] for k in ('walls', 'layer', 'brim') if k in numbers})
+    out.update({k: numbers[k] for k in ('walls', 'layer', 'brim', 'copies', 'scale') if k in numbers})
     if 'infill' in numbers:
         out['infill'] = numbers['infill'] / 100.0
     if numbers.get('supports') == 'off':
@@ -1799,7 +1802,7 @@ class PrinterSession:
                 for ch in params or []:
                     item = ch.get('item') or {}
                     if (ch.get('action') in ('create_file', 'modify_file') and item.get('root') in ('gcodes', 'config')
-                            and re.search(r'(^|/)[^./][^/]*\.stl$', item.get('path', ''), re.I)):
+                            and MODEL.search(item.get('path', ''))):
                         if not item['path'].startswith('JKS_tests/'):       # ours: an update must not slice them
                             await self.slice_ask(item['root'], item['path'])
                         continue
@@ -2062,8 +2065,8 @@ class PrinterSession:
             except jks_slicer.Refuse as e:
                 done = True
                 await self.say('%s was not sliced: %s.' % (name, str(e).rstrip('.')))
-                if getattr(e, 'sides', None):
-                    await self.slice_refused(name, slice_name(path, root), str(e), e.sides)
+                if getattr(e, 'sides', None) or e.resize:
+                    await self.slice_refused(name, slice_name(path, root), str(e), getattr(e, 'sides', None) or [], side, e.resize)
                 elif getattr(e, 'materials', None):
                     await self.slice_material(name, slice_name(path, root), str(e), e.materials, side)
             except asyncio.CancelledError:         # an Exception like any other before Python 3.8
@@ -2232,7 +2235,7 @@ class PrinterSession:
                 raise RuntimeError((err.decode('utf-8', 'replace').strip().splitlines() or ['no answer from the slicer'])[-1])
             if 'refused' in info:
                 e = jks_slicer.Refuse(info['refused'])
-                e.sides = info.get('sides') or []
+                e.sides, e.resize = info.get('sides') or [], bool(info.get('resize'))
                 raise e
             with open(out, encoding='ascii') as f:
                 gcode = f.read()
@@ -2288,6 +2291,10 @@ class PrinterSession:
                 return None
             lines = ['_JKS_PROMPT_OPEN TITLE="How should %s lie?"' % clean(name),
                      '_JKS_PROMPT_TEXT MSG="Pick one and it gets sliced for %s. Low and flat with nothing hanging over prints best."' % cfg['material']]
+            found = jks_slicer.bigger(found, cfg.get('scale', 100) / 100.0)      # as big as it gets printed
+            extra = [t for t in ('%d%% of its size' % cfg['scale'] if cfg.get('scale', 100) != 100 else '', '%d copies' % cfg['copies'] if cfg.get('copies', 1) > 1 else '') if t]
+            if extra:
+                lines.append('_JKS_PROMPT_TEXT MSG="%s."' % ', '.join(extra))
             for i in ways:
                 x, y, z = found[i]['size']
                 hang = round(found[i]['hang'] / 100, 1)
@@ -2317,6 +2324,13 @@ class PrinterSession:
                 except ProcessLookupError:
                     pass
                 await proc.wait()
+
+    def slice_once(self, target, args):
+        """COPIES= and SCALE= given with the command, for this file."""
+        for k in SLICE_ONCE:
+            got = slice_number(k, args.get(k)) if args.get(k) not in (None, '') else None
+            if got is not None:
+                self.slice_opts.setdefault(target, {})[k] = got
 
     @staticmethod
     def side_buttons(target, sides):
@@ -2356,9 +2370,10 @@ class PrinterSession:
                      '_JKS_PROMPT_TEXT MSG="Press one to pick another number. Temperature, flow, retraction and the bed come from your printer and your JKS tests."']
             lines += ['_JKS_PROMPT_BUTTON LABEL="%s: %s" %s' % (label, show[k], cmd % k) for k, label, _, _ in SLICE_NUMS]
             lines.append('_JKS_PROMPT_BUTTON LABEL="Slice it" CMD="_JKS_SLICE_SIDE FILE=%s SIDE=%d" STYLE=primary' % (target, side))
-            if now != slice_numbers(saved, {}, nozzle):
+            keep = {k: v for k, v in now.items() if k not in SLICE_ONCE}
+            if keep != slice_numbers(saved, {}, nozzle):
                 lines.append('_JKS_PROMPT_BUTTON LABEL="Use these for every STL" CMD="JKS_SLICE_NUMBERS %s"'
-                             % ' '.join('%s=%s' % (k.upper(), {'off': 0}.get(now.get(k, 'auto'), now.get(k, 'auto'))) for k, _, _, _ in SLICE_NUMS))
+                             % ' '.join('%s=%s' % (k.upper(), {'off': 0}.get(now.get(k, 'auto'), now.get(k, 'auto'))) for k, _, _, _ in SLICE_NUMS if k not in SLICE_ONCE))
             lines += ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
         await self.gcode('\n'.join(lines))
 
@@ -2368,9 +2383,10 @@ class PrinterSession:
                                       for m in materials if re.match(r'[A-Z0-9+-]+$', m)]
                                    + ['_JKS_PROMPT_BUTTON LABEL="Cancel" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
 
-    async def slice_refused(self, name, target, why, sides):
-        await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="%s was not sliced"' % clean(name), '_JKS_PROMPT_TEXT MSG="%s."' % clean(why).rstrip('.'),
-                                    '_JKS_PROMPT_TEXT MSG="It may work lying on another side."'] + self.side_buttons(target, sides)
+    async def slice_refused(self, name, target, why, sides, side=0, resize=False):
+        await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="%s was not sliced"' % clean(name), '_JKS_PROMPT_TEXT MSG="%s."' % clean(why).rstrip('.')]
+                                   + ['_JKS_PROMPT_TEXT MSG="It may work lying on another side."'][:len(sides)] + self.side_buttons(target, sides)
+                                   + ['_JKS_PROMPT_BUTTON LABEL="Another size" CMD="_JKS_SLICE_SET FILE=%s SIDE=%d SET=scale"' % (target, max(side, 0))] * resize
                                    + ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
 
     async def slice_done(self, name, target, cfg, info, after=False):
@@ -2379,6 +2395,9 @@ class PrinterSession:
                  '_JKS_PROMPT_TEXT MSG="%s%s, %sC, bed %sC. %s x %s x %s mm. %d wall%s, %d%% infill, %s mm layers. About %s g and %s."'
                  % (cfg['material'], ' on T%d' % cfg['tool'] if cfg.get('tool') is not None else '', cfg['nozzle_temp'], cfg['bed_temp'],
                     info['size'][0], info['size'][1], info['size'][2], info['walls'], 's'[:info['walls'] != 1], info['infill'], info['layer'], info['grams'], '%d h %d min' % (h, m) if h else '%d min' % m)]
+        if info.get('copies', 1) > 1 or info.get('scale', 100) != 100:
+            lines.append('_JKS_PROMPT_TEXT MSG="%s"' % ' '.join(['%d copies, and the size is of one.' % info['copies']] * (info.get('copies', 1) > 1)
+                                                               + ['Printed at %d%% of its size.' % info['scale']] * (info.get('scale', 100) != 100)))
         if info['brim']:
             lines.append('_JKS_PROMPT_TEXT MSG="It gets a %d mm brim so it stays put."' % info['brim'])
         if info.get('supports'):
@@ -2405,7 +2424,7 @@ class PrinterSession:
 
     async def newest_stl(self):
         got = await self.call('server.files.get_directory', {'path': 'gcodes'})
-        files = [f for f in got.get('files') or [] if f.get('filename', '').lower().endswith('.stl')]
+        files = [f for f in got.get('files') or [] if MODEL.search(f.get('filename', ''))]
         return max(files, key=lambda f: f.get('modified') or 0)['filename'] if files else ''
 
     async def page_model(self):
@@ -3295,13 +3314,15 @@ class PrinterSession:
                 await self.say('slicing is off. Take slice_stl: 0 out of jks_engine.cfg and restart Engine.')
             elif side is not None and not path:
                 await self.say('Engine restarted since, so slice the STL again with JKS_SLICE.')
-            elif not path.lower().endswith('.stl'):
-                await self.say('there is no STL file in the G-code folder. Put one there, or in the config folder.')
+            elif not MODEL.search(path):
+                await self.say('there is no STL or 3MF file in the G-code folder. Put one there, or in the config folder.')
             elif 'set' in args:
                 await self.slice_settings(str(args.get('file')), str(args['set']), turn)
             else:
                 if side is None:                # from the start: with the saved numbers
                     self.slice_opts.pop(slice_name(path, root), None)
+                self.slice_once(slice_name(path, root), args)
+                if side is None:
                     if self.slice_now and self.slice_now['key'] == (root, path):
                         await self.say('%s is being sliced already, %d%% done. JKS_SLICE_STOP stops it.' % (os.path.basename(path), self.slice_now['pct']))
                 await self.slice_ask(root, path, -1 if side is None else turn, material)

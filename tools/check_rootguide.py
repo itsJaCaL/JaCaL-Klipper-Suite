@@ -34,11 +34,44 @@ def ok(what, cond):
 
 class Moon(BaseHTTPRequestHandler):
     state = 'standby'
+    conf = None             # its config folder, or None: a Moonraker that does not give out files
+    klipper = 'ready'
+    breaks = ''             # what Klipper says when JKS is in printer.cfg
+    objects = []
+    saves = 0
+    full = 0                # from this save on the disk is full
 
     def log_message(self, *a):
         pass
 
+    def reply(self, body, code=200):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.path == '/printer/restart':
+            on = b'[include jks/' in open(Moon.conf + '/printer.cfg', 'rb').read()
+            Moon.klipper = 'error' if on and Moon.breaks else 'ready'
+            Moon.objects = ['toolhead'] + ['gcode_macro JKS'] * (on and not Moon.breaks)
+            return self.reply(b'{"result": "ok"}')
+        Moon.saves += 1
+        if Moon.full and Moon.saves >= Moon.full:
+            return self.reply(b'{}', 500)
+        edge = self.headers['Content-Type'].split('boundary=')[1].encode()
+        part = [q for q in data.split(b'--' + edge) if b'filename="printer.cfg"' in q][0]
+        open(Moon.conf + '/printer.cfg', 'wb').write(part.split(b'\r\n\r\n', 1)[1][:-2])
+        self.reply(b'{}', 201)
+
     def do_GET(self):
+        if self.path.startswith('/server/files/config/'):
+            p = os.path.join(Moon.conf or '/nowhere', self.path[21:])
+            return self.reply(open(p, 'rb').read()) if os.path.isfile(p) else self.reply(b'{}', 404)
+        if self.path == '/printer/info':
+            return self.reply(json.dumps({'result': {'state': Moon.klipper, 'state_message': Moon.breaks if Moon.klipper == 'error' else ''}}).encode())
+        if self.path == '/printer/objects/list':
+            return self.reply(json.dumps({'result': {'objects': Moon.objects}}).encode())
         body = {'result': {'status': {'print_stats': {'state': Moon.state}}} if 'query' in self.path else {'klippy_state': 'ready'}}
         self.send_response(200)
         self.end_headers()
@@ -86,6 +119,7 @@ def fake(data, port=None, folder='config'):
             f.write(text)
     os.environ.update(JKS_SYSROOT=root, LOGF=root + '.log', MODE='', CONFDIR=conf)
     Moon.state = 'standby'
+    Moon.conf, Moon.klipper, Moon.breaks, Moon.objects, Moon.saves, Moon.full = None, 'ready', '', ['toolhead'], 0, 0
     return root, conf
 
 
@@ -205,6 +239,58 @@ code, out, _ = run('--restore', bk, answers=['y'])
 ok('linked config folder: restored, and still a link', code == 0 and os.path.islink(conf)
    and all(open(conf + '/' + q).read().startswith('[printer]') for q in ('printer.cfg', 'z_same.cfg')))
 clear()
+
+# the last step: one line in printer.cfg, and back out when Klipper does not like it
+jr.SETTLE, jr.WAIT = 0, 5
+CFG = b'# caf\xc3\xa9 \xff\r\n[printer]\r\nkinematics: corexy\r\n\r\n#*# <---- SAVE_CONFIG ---->\r\n#*# x = 1\r\n'
+
+
+def ready_one(old=CFG):
+    root, conf = fake('/usr/data/printer_data')
+    clear()
+    Moon.conf = conf
+    open(conf + '/printer.cfg', 'wb').write(old)
+    return conf + '/printer.cfg'
+
+
+LINE = b'[include jks/jks_loader.cfg]'
+p = ready_one()
+code, out, left = run(answers=['y', 'y', 'y'])
+ok('last step: the line is on top, the rest is untouched', code == 0 and not left and open(p, 'rb').read() == LINE + b'\r\n' + CFG and 'JKS in it' in out and 'Last step, yours' not in out)
+code, out, left = run(answers=['y', 'y', 'n'])
+ok('last step: again: it is not added twice', code == 0 and open(p, 'rb').read().count(LINE) == 1 and left == ['n'])
+p = ready_one(b'\xef\xbb\xbf[printer]\nkinematics: corexy')
+run(answers=['y', 'y', 'y'])
+ok('last step: a file with a BOM', open(p, 'rb').read() == b'\xef\xbb\xbf' + LINE + b'\n[printer]\nkinematics: corexy')
+p = ready_one()
+code, out, _ = run(answers=['y', 'y', 'n'])
+ok('last step: no means no', code == 0 and open(p, 'rb').read() == CFG and 'Last step, yours' in out)
+p = ready_one()
+Moon.breaks = "Option 'foo' is not valid\nin section 'bar'"
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('last step: Klipper refuses: the old file is back, and why', code == 1 and open(p, 'rb').read() == CFG and Moon.klipper == 'ready' and "Option 'foo' is not valid in section 'bar'" in out and 'old printer.cfg is back and Klipper is ready' in out)
+p = ready_one()
+Moon.breaks, Moon.full, naps = 'bad', 2, time.sleep
+jr.time.sleep = lambda s: naps(min(s, 0.01))
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('last step: it can not be put back: says exactly what to do', code == 1 and 'could NOT be put back' in out and LINE.decode() in out)
+p = ready_one()
+Moon.full = 1
+Moon.saves = 0
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('last step: a full disk: nothing changed', code == 1 and 'as it was' in out and 'NOT' not in out and open(p, 'rb').read() == CFG)
+jr.time.sleep = naps
+p = ready_one()
+Moon.klipper = 'shutdown'
+code, out, _ = run(answers=['y', 'y'])
+ok('last step: a Klipper that is down already is left alone', open(p, 'rb').read() == CFG and 'nobody could tell' in out and 'Last step, yours' in out)
+root, conf = fake('/usr/data/printer_data')
+clear()
+Moon.conf = os.path.join(T, 'other')
+os.makedirs(Moon.conf, exist_ok=True)
+open(Moon.conf + '/printer.cfg', 'w').write('[printer]\n')
+code, out, _ = run(answers=['y', 'y'])
+ok('last step: a Moonraker with another config folder is left alone', open(Moon.conf + '/printer.cfg').read() == '[printer]\n' and 'Last step, yours' in out)
 
 # backups that go wrong stop everything
 for mode in ('cut', 'lost'):

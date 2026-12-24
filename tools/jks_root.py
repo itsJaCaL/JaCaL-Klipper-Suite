@@ -8,11 +8,12 @@ Sonic Pad. Run it on your PC, next to the printer:
     python tools/jks_root.py 192.168.1.50 --restore jks-root-backups/FILE.tar.gz
 
 Root is a setting on the screen that Creality made. This shows you where it is and what it can cost you,
-then: looks at the printer, saves your config on this PC, sends JKS over and installs it. It asks before
+then: looks at the printer, saves your config on this PC, sends JKS over, installs it, and adds its one line to
+printer.cfg. If Klipper does not start with it, the old printer.cfg goes back by itself. It asks before
 every change. Run it again any time: it looks at what is there and carries on from that.
 
 Your PC's own ssh asks for the password, once for each step. This tool never sees it.
-It does not flash firmware, does not use exploits and does not edit your printer.cfg.
+It does not flash firmware, does not use exploits and changes nothing else in your printer.cfg.
 
 STATUS: tested on fake printers only, not on a real printer or pad yet.
 """
@@ -31,6 +32,9 @@ import time
 import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INCLUDE = '[include jks/jks_loader.cfg]'
+WAIT = 90               # seconds Klipper gets to start
+SETTLE = 6              # seconds after a restart in which an error can still be the old one
 SEND = ('install_root.sh', 'LICENSE', 'README.md', 'CHANGELOG.md', 'jks', 'jks_user', 'test_files', 'engine', 'tools')
 TEXT = ('.sh', '.py', '.cfg', '.md', '.procd', '.service', '.example', '.json', '.gcode', '.css')
 HELPER = 'https://guilouz.github.io/Creality-Helper-Script-Wiki/'
@@ -81,6 +85,90 @@ def moonraker(host, port, path):
             return json.loads(f.read().decode('utf-8'))['result']
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def web(host, facts, path, data=None, kind=None):
+    """One call to Moonraker. data makes it a POST. Raises OSError when it does not work."""
+    head = {'Content-Type': kind} if kind else {}
+    req = urllib.request.Request('http://%s:%s%s' % (host, facts.get('port') or 7125, path), data=data, headers=head)
+    with urllib.request.urlopen(req, timeout=20) as f:
+        return f.read()
+
+
+def put_cfg(host, facts, data):
+    """Save printer.cfg through Moonraker and read it back. True when it is there, byte for byte."""
+    edge = 'jks%d' % time.time()
+    while edge.encode() in data:
+        edge += 'x'
+    body = ('--%s\r\nContent-Disposition: form-data; name="root"\r\n\r\nconfig\r\n--%s\r\nContent-Disposition: form-data; '
+            'name="file"; filename="printer.cfg"\r\nContent-Type: application/octet-stream\r\n\r\n' % (edge, edge)).encode()
+    try:
+        web(host, facts, '/server/files/upload', body + data + ('\r\n--%s--\r\n' % edge).encode(), 'multipart/form-data; boundary=' + edge)
+        return web(host, facts, '/server/files/config/printer.cfg') == data
+    except OSError:
+        return False
+
+
+def restart(host, facts, with_jks):
+    """Restart Klipper and wait. '' when it is ready with (or without) JKS in it, else what it says is wrong."""
+    try:
+        web(host, facts, '/printer/restart', b'')
+    except OSError:
+        pass                                            # Klipper can hang up before it answers
+    end, info = time.time() + WAIT, {}
+    while time.time() < end:
+        time.sleep(1)
+        info = moonraker(host, facts.get('port') or 7125, '/printer/info') or {}
+        if info.get('state') in ('error', 'shutdown') and time.time() > end - WAIT + SETTLE:
+            return ' '.join(str(info.get('state_message') or info['state']).split())[:300]
+        if info.get('state') == 'ready':
+            objs = (moonraker(host, facts.get('port') or 7125, '/printer/objects/list') or {}).get('objects') or []
+            if ('gcode_macro JKS' in objs) == with_jks:
+                return ''
+    return 'it was not ready after %d seconds (%s)' % (WAIT, info.get('state') or 'no answer')
+
+
+def add_line(host, facts):
+    """Put the include line in printer.cfg. Undone when Klipper does not start with it. True when JKS runs."""
+    if not facts['moonraker']:
+        return False
+    try:
+        old = web(host, facts, '/server/files/config/printer.cfg')
+        web(host, facts, '/server/files/config/jks/jks_loader.cfg')        # the same folder JKS went into
+    except OSError:
+        return False
+    if any(line.strip().startswith(b'[include jks/') for line in old.splitlines()):
+        return False                                    # not the way it was seen before, so a person should look
+    if (moonraker(host, facts.get('port') or 7125, '/printer/info') or {}).get('state') != 'ready':
+        say("Klipper is not running well right now, so I leave printer.cfg alone: afterwards nobody could tell what broke it.")
+        return False
+    say('One line has to go at the top of printer.cfg:  %s' % INCLUDE)
+    if not yes('Add it and restart Klipper now? If Klipper does not start, the old file goes back'):
+        return False
+    not_printing(host, facts)
+    end = b'\r\n' if b'\r\n' in old else b'\n'
+    mark = b'\xef\xbb\xbf' if old.startswith(b'\xef\xbb\xbf') else b''
+    why = 'printer.cfg could not be saved'
+    if put_cfg(host, facts, mark + INCLUDE.encode() + end + old[len(mark):]):
+        say('added. Klipper is restarting...')
+        why = restart(host, facts, True)
+        if not why:
+            say('Klipper is ready, with JKS in it. Type JKS in the console for the menu.')
+            return True
+    say('that did not work: %s' % why)
+    try:
+        if why.startswith('printer.cfg') and web(host, facts, '/server/files/config/printer.cfg') == old:
+            raise Stop('your printer.cfg is as it was. Is the disk full? JKS is on the printer but not switched on.')
+    except OSError:
+        pass
+    for _ in range(3):
+        if put_cfg(host, facts, old):
+            bad = restart(host, facts, False)
+            say('your old printer.cfg is back and Klipper %s.' % ('is ready' if not bad else 'says: %s' % bad))
+            raise Stop('JKS is on the printer but not switched on. The message above says what it trips over.')
+        time.sleep(2)
+    raise Stop('the old printer.cfg could NOT be put back. Do this now: open printer.cfg in Mainsail or Fluidd, remove the line '
+               '%s at the top, save and restart. Or use --restore with the backup.' % INCLUDE)
 
 
 class Remote:
@@ -379,7 +467,7 @@ def go(a):
     path = backup(remote, facts, a.folder)
     install(remote, facts)
     say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % (host, path))
-    if facts.get('included') != '1':
+    if facts.get('included') != '1' and not add_line(host, facts):
         say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg as shown above, then restart Klipper.')
     return 0
 
