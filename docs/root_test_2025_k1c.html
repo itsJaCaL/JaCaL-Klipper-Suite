@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing the JKS root guide on a 2025 K1C</title>
+<style>
+  :root{
+    --bg:#fafafa; --fg:#1b1b1b; --muted:#5a5a5a; --card:#fff; --line:#e3e3e3;
+    --accent:#c0392b; --cmd-bg:#1e1e1e; --cmd-fg:#eaeaea; --ok:#2e7d32; --warn:#b26a00;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#17181a; --fg:#e8e8e8; --muted:#a2a2a2; --card:#202225; --line:#34363a;
+      --accent:#ff6f61; --cmd-bg:#0d0d0d; --cmd-fg:#eaeaea; --ok:#7dd37d; --warn:#e0a44a; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}
+  main{max-width:760px;margin:0 auto;padding:28px 20px 80px;}
+  h1{font-size:1.6rem;line-height:1.2;margin:.2em 0 .1em;}
+  h2{font-size:1.2rem;margin:1.8em 0 .4em;border-bottom:1px solid var(--line);padding-bottom:.25em;}
+  h3{font-size:1rem;margin:1.3em 0 .3em;}
+  p,li{color:var(--fg);}
+  .muted{color:var(--muted);}
+  a{color:var(--accent);}
+  .safety{background:color-mix(in srgb,var(--accent) 10%,transparent);
+    border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);
+    border-radius:10px;padding:14px 16px;margin:18px 0;}
+  .ipbox{position:sticky;top:0;z-index:5;background:var(--card);border:1px solid var(--line);
+    border-radius:12px;padding:16px;margin:20px 0;box-shadow:0 2px 10px rgba(0,0,0,.06);}
+  .ipbox label{display:block;font-weight:600;margin-bottom:8px;}
+  #ip{font:1.05rem monospace;padding:10px 12px;width:100%;border:1.5px solid var(--line);
+    border-radius:8px;background:var(--bg);color:var(--fg);}
+  #ip:focus{outline:none;border-color:var(--accent);}
+  #ip.bad{border-color:var(--accent);}
+  .hint{font-size:.85rem;margin-top:6px;}
+  .hint.bad{color:var(--accent);}
+  .cmd{position:relative;background:var(--cmd-bg);color:var(--cmd-fg);border-radius:8px;
+    padding:12px 86px 12px 14px;margin:10px 0;font:0.95rem/1.5 monospace;overflow-x:auto;white-space:pre;}
+  .cmd .ip{color:#ffd479;font-weight:600;}
+  .copy{position:absolute;top:8px;right:8px;border:1px solid #666;background:#333;color:#eee;
+    border-radius:6px;padding:5px 10px;font-size:.8rem;cursor:pointer;}
+  .copy:hover{background:#444;}
+  .copy.done{background:var(--ok);border-color:var(--ok);color:#06240a;}
+  .branch{border-left:3px solid var(--line);padding:2px 0 2px 14px;margin:10px 0;}
+  .branch.yes{border-color:var(--ok);}
+  .branch.no{border-color:var(--warn);}
+  code{background:color-mix(in srgb,var(--fg) 10%,transparent);padding:.1em .35em;border-radius:4px;
+    font:0.9rem monospace;}
+  ol,ul{padding-left:1.3em;}
+  li{margin:.25em 0;}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Testing the JKS root guide on a 2025 K1C</h1>
+<p class="muted">Thanks for helping me test this. You're the first person outside my own bench to run the JKS root guide, and a 2025 K1C is exactly the printer I can't test myself.</p>
+
+<div class="safety">
+  <strong>Before you start.</strong> The root guide has only ever run on fake printers I set up on my PC — never a real one. Rooting a printer can, in the worst case, brick it. Nothing in <b>Part A</b> can hurt your printer. <b>Part B</b> makes changes, but the guide backs your config up to your PC first and puts it back by itself if Klipper won't start. Go at your own pace, read what it says, and stop and message me the moment anything looks off. Back up your config folder yourself too, if you can.
+</div>
+
+<div class="ipbox">
+  <label for="ip">Enter your printer's IP address — the commands below fill in automatically</label>
+  <input id="ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="192.168.1.50">
+  <div class="hint muted" id="hint">On the printer's network screen. Until you type it, the commands show <code>YOUR_IP</code>.</div>
+</div>
+
+<h2>What you need</h2>
+<ul>
+  <li>A PC on the same network as the printer.</li>
+  <li>Python 3.8 or newer on the PC.</li>
+  <li>SSH on the PC. On Windows: Settings → System → Optional features → OpenSSH Client.</li>
+  <li>The printer's IP address (the box above).</li>
+  <li>The JKS folder on your PC (the <code>JaCaL-Klipper-Suite</code> folder). Run the commands from inside it.</li>
+</ul>
+
+<h2>Part A — the safe part (no risk, do this first)</h2>
+<p>Do these two things and send me the results <b>before</b> you change anything. Even if we stop here, this part alone is worth a lot to me.</p>
+
+<p><b>1. Run the checker from your PC.</b></p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP} --check"></div>
+<p class="muted">On a printer that isn't rooted yet this <b>won't</b> log in — that's expected, not a fault. It prints a list of the three kinds of device and says SSH is closed. Copy everything it printed and send it to me.</p>
+
+<p><b>2. Look at the printer's own screen.</b> This is the real answer for a stock printer. Go to <b>Settings</b> and look for a menu called <b>Root account information</b>.</p>
+<div class="branch yes"><b>The menu is there</b> → your K1C can be rooted the normal, supported way. Go to Part B.</div>
+<div class="branch no"><b>No such menu</b> → this is the 2025 lockdown. JKS can't root this one, and I'm not going to ask you to run anything risky. Send me a photo of the Settings screen and the <b>exact firmware version</b> (Settings → about / firmware), and stop here. That's genuinely the result I need. (If you want to go further on your own, read the last section.)</div>
+
+<p><b>3. Either way, send me the exact firmware version.</b> It's the one number that decides everything on these 2025 boards.</p>
+
+<h2>Part B — only if the "Root account information" menu is there</h2>
+<p>This is the real test. Low risk: the guide saves a backup to your PC before it changes anything, and if Klipper won't start with JKS, it puts your old <code>printer.cfg</code> back on its own.</p>
+
+<p><b>1. Turn root on, on the screen.</b> Settings → Root account information → read it, tick the box, wait about 30 seconds, press OK. <b>Write down the user and password it shows.</b></p>
+
+<p><b>2. Run the guide from your PC</b> (no <code>--check</code> this time):</p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP}"></div>
+<p>It will, asking you before every change: look at the printer and show you what it found, save a backup of your config to your PC, offer to put Moonraker and JKS Deck on it if it has none, send JKS over and install it, add one line to <code>printer.cfg</code>, and restart Klipper — undoing itself if that fails. Your own SSH asks for the printer password once per step. The tool never sees it.</p>
+
+<p><b>3. Check it worked.</b> In the Mainsail or Fluidd console:</p>
+<ul>
+  <li>Type <code>JKS</code> — the menu should open.</li>
+  <li>Run <code>JKS_BUG_REPORT WHAT="k1c test"</code> — it should report the JKS version.</li>
+  <li>Open <b>JKS → Calibrate</b> and run one calibration (any one) to see a wizard work end to end.</li>
+</ul>
+
+<p><b>4. Send me back:</b> the <code>JKS_BUG_REPORT</code> output, whether the <code>JKS</code> menu opened and what version it showed, and anything that looked wrong.</p>
+
+<h3>If something goes wrong in Part B</h3>
+<p>The guide tries to put your old <code>printer.cfg</code> back by itself. If it can't, it prints exactly what to do (remove the one <code>[include jks/...]</code> line in Mainsail/Fluidd and restart, or re-run with <code>--restore</code>). Send me the <b>full terminal output</b>, plus <code>JKS_BUG_REPORT</code> and a photo if the screen is involved.</p>
+<p>To undo everything later and go back to your saved config (swap in the backup file it saved):</p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP} --restore jks-root-backups/THE_BACKUP_FILE.tar.gz"></div>
+
+<h2>If there's no Root menu, and you want to go further</h2>
+<p>Entirely your call, entirely your risk — I can't support this part.</p>
+<p>Some 2025 K1Cs can still be rooted with a community software exploit. It is <b>not mine and not part of JKS</b>, a Creality firmware update can close it at any time, and rooting can brick the printer. I'm not giving steps for it here. If you choose to do it on your own and get root, come back and do <b>Part B</b> — JKS runs the same on a printer that's already rooted. If you do, the one thing I really want is the <b>exact firmware version you rooted from</b>.</p>
+
+<h2>What I most want back, in order</h2>
+<ol>
+  <li>The <code>--check</code> output (Part A, step 1).</li>
+  <li>Is the "Root account information" menu there? And the exact firmware version.</li>
+  <li>If you got JKS on: the <code>JKS_BUG_REPORT</code> output.</li>
+</ol>
+<p class="muted">Message me on the beta channel or open an issue on GitHub. Thank you — this is the stuff I can't do without a real 2025 K1C in the room.</p>
+
+</main>
+
+<script>
+(function(){
+  var ipInput = document.getElementById('ip');
+  var hint = document.getElementById('hint');
+  var PLACEHOLDER = 'YOUR_IP';
+  // Build each command block from its data-cmd template.
+  var blocks = [].slice.call(document.querySelectorAll('.cmd'));
+  blocks.forEach(function(el){
+    el.dataset.tpl = el.getAttribute('data-cmd');
+    var btn = document.createElement('button');
+    btn.className = 'copy';
+    btn.type = 'button';
+    btn.textContent = 'Copy';
+    btn.addEventListener('click', function(){ copyCmd(el, btn); });
+    el.appendChild(btn);
+  });
+
+  function currentIp(){
+    var v = ipInput.value.trim();
+    return v === '' ? PLACEHOLDER : v;
+  }
+  function looksLikeIp(v){
+    return /^(\d{1,3})(\.\d{1,3}){3}$/.test(v) &&
+           v.split('.').every(function(n){ return +n <= 255; });
+  }
+  function render(){
+    var ip = currentIp();
+    var safe = escapeHtml(ip);
+    blocks.forEach(function(el){
+      var text = el.dataset.tpl.replace('{IP}', ip);
+      var html = escapeHtml(el.dataset.tpl).replace('{IP}', '<span class="ip">'+safe+'</span>');
+      // keep the button; rebuild only the text node
+      el.firstChild && el.firstChild.nodeType === 3 ? (el.firstChild.textContent='') : null;
+      var btn = el.querySelector('.copy');
+      el.innerHTML = html;
+      el.appendChild(btn);
+      el.dataset.plain = text;
+    });
+  }
+  function escapeHtml(s){
+    return s.replace(/[&<>"]/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];
+    });
+  }
+  function copyCmd(el, btn){
+    var text = el.dataset.plain || el.dataset.tpl.replace('{IP}', currentIp());
+    var done = function(){ btn.textContent='Copied'; btn.classList.add('done');
+      setTimeout(function(){ btn.textContent='Copy'; btn.classList.remove('done'); }, 1400); };
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, function(){ fallback(text, done); });
+    } else { fallback(text, done); }
+  }
+  function fallback(text, done){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); done(); }catch(e){}
+    document.body.removeChild(ta);
+  }
+  ipInput.addEventListener('input', function(){
+    var v = ipInput.value.trim();
+    if(v === ''){ ipInput.classList.remove('bad'); hint.classList.remove('bad');
+      hint.innerHTML = 'On the printer\u2019s network screen. Until you type it, the commands show <code>YOUR_IP</code>.'; }
+    else if(looksLikeIp(v)){ ipInput.classList.remove('bad'); hint.classList.remove('bad');
+      hint.textContent = 'Looks good \u2014 every command below now uses ' + v + '.'; }
+    else { ipInput.classList.add('bad'); hint.classList.add('bad');
+      hint.textContent = 'That doesn\u2019t look like an IP address (expected something like 192.168.1.50).'; }
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

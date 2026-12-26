@@ -4,6 +4,10 @@ Thanks for testing the JaCaL Klipper Suite. This page covers setting it up, whic
 
 JKS is in beta. It runs every day on two of my own printers (an AWD CoreXY with triple Z, Cartographer and an ERCF, and a Sonic Pad Ender 3 S1 Pro), but it hasn't met your printer yet. Back up your config folder before you start.
 
+## Rooting a 2025 Creality K1C?
+
+If you've got a 2025 K1C and want to help test the root guide, start here first: open [root_test_2025_k1c.html](root_test_2025_k1c.html) in your browser (type your printer's IP and it fills in every command for you), or read [ROOT_TEST_2025_K1C.md](ROOT_TEST_2025_K1C.md). It walks you through a safe first pass that works out whether your K1C can be rooted at all, before anything is changed.
+
 ## The two halves
 
 **JKS Macro** is a set of Klipper macros. It works on any Klipper printer with nothing else installed: print start and end, pause and resume, filament load and unload, parking, bed mesh, gantry leveling, nozzle and plate tracking, Happy Hare, and the calibration wizards. Every step that needs you opens a popup in Mainsail or Fluidd.
@@ -33,7 +37,7 @@ Then:
 1. Add `[include jks/jks_loader.cfg]` near the top of `printer.cfg`.
 2. Make sure `printer.cfg` has `[pause_resume]`, `[exclude_object]` and `[respond]`.
 3. Set up `[save_variables]` in `jks_user/jks_user_config.cfg` (instructions are in the file).
-4. Restart Moonraker, then Klipper. The console should say `JKS 0.6.14-macro ready`.
+4. Restart Moonraker, then Klipper. The console should say `JKS 0.6.15-macro ready`.
 5. Set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 6. Type `JKS_SETUP`. It walks you through material, nozzle, plate and park, and gives you the start G-code to paste. After that, `JKS` opens the menu.
 
