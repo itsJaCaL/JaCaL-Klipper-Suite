@@ -10,6 +10,7 @@ Not run on a real printer yet: the brim has only been tested on the PC, with rea
 - After changing a big part to ABS or ASA, the popup has a button to add an 8 mm brim.
 - The README says which features are beta and have not run on a real printer yet.
 - **JKS Deck comes with JKS now**, in `deck/`: the ready page, its source as a patch on Mainsail, and how to put it on. The root guide finds it by itself, so there is no separate file to get.
+- **JKS Orca Sync 0.3.0** is in `orca-sync/`, as a local install for OrcaSlicer: it puts your JKS results into your Orca profiles, with a preview of every change. Beta.
 
 After updating, restart Klipper, then JKS Engine.
 

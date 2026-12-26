@@ -198,6 +198,10 @@ Sliced without a brim, and the corners could lift? Type `JKS_ADD_BRIM`, pick the
 - It says no when the file has a brim already, stands on a raft, or prints one object after the other.
 - Look at the first layer in the G-code viewer before you print it.
 
+## Your results in OrcaSlicer (beta)
+
+JKS Orca Sync is an OrcaSlicer plugin that puts your calibration results into your Orca profiles, with a preview of every change. It is a local install for now: see [`orca-sync/`](orca-sync/README.md).
+
 ## Install by hand (no SSH, no updates)
 
 1. Upload the **`jks`** folder and the **`jks_user`** folder into your config folder, next to `printer.cfg`. In Mainsail: Machine → upload folder. In Fluidd: Configuration → upload.
