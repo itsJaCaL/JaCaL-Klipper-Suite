@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests jks_root.py against fake K1, K2 and Sonic Pad folders. "ssh" is a small script that runs the same commands here.
-Linux or WSL only: it needs the sh and tar a printer has."""
+Linux or WSL only: it needs the sh and tar a printer has.
+Set JKS_ASH=1 to run every sh under BusyBox ash (the pads' real shell) instead
+of the system sh; needs busybox installed (apt-get install busybox-static)."""
 import hashlib
 import io
 import json
@@ -23,6 +25,27 @@ import jks_root as jr
 
 BAD, N = [], [0]
 T = tempfile.mkdtemp()
+
+# Optional BusyBox rung (set JKS_ASH=1): run every `sh` the guide invokes under
+# the printer's real shell -- BusyBox ash -- instead of WSL's dash. A tiny `sh`
+# shim is placed first on PATH, so `['sh', WRAP]`, every `sh -c` in the fake ssh
+# and the `sh ./install_root.sh` the guide sends all resolve to BusyBox ash, the
+# same shell Creality ships on the pads. Left unset, the run uses the system sh
+# exactly as before, so default behaviour is unchanged.
+SHELL_NAME = 'system /bin/sh'
+if os.environ.get('JKS_ASH'):
+    _bb = shutil.which('busybox')
+    if not _bb:
+        sys.exit('JKS_ASH is set but busybox is not installed '
+                 '(apt-get install busybox-static).')
+    _shim = os.path.join(T, 'shbin')
+    os.makedirs(_shim)
+    _sh = os.path.join(_shim, 'sh')
+    with open(_sh, 'w') as f:
+        f.write('#!/bin/sh\nexec %s ash "$@"\n' % _bb)
+    os.chmod(_sh, 0o755)
+    os.environ['PATH'] = _shim + os.pathsep + os.environ.get('PATH', '')
+    SHELL_NAME = 'BusyBox ash (%s)' % _bb
 
 
 def ok(what, cond):
@@ -446,5 +469,5 @@ for bad in ('-oProxyCommand=x', 'a b', 'a;b'):
 
 shutil.rmtree(T, True)
 moon.shutdown()
-print('%d problem(s). %d root guide checks ran.' % (len(BAD), N[0]))
+print('%d problem(s). %d root guide checks ran (shell: %s).' % (len(BAD), N[0], SHELL_NAME))
 sys.exit(1 if BAD else 0)
