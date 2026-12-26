@@ -323,6 +323,7 @@ for what, kw, word in (('it is there but off', {'conffile': True}, 'not running'
     code, out, _ = run(answers=['n'])
     ok('no Moonraker, %s: says why and asks' % what, code == 1 and word in out and snap(root) == a)
 jr.parts.pack, jr.parts.deck_file, jr.MOON_PORT = real_pack, real_deck, 7125
+ok('the Deck that comes with JKS is found and fits', os.path.isfile(jr.parts.deck_file()) and {'index.html', 'config.json'} <= set(jr.parts.files_in(open(os.path.join(jr.parts.REPO, 'deck', 'jks-deck.zip'), 'rb').read(), '.zip')))
 ok('no word about other people\'s scripts', 'Helper' not in open(jr.__file__, encoding='utf-8').read())
 root, conf = fake('/usr/data/printer_data', port=1)
 a = snap(root)

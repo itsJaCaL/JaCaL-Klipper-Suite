@@ -9,6 +9,7 @@ Not run on a real printer yet: the brim has only been tested on the PC, with rea
 - **Add a brim to a sliced file** (`JKS_ADD_BRIM`, needs Engine): pick a file and a width from 3 to 15 mm, and JKS makes a copy with a brim around every part. For big ABS and ASA parts that were sliced without one. It stays off supports, a prime tower, purge lines and the edge of the bed, and leaves out a skirt that is in the way. The print itself stays exactly the same.
 - After changing a big part to ABS or ASA, the popup has a button to add an 8 mm brim.
 - The README says which features are beta and have not run on a real printer yet.
+- **JKS Deck comes with JKS now**, in `deck/`: the ready page, its source as a patch on Mainsail, and how to put it on. The root guide finds it by itself, so there is no separate file to get.
 
 After updating, restart Klipper, then JKS Engine.
 

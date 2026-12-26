@@ -103,8 +103,8 @@ def site_files():
 
 
 def deck_file():
-    """The JKS Deck zip, next to this folder or in it."""
-    for d in (REPO, os.path.dirname(REPO)):
+    """The JKS Deck zip: your own in this folder or next to it, or else the one that comes with JKS."""
+    for d in (REPO, os.path.dirname(REPO), os.path.join(REPO, 'deck')):
         p = os.path.join(d, 'jks-deck.zip')
         if os.path.isfile(p):
             return p

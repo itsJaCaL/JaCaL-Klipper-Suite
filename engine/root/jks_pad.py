@@ -139,8 +139,10 @@ class Deck(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        if '\0' in path:
+            return self.answer(404, b'')
         full = os.path.realpath(os.path.join(self.root, path.lstrip('/')))
-        if '\0' in path or not (full + os.sep).startswith(self.root + os.sep):
+        if not (full + os.sep).startswith(self.root + os.sep):
             return self.answer(404, b'')
         if not os.path.isfile(full):
             if '.' in os.path.basename(path):
