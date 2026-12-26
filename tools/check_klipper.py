@@ -488,7 +488,15 @@ def sliced(k, tmp, name, material):
     if r.returncode:
         return ['slicing %s: %s' % (name, r.stdout.decode()[-300:])]
     shutil.move(f, k.gcodes + '/%s.gcode' % name)
-    return ['%s: %s' % (name, b) for b in play(k, name + '.gcode', 200)[:2]]
+    bad = ['%s: %s' % (name, b) for b in play(k, name + '.gcode', 200)[:2]]
+    if name == 'cube_20mm':             # and the same file, changed to another filament
+        cfg, why = jks_engine.change_cfg('PETG', None, st, {}, st['mats']['db'], material)
+        try:
+            jks_engine.jks_convert.convert(k.gcodes + '/%s.gcode' % name, k.gcodes + '/changed.gcode', cfg)
+        except jks_engine.jks_convert.Refuse as e:
+            return bad + ['%s was not changed: %s' % (name, e)]
+        bad += ['%s for PETG: %s' % (name, b) for b in play(k, 'changed.gcode', 200)[:2]]
+    return bad
 
 
 def skipped(k, tmp):

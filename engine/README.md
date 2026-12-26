@@ -69,6 +69,9 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
   process at low priority), with supports where they are needed. If another side down
   needs less support, the popup can turn the part over. It waits for prints and tests, and is stopped when a
   print starts. A popup offers to print it. `slice_stl: 0` turns it off.
+- **Another filament.** `JKS_CHANGE_FILE` makes a copy of a sliced file for another
+  material (`jks_convert.py`, one background process at low priority). It needs about
+  2.3 times the size of the file as free disk space, and stops when a print starts.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine` and its version).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.

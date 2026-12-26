@@ -73,6 +73,9 @@ def load(extra_files=()):
     cp = configparser.RawConfigParser(strict=False, interpolation=None)
     cp.optionxform = str.lower
     cp.read_string('\n'.join(lines))
+    names = [m.group(1).lower() for m in (re.match(r'\[((?:gcode_macro|delayed_gcode) [^\]]+)\]', q) for q in lines) if m]
+    for n in sorted({n for n in names if names.count(n) > 1 and not n.startswith(('gcode_macro _jks_user', 'gcode_macro _jks_settings'))}):     # jks_user changes those on purpose
+        err('[%s] is there twice: Klipper makes one macro out of both' % n)
     return cp
 
 
@@ -495,6 +498,8 @@ def scenario_chris(macros, delayed):
     if st['stage'] != 'preflight' or not st['holding']:
         err('[Chris] mismatch did not hold the print: %s' % st)
     sim.require('action:prompt_begin Check before printing', 'mismatch popup')
+    if sim.saw('Change the file to'):
+        err('[mismatch] offers to change the file without JKS Engine')
     sim.step('JKS_PICK')
     sim.step('JKS_PICK N=2')            # "Print with the slicer settings"
     if st['stage'] != 'soak':
@@ -1211,6 +1216,76 @@ def scenario_mmu_tests(macros, delayed):
         if any(l.startswith('G1 Y') for l in sim.log) or c['running']:
             err('[MMU tests] kept drawing after a failed color change')
     sim.autotick = True
+    # swap test and tip test: T0 (gate 1) and T4 are ABS
+    fake.no_change = set()
+    fake.at(0)
+    p['print_stats']['state'], c['running'] = 'standby', False
+    t = p['gcode_macro JKS_SWAP_TEST']
+    was = fake.__call__
+
+    def timed(cmd, a):
+        p['toolhead']['estimated_print_time'] += {'MMU_UNLOAD': 20, 'MMU_CHANGE_TOOL': 40}.get(cmd, 0)
+        was(cmd, a)
+    sim.changer = timed
+
+    def swaps(cmd, most=60):
+        sim.out.clear(); sim.log.clear()
+        sim.step(cmd)
+        for _ in range(most):
+            if '_JKS_MMU_SWAP_TICK' not in sim.timers:
+                break
+            sim.fire('_JKS_MMU_SWAP_TICK')
+    sim.autotick = False
+    swaps('JKS_SWAP_TEST')
+    sim.require('ABS: 20 swaps between T0, T4|JKS_SWAP_TEST TOOLS=0,4', 'the pair')
+    sim.require('Tip test: T5 (PETG), out and in 5 times|JKS_SWAP_TEST TOOLS=5', 'the tip test')
+    swaps('JKS_SWAP_TEST TOOLS=T0,4 SWAPS=6')
+    did = [l.split()[1] for l in sim.log if l.startswith('MMU_CHANGE_TOOL')]
+    if did != ['TOOL=0', 'TOOL=4'] * 3 + ['TOOL=0'] or t['running'] or p['mmu']['filament'] != 'Unloaded':
+        err('[MMU tests] swap test did %s' % did)
+    sim.require('Swap test: 6 of 6 good', 'swap test result')
+    sim.require('About 40 seconds each, the slowest 40', 'swap time')
+    sim.require('spends about 67 minutes', 'what a print needs')
+    heat = [l for l in sim.log if l.startswith('SET_HEATER_TEMPERATURE')]
+    if not heat or 'TARGET=250' not in heat[0] or not heat[-1].endswith('TARGET=0') or v['jks_mmu_swaps'] != {'tools': [0, 4], 'good': 6, 'failed': 0, 'secs': 40.0}:
+        err('[MMU tests] swap test heat %s, saved %s' % (heat, v.get('jks_mmu_swaps')))
+    swaps('JKS_SWAP_TEST TOOLS=0')
+    sim.require('Tip test: 5 of 5 good', 'tip test')
+    if sum(l == 'MMU_UNLOAD' for l in sim.log) != 6:
+        err('[MMU tests] tip test unloads: %d' % sum(l == 'MMU_UNLOAD' for l in sim.log))
+    for cmd, want in (('TOOLS=0,2', 'same material'), ('TOOLS=3', 'T3 has no filament'), ('TOOLS=x', 'no filament with a known'), ('TOOLS=', 'no filament with a known')):
+        swaps('JKS_SWAP_TEST ' + cmd)
+        sim.require(want, cmd)
+        if sim.saw('MMU_CHANGE') or t['running']:
+            err('[MMU tests] swap test started with %s' % cmd)
+    fake.no_change = {4}
+    swaps('JKS_SWAP_TEST TOOLS=0,4')
+    sim.require('Failed at change 1', 'a failed swap')
+    sim.require('then T4 did not load after T0', 'which one')
+    if t['running'] or not [l for l in sim.log if l.startswith('SET_HEATER_TEMPERATURE')][-1].endswith('TARGET=0') or v['jks_mmu_swaps']['failed'] != 1:
+        err('[MMU tests] a failed swap: %s' % sim.log[-5:])
+    fake.no_change, fake.stuck = set(), {1}
+    fake.at(0)
+    swaps('JKS_SWAP_TEST TOOLS=0')
+    sim.require('then T0 did not come out', 'tip stuck')
+    fake.stuck = set()
+    fake.at(0)
+    swaps('JKS_SWAP_TEST TOOLS=0,4', 3)
+    sim.step('JKS_GATE_TEST ALL=1')
+    sim.require('or the swap test', 'one test at a time')
+    sim.step('JKS_SWAP_TEST STOP=1')
+    sim.require('Swap test: 2 of 2 good', 'Stop shows what it has')
+    if t['running'] or '_JKS_MMU_SWAP_TICK' in sim.timers or p['mmu']['filament'] != 'Unloaded':
+        err('[MMU tests] Stop did not stop the swap test')
+    swaps('JKS_SWAP_TEST TOOLS=0,4', 2)
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.fire('_JKS_MMU_SWAP_TICK')
+    if t['running'] or any(l.startswith(('MMU_', 'SET_HEATER')) for l in sim.log):
+        err('[MMU tests] the swap test touched a print')
+    p['print_stats']['state'] = 'standby'
+    sim.changer, sim.autotick = fake, True
+    fake.at(0)
     p['mmu'].update(gate_material=['', 'ABS', 'PLA', '', '', 'PETG'])
     go('_JKS_CAL_COLORS')
     sim.require('two gates with the same material', 'no pair')
@@ -1609,7 +1684,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.14-macro', 'version in the link')
+    sim.require('jks_version=0.6.15-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1975,6 +2050,25 @@ def scenario_stl(macros, delayed):
     sim.step('_JKS_SLICE_PRINT FILE=part_jks.gcode')
     sim.require('SDCARD_PRINT_FILE FILENAME=part_jks.gcode', 'the button prints the file')
     sim.out.clear(); sim.log.clear()
+    for hw in ('ABS', ''):          # the wrong filament is loaded: JKS Engine can change the file
+        sim.step('_JKS_ENGINE_HELLO VERSION=0.6.11 FEATURES=slicer,slice_stl%s' % (',change_file' if hw else ''))
+        sim.p['save_variables']['variables']['jks_material'] = 'ABS'
+        sim.p['print_stats'].update(state='printing', filename='my part.gcode')
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4')
+        if sim.saw('Change the file to ABS|_JKS_PS_CHANGE MATERIAL=ABS') != bool(hw):
+            err('[stl] the button to change the file: %s' % sim.out)
+        if hw:
+            sim.out.clear(); sim.log.clear()
+            sim.step('_JKS_PS_CHANGE MATERIAL=ABS')
+            text = str(sim.log) + str(sim.out)
+            for want in ('JKS_CANCEL_PRINT', "'file': 'my part.gcode'", "'material': 'ABS'", 'change_file'):
+                if want not in text:
+                    err('[stl] change the file: no %s in %s' % (want, text[-900:]))
+        else:
+            sim.step('JKS_CANCEL_PRINT')
+        sim.p['print_stats'].update(state='standby', filename='')
+    sim.step('_JKS_ENGINE_HELLO VERSION=0.6.5 FEATURES=slicer,slice_stl')
     sim.step('_JKS_SLICE_LOOK FILE=part_jks.gcode')
     sim.require('part_jks.gcode is in your G-code files', 'says where the file is')
     if sim.saw('SDCARD_PRINT_FILE') or not sim.saw('prompt_end'):

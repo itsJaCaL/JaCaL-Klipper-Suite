@@ -1726,6 +1726,129 @@ for root, path in (('gcodes', '.x/y.gcode'), ('gcodes', '._cube.stl'), ('logs', 
 check(not slice_run(cube_stl(15), off=True)[3], 'slice_stl: 0 is off')
 check('off' in slice_run(cube_stl(15), off=True, notify=None)[0][0], 'off: the button says so')
 check(('gcodes', E.slice_name('JKS_tests/cube_20mm.stl')) in slice_run(cube_stl(15), notify=None, file='JKS_tests/cube_20mm.stl')[2], 'the ready-made ones, when asked for')
+# ---- a sliced file changed to another filament, with real downloads and uploads
+import http.server                                      # noqa: E402
+import check_convert                                    # noqa: E402
+
+
+def change_run(args, files, local=False, free=9e9, mmu=None, saved=None, during=None, cfg=None):
+    """JKS_CHANGE_FILE all the way. files: {name: text}. Returns (said, sent, uploaded, what is left on the disk)."""
+    import tempfile as T
+    import threading as Th
+    disk, up = T.mkdtemp(), {}
+    for n, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(disk, n)) or disk, exist_ok=True)
+        with open(os.path.join(disk, n), 'w', encoding='utf-8', newline='') as f:
+            f.write(text)
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            data = open(os.path.join(disk, E.urllib.parse.unquote(self.path[len('/server/files/gcodes/'):])), 'rb').read()
+            up['copied'] = True
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            m = re.match(rb'--(\S+)\r\n.*?name="root"\r\n\r\ngcodes\r\n--\1\r\n.*?filename="([^"]+)"\r\n.*?\r\n\r\n(.*)\r\n--\1--\r\n$', body, re.S)
+            up[m.group(2).decode()] = m.group(3).decode('utf-8')
+            self.send_response(201)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Web)
+    Th.Thread(target=web.serve_forever, daemon=True).start()
+
+    async def go():
+        s = E.PrinterSession('t', '127.0.0.1', web.server_address[1])
+        s.has_hello, s.state, s.data_dir = True, 'ready', T.mkdtemp()
+        said, sent = [], []
+        st = dict(TH, print_stats={'state': 'standby'}, configfile={'settings': dict(dict(CFG1, heater_bed={'max_temp': 110}), **(cfg or {}))},
+                  save_variables={'variables': dict(SV, **(saved or {}))}, **{'gcode_macro _JKS_MATERIALS': {'db': DB}})
+        if mmu:
+            st['mmu'] = mmu
+
+        async def call(method, params=None, timeout=30):
+            if method == 'printer.objects.list':
+                return {'objects': ['gcode_macro _JKS_MATERIALS', 'save_variables', 'toolhead', 'print_stats'] + ['mmu'] * bool(mmu)}
+            if method == 'server.files.list':
+                return [{'path': n, 'modified': i, 'size': len(t.encode())} for i, (n, t) in enumerate(files.items())]
+            if method == 'server.files.roots':
+                return [{'name': 'config', 'path': disk}, {'name': 'gcodes', 'path': disk if local else '/somewhere/else'}]
+            if method == 'server.files.get_directory':
+                return {'files': [], 'disk_usage': {'free': free}}
+            if method == 'server.files.metadata':
+                return {'filament_type': 'PLA'}
+            return {'status': st}
+
+        async def say(m):
+            said.append(m)
+            if during and m.startswith('changing') and not during.get('was'):
+                during['was'] = True
+                during['do'](s, asyncio.get_event_loop())
+
+        async def gcode(m, timeout=60):
+            sent.append(m)
+            return True
+        s.call, s.say, s.gcode = call, say, gcode
+        E.SLICE_WAIT = 0.05
+        await s.do_remote({'action': 'change_file', 'args': args})
+        if s.change_task:
+            await asyncio.wait_for(s.change_task, 30)
+        left = os.path.join(s.data_dir, 'slicer')
+        return said, sent, up, os.listdir(left) if os.path.isdir(left) else []
+    try:
+        return asyncio.run(go())
+    finally:
+        web.shutdown()
+        web.server_close()
+
+
+PLA = check_convert.made(size=60)
+odd = 'my dir/Lid $9.98, 50% "x" \u00e9.gcode' if os.name != 'nt' else 'my dir/Lid $9.98, 50% \u00e9.gcode'
+said, sent, up, left = change_run({}, {'old.gcode': PLA, odd: PLA, 'JKS_tests/pa.gcode': PLA, 'a.stl': 'x'})
+check(len(sent) == 1 and sent[0].count('JKS_CHANGE_FILE FILE=') == 2 and 'Lid 9.98' in sent[0].replace('$', '') and 'JKS_tests' not in sent[0] and 'pa.gcode' not in sent[0], 'which file: %r' % sent)
+code = re.search(r'FILE=(\w{8})"', sent[0]).group(1)
+check(all(q.count('"') % 2 == 0 for q in sent[0].split('\n')), 'the buttons are whole: %r' % sent)
+said, sent, up, left = change_run({'file': code}, {'old.gcode': PLA, odd: PLA}, saved={'jks_material': 'PETG'})
+check('PETG, that is loaded" CMD="JKS_CHANGE_FILE FILE=%s MATERIAL=PETG" STYLE=primary' % code in sent[0] and 'MATERIAL=PLA' not in sent[0], 'which filament: %r' % sent)
+for local in (False, True):
+    said, sent, up, left = change_run({'file': code, 'material': 'PETG'}, {'old.gcode': PLA, odd: PLA}, local=local)
+    name = E.change_name(odd, 'PETG')
+    check(name in up and re.match(r'[\w.-]+$', name) and left == [] and bool(up.get('copied')) != local, 'changed and uploaded, local %s: %r %r %r' % (local, list(up), said, left))
+    check('FILAMENT_TYPE=PETG' in up.get(name, '') and sent and '_JKS_SLICE_PRINT FILE=' + name in sent[-1] and 'About ' in sent[-1], 'the popup: %r' % sent)
+gates = {'gate_status': [1, 0, 2], 'gate_material': ['PETG', 'ABS', 'PLA'], 'gate_filament_name': ['Blue "x"', '', ''], 'ttg_map': [0, 1, 2], 'tool': -1}
+said, sent, up, left = change_run({'file': 'old.gcode'}, {'old.gcode': PLA}, mmu=gates)
+check(sent[0].count('MATERIAL=') == 1 and 'MATERIAL=PETG TOOL=0' in sent[0], 'the gates that hold something else: %r' % sent)
+said, sent, up, left = change_run({'file': 'old.gcode', 'material': 'PETG', 'tool': '0'}, {'old.gcode': PLA}, mmu=gates)
+check('old_for_PETG.gcode' in up and 'on T0' in sent[-1], 'with a tool: %r %r' % (sent, said))
+for args, files, kw, want in (({'file': 'gone.gcode'}, {'a.gcode': PLA}, {}, 'not in the G-code files'), ({}, {}, {}, 'no G-code files yet'), ({'stop': '1'}, {}, {}, 'no file is being changed'),
+                              ({'file': 'a.gcode', 'material': 'PETG'}, {'a.gcode': PLA}, {'free': 1e7}, 'not enough room'), ({'file': 'a.gcode', 'material': 'WOOD'}, {'a.gcode': PLA}, {}, 'no settings for WOOD'),
+                              ({'file': 'a.gcode', 'material': 'PETG'}, {'a.gcode': PLA}, {'cfg': {'heater_bed': {'max_temp': 60}}}, 'bed at'),
+                              ({'file': 'a.gcode', 'material': 'PLA'}, {'a.gcode': PLA}, {}, 'sliced for PLA already')):
+    said, sent, up, left = change_run(args, files, **kw)
+    check(want in ' '.join(said + sent) and not up.get('a_for_PETG.gcode') and left == [], 'says why, %s: %r %r' % (want, said, sent))
+
+
+def print_starts(s, loop):
+    s.print_state = 'printing'
+    loop.call_later(1.5, lambda: setattr(s, 'print_state', 'standby'))
+
+
+said, sent, up, left = change_run({'file': 'a.gcode', 'material': 'PETG'}, {'a.gcode': PLA}, during={'do': print_starts})
+check(sum(q.startswith('changing') for q in said) == 2 and 'a_for_PETG.gcode' in up and left == [], 'a print comes first, then again: %r' % said)
+said, sent, up, left = change_run({'file': 'a.gcode', 'material': 'PETG'}, {'a.gcode': PLA * 60}, during={'do': lambda s, loop: setattr(s, 'change_stop', True)})
+check(any('stopped' in q for q in said) and not up.get('a_for_PETG.gcode') and left == [] or 'a_for_PETG.gcode' in up, 'STOP=1: %r' % said)
+c = E.change_cfg('PETG', None, dict(TH, configfile={'settings': CFG1}), {'jks_cal_pla_max_flow': 24, 'jks_cal_petg_pa': 0.05, 'jks_cal_petg_flow': 0.95}, DB, 'PLA')[0]
+check(c['guess'] == 1 and abs(c['max_flow'] - 24 * DB['PETG'].get('flow', 10) / DB['PLA'].get('flow', 10)) < 0.01 and c['pa'] == 0.05 and c['flow'] == 0.95, 'numbers for the new filament: %r' % c)
+c = E.change_cfg('PETG', None, dict(TH, configfile={'settings': CFG1}), {'jks_cal_petg_max_flow': 9}, DB, 'PLA')[0]
+check(c['max_flow'] == 9 and 'guess' not in c, 'a tested flow is used as it is: %r' % c)
+check(len({E.change_name(q, 'ABS') for q in ('a b.gcode', 'a_b.gcode', 'x/a_b.gcode', 'a-b.gcode')}) == 4, 'no two files share a name')
+
 r = slice_run(cube_stl(15), notify=None)
 check(('gcodes', E.slice_name('new.STL')) in r[2], 'JKS_SLICE takes the newest STL: %r' % list(r[2]))
 check('404' in slice_run(b'', status=404)[0][-1], 'cannot read the file: says so')

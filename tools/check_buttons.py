@@ -24,7 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_jks as K                                   # noqa: E402
 
-START = ('JKS', 'JKS_CALIBRATE', 'JKS_DRY', 'JKS_FIND_SIZE', 'JKS_SPEED_TEST', 'JKS_LOAD', 'JKS_UNLOAD', 'JKS_SLICE', 'JKS_SETUP',
+START = ('JKS', 'JKS_CALIBRATE', 'JKS_DRY', 'JKS_FIND_SIZE', 'JKS_SPEED_TEST', 'JKS_LOAD', 'JKS_UNLOAD', 'JKS_SLICE', 'JKS_CHANGE_FILE', 'JKS_SETUP',
          'JKS_HELP', 'JKS_COLD_PULL', '_JKS_CAL_MORE_MACHINE', 'JKS_SPEED', 'JKS_PICK', 'JKS_PAUSE', 'JKS_RESUME', '_JKS_STATUS')
 MOVES = re.compile(r'(G28|PROBE|BED_MESH_CALIBRATE|SHAPER_CALIBRATE|CARTOGRAPHER_\w+|PID_CALIBRATE|QUAD_GANTRY_LEVEL|Z_TILT_ADJUST|STEPPER_BUZZ)\b')
 MINE = ('test', 'vals', 'geo', 'temp', 'material', 'x0', 'y0', 'h', 'w', 'steps')      # what a running test draws from
@@ -146,7 +146,7 @@ def walk(seed):
     with contextlib.redirect_stdout(io.StringIO()):
         do('_JKS_DETECT')
         if r.random() < 0.5:
-            do('_JKS_ENGINE_HELLO VERSION=0.6.10 FEATURES=slicer,slice_stl,speed_curve,spool,flow_guard')
+            do('_JKS_ENGINE_HELLO VERSION=0.6.11 FEATURES=slicer,slice_stl,change_file,speed_curve,spool,flow_guard')
         for _ in range(45):
             at = max([i for i, q in enumerate(sim.log) if q.startswith('_JKS_PROMPT_OPEN')] or [0])
             buttons = re.findall(r'^_JKS_PROMPT_BUTTON .*CMD="([^"]*)"', '\n'.join(sim.log[at:]), re.M)
@@ -324,7 +324,7 @@ def job(seed):
     with contextlib.redirect_stdout(io.StringIO()):
         do('_JKS_DETECT')
         if r.random() < 0.4:
-            do('_JKS_ENGINE_HELLO VERSION=0.6.10 FEATURES=slicer,slice_stl,speed_curve,flow_guard')
+            do('_JKS_ENGINE_HELLO VERSION=0.6.11 FEATURES=slicer,slice_stl,change_file,speed_curve,flow_guard')
         for turn in range(2):
             lines, taps, z, ready = file_lines(r, p), [], 0.0, False
             sim.sd_next, sim.sd_loops, stuck = 0, [], 0

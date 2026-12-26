@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.6.14 and JKS Engine 0.6.10, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.6.15 and JKS Engine 0.6.11, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 ## What it does
 
@@ -66,6 +66,14 @@ Want JKS Engine too? Run `~/JaCaL-Klipper-Suite/engine/install.sh` as well. It u
 ## Rooted Creality printers and pads (K1, K2, Nebula Pad, Sonic Pad)
 
 **Early test version: it has only run on fake printer folders, not on a real printer or pad yet.** Keep a way back to stock firmware.
+
+**Can your device be rooted?** There are three kinds, and only the first is one JKS can do for you:
+
+1. **Root switch on the screen** - K1 / K1C / K1 Max / K1 SE, the K2 family, the Ender-3 V3 family, the Nebula Pad, and the Sonic Pad on 2024-and-earlier firmware. If the screen has a **Root account** menu, you are here: turn it on and run the guide below. This is the supported way.
+2. **No root menu, but the chip is still open** - the 2025 K1C and newer K1-series, where Creality took the menu away. People get in with a community *software* exploit, not a cable. It is a bug, it is **not part of JKS**, and a Creality update can close it again. At your own risk: <https://gist.github.com/C0DEbrained/c6f508109e34f43a39f4c22e901408dd>
+3. **Secure boot locked** - X2600E boards (the 2025 K1C chip). The chip checks a signature before it runs anything, so USB boot mode and the board buttons do not help: it answers the PC but refuses unsigned code, for good. There is no software way in. Stop here.
+
+Not sure? Run `python tools/jks_root.py YOUR_IP --check` - it tells you which case you are in before anything is touched. Cases 2 and 3 are community reports, not checked by us.
 
 **Not rooted yet, or want help with it?** On your PC (Python 3 and ssh, both are on Windows 11 or a click away), in the JKS folder:
 
@@ -156,6 +164,17 @@ Put an STL or 3MF in the G-code or config folder, or type `JKS_SLICE` and pick o
 - **Look at it first** closes the popup so you can open the file in the G-code viewer. Do that for the first few prints. Then start it from the file list, or type `JKS_SLICE` again. For anything that matters, use a real slicer.
 - `slice_stl: 0` under `[engine]` in `jks_engine.cfg` switches it off.
 
+## Print a sliced file in another filament
+
+Sliced for PLA, but you want it in ABS, PETG or TPU, and slicing again is not an option? Type `JKS_CHANGE_FILE` and pick the file and the filament (needs JKS Engine). When the wrong filament is loaded at print start, the popup also has a button for it.
+
+- JKS makes a second file. The first one stays as it is.
+- It changes the nozzle, bed and chamber temperature, the fan, the speeds and the pressure advance. It reads what each line is (outer wall, bridge, infill), so each gets its own limit, and nothing goes faster than your Max flow result for that filament. Short layers are slowed down.
+- With a Size test result for the new filament, the part is drawn that much bigger, so it ends up the right size.
+- **What it can't change:** supports, brim, layer height and infill. A big ABS part without a brim lifts at the corners, and the popup says so.
+- One filament per file. It takes files from OrcaSlicer, Bambu Studio, PrusaSlicer, Creality Print and Cura.
+- Slicing it again is always better. Look at the changed file in the G-code viewer, and stay with the first layers.
+
 ## Install by hand (no SSH, no updates)
 
 1. Upload the **`jks`** folder and the **`jks_user`** folder into your config folder, next to `printer.cfg`. In Mainsail: Machine → upload folder. In Fluidd: Configuration → upload.
@@ -171,7 +190,7 @@ Put an STL or 3MF in the G-code or config folder, or type `JKS_SLICE` and pick o
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.6.14-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.6.15-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -257,6 +276,8 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |
 | `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
 | `JKS_FIRST_CHECK` | A new printer or new wiring: checks every part one at a time before the first home. It remembers what was good (`NEW=1` starts over) |
+| `JKS_CHANGE_FILE` | Makes a copy of a sliced file for another filament (`FILE=part.gcode MATERIAL=ABS`, `TOOL=2` with a filament changer) |
+| `JKS_SWAP_TEST` | Happy Hare: many filament changes without a print, counts failures and seconds (`TOOLS=0,4 SWAPS=20`). One tool is the tip test |
 | `JKS_GATE_TEST` | Happy Hare: shows how often each gate failed or slipped so far, then loads and unloads the gates you pick and names the bad ones (`GATE=2`, `ALL=1`, `ROUNDS=3`, `STOP=1`) |
 | `_JKS_CAL_COLORS` | Happy Hare: how much to flush from a dark color to a light one and back |
 | `_JKS_CAL_TEMP` / `_JKS_CAL_PA` / `_JKS_CAL_FLOW` / `_JKS_CAL_RETRACT` / `_JKS_CAL_MAX_FLOW` | Material tests. Finer passes: `_JKS_CAL_PA GO=1 START=0.02 STEP=0.002`, `_JKS_CAL_FLOW GO=1 CENTER=0.95 STEP=0.02` |
@@ -305,7 +326,7 @@ python tools/check_jks.py
 python tools/check_engine.py
 ```
 
-`check_engine.py` tests Engine. `check_buttons.py` presses random JKS buttons on made-up printers and looks for anything that fails, moves during a print or heats too far, and then plays whole print files with pauses, runouts and cancels in them. `check_chaos.py` runs Engine against a Moonraker that drops out, goes silent and fills its disk. `check_slicer.py` (the little slicer), `check_mainsail.py`, `check_fluidd.py`, and on Linux `check_rootguide.py`, `check_root.sh` and `check_pad.py` (the real Moonraker, downloaded the first time) do the same for the other parts. `check_make_cfg.py /path/to/klipper` puts every sample config of Klipper through the printer.cfg maker. Two more for Linux: `check_install.py` cuts the installers off after every command and fills the disk, and `check_klipper.py /path/to/klipper` runs the macros, the test prints and sliced files inside the real Klipper code, without a printer (it needs a Klipper folder, gcc and Klipper's Python packages).
+`check_engine.py` tests Engine. `check_convert.py` changes files to another filament and compares them with the first ones, move by move (add your own G-code files to its command). `check_buttons.py` presses random JKS buttons on made-up printers and looks for anything that fails, moves during a print or heats too far, and then plays whole print files with pauses, runouts and cancels in them. `check_chaos.py` runs Engine against a Moonraker that drops out, goes silent and fills its disk. `check_slicer.py` (the little slicer), `check_mainsail.py`, `check_fluidd.py`, and on Linux `check_rootguide.py`, `check_root.sh` and `check_pad.py` (the real Moonraker, downloaded the first time) do the same for the other parts. `check_make_cfg.py /path/to/klipper` puts every sample config of Klipper through the printer.cfg maker. Two more for Linux: `check_install.py` cuts the installers off after every command and fills the disk, and `check_klipper.py /path/to/klipper` runs the macros, the test prints and sliced files inside the real Klipper code, without a printer (it needs a Klipper folder, gcc and Klipper's Python packages).
 
 ## Calibration notes
 
@@ -323,6 +344,8 @@ python tools/check_engine.py
 - Machine results (PID, mesh, Z offset, twist, input shaper, skew) are written to printer.cfg with `SAVE_CONFIG`, which restarts Klipper. The extruder test can't be saved that way - JKS tells you the `rotation_distance` to put in printer.cfg.
 
 ## Credits
+
+JKS runs on [Klipper](https://github.com/Klipper3d/klipper), and Engine talks to the printer through [Moonraker](https://github.com/Arksine/moonraker). Filament changers are driven by [Happy Hare](https://github.com/moggieuk/Happy-Hare). JKS is not part of any of them.
 
 - The **corner speed** test uses the method of the cornering test in [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer): one spiral wall with pointed teeth, and a corner speed that rises with height. JKS draws its own shape.
 - The **pressure advance** test is an arrow pattern with the values printed on it, an idea from [Andrew Ellis' pressure advance pattern](https://ellis3dp.com/Pressure_Linear_Advance_Tool/). JKS draws its own.

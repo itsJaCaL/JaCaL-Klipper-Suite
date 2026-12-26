@@ -28,6 +28,7 @@ import os
 import random
 import math
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -37,11 +38,12 @@ import urllib.parse
 import urllib.request
 import zlib
 
+import jks_convert
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.10'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.6.11'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl', 'change_file']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -808,6 +810,61 @@ def slice_sets(cfg, numbers):
     if numbers.get('supports') == 'off':
         out['supports'] = False
     return out
+
+
+def change_name(path, material):
+    """part_PLA_2h.gcode -> part_PLA_2h_for_ABS.gcode, safe to put in a command. Another file never gets the same name."""
+    name = os.path.splitext(path)[0]
+    out = re.sub(r'[^A-Za-z0-9.-]+', '_', os.path.basename(name)).strip('_.-')[:60] or 'part'
+    if out != name:
+        out += '_%08x' % (zlib.crc32(path.encode('utf-8', 'surrogatepass')) & 0xffffffff)
+    return '%s_for_%s.gcode' % (out, material)
+
+
+def change_ways(st, saved, db, was=''):
+    """[(button, material, tool)]: what a file can be changed to. With a filament changer: the gates that hold something."""
+    mmu, old = st.get('mmu') or {}, re.split('[-,+ ]', was.upper())[0]
+    if mmu.get('gate_status') is not None:
+        out, gates, names = [], mmu.get('gate_material') or [], mmu.get('gate_filament_name') or []
+        for t, g in enumerate(mmu.get('ttg_map') or []):
+            m = str(gates[g] or '').upper().replace(' ', '-') if g < len(gates) else ''
+            if g < len(mmu['gate_status']) and mmu['gate_status'][g] != 0 and re.match(r'[A-Z0-9+-]+$', m) and (m in db or m.split('-')[0] in db) and m.split('-')[0] != old:
+                out.append(('T%d: %s%s' % (t, m, ' (%s)' % str(names[g])[:40] if g < len(names) and names[g] else ''), m, t))
+        return out
+    loaded = str(saved.get('jks_material') or '').upper()
+    some = [m for m in [loaded, 'PLA', 'PETG', 'ABS', 'ASA', 'TPU'] if m in db and m.split('-')[0] != old]
+    return [('%s%s' % (m, ', that is loaded' if m == loaded else ''), m, None) for m in dict.fromkeys(some)]
+
+
+def change_cfg(material, tool, st, saved, db, was=''):
+    """The numbers of the new material, for jks_convert: (settings, '') or (None, what is missing)."""
+    cfg, missing = slice_cfg('part_T%d.stl' % tool if tool is not None else 'part.stl', st['configfile']['settings'], saved, st, db, material)
+    if not cfg:
+        return None, missing
+    s = st['configfile']['settings']
+
+    def cal(m, key):
+        v = saved.get('jks_cal_%s_%s' % (m.lower().replace('-', '_'), key))
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+    def usual(m):
+        q = db.get(m) or db.get(m.split('-')[0]) or {}
+        return between(q.get('flow'), 1, 100, 10.0)
+    was, m = was.upper().replace(' ', '-'), cfg['material']
+    if not cal(m, 'max_flow'):
+        # not tested: what this hotend did with the other material says more than a table
+        cfg['max_flow'] = cal(was, 'max_flow') * usual(m) / usual(was) if was and cal(was, 'max_flow') else usual(m) * 0.8
+        cfg['guess'] = 1
+    cfg['nozzle_max'] = float((s.get('extruder') or {}).get('max_temp') or 999) - 5
+    cfg['bed_max'] = float((s.get('heater_bed') or {}).get('max_temp') or 999) - 5
+    if cfg['bed_temp'] > cfg['bed_max']:
+        return None, '%s needs the bed at %dC, and this one stops at %d' % (m, cfg['bed_temp'], cfg['bed_max'] + 5)
+    for k in ('pa', 'flow'):
+        if cal(m, k) is not None:
+            cfg[k] = cal(m, k)
+    keep = ('material', 'tool', 'nozzle_temp', 'bed_temp', 'chamber', 'fan_min', 'fan_max', 'max_flow', 'retract', 'shrink', 'bridge_speed', 'min_layer_time',
+            'bed', 'nozzle_max', 'bed_max', 'pa', 'flow', 'guess')
+    return {k: cfg[k] for k in keep if cfg.get(k) is not None}, ''
 
 
 def slice_name(path, root='gcodes'):
@@ -1621,6 +1678,7 @@ class PrinterSession:
         self.http = 'http://%s:%d' % (host, self.port)
         self.features = list(FEATURES)
         self.slicing, self.slice_todo, self.slice_task = True, [], None
+        self.change_todo, self.change_task, self.change_stop = [], None, False       # files to change to another material
         self.slice_opts = {}           # sliced file name -> the numbers picked for it under Settings
         self.slice_base = {}           # sliced file name -> (nozzle, the numbers saved for every STL)
         self.slice_after = False       # it waited for a print
@@ -2090,6 +2148,236 @@ class PrinterSession:
             elif done:
                 self.slice_renew(root, path, side, material)
         self.slice_after = False
+
+    # ---- a sliced file, changed to another material
+    async def change_files(self):
+        """{short code: file} for every G-code file, newest first. The code fits in a button, whatever the name."""
+        got = await self.call('server.files.list', {'root': 'gcodes'})
+        files = [f for f in got if isinstance(f, dict) and re.search(r'\.(gcode|gco|g)$', str(f.get('path')), re.I)]
+        files.sort(key=lambda f: -(f.get('modified') or 0))
+        return {'%08x' % (zlib.crc32(f['path'].encode('utf-8', 'surrogatepass')) & 0xffffffff): f for f in files}
+
+    async def change_state(self):
+        """What JKS knows about the materials: (state, saved values, material profiles)."""
+        objs = {o.lower(): o for o in (await self.call('printer.objects.list'))['objects']}
+        mats = [objs[o] for o in ('gcode_macro _jks_materials', 'gcode_macro _jks_user_materials') if o in objs]
+        want = {'configfile': ['settings'], 'toolhead': ['axis_minimum', 'axis_maximum', 'max_accel']}
+        want.update({m: ['db'] for m in mats})
+        want.update({o: None for o in ('save_variables', 'mmu', 'print_stats') if o in objs})
+        st = await self.query(want)
+        db = {}
+        for m in mats:
+            db.update((st.get(m) or {}).get('db') or {})
+        return st, (st.get('save_variables') or {}).get('variables') or {}, db
+
+    async def change_ask(self, args):
+        """JKS_CHANGE_FILE: which file, then which material, then off it goes."""
+        if args.get('stop'):
+            self.change_stop = bool(self.change_todo)
+            if not self.change_todo:
+                await self.say('no file is being changed.')
+            return
+        files, name = await self.change_files(), str(args.get('file') or '')
+        code = name if name in files else next((c for c, f in files.items() if f['path'] == name), '')
+        if name and not code:
+            await self.say('%s is not in the G-code files.' % clean(name))
+            return
+        if not code:
+            show = [(c, f['path']) for c, f in files.items() if not f['path'].startswith('JKS_tests/')][:10]
+            if not show:
+                await self.say('there are no G-code files yet.')
+                return
+            await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="Change which file?"',
+                                        '_JKS_PROMPT_TEXT MSG="For a file that was sliced for another filament than you want to print. JKS makes a second file, and the first one stays as it is."']
+                                       + ['_JKS_PROMPT_BUTTON LABEL="%s" CMD="JKS_CHANGE_FILE FILE=%s"' % (clean(os.path.basename(p))[:70], c) for c, p in show]
+                                       + ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
+            return
+        path = files[code]['path']
+        if not args.get('material'):
+            st, saved, db = await self.change_state()
+            try:
+                was = ', '.join(used_materials(await self.call('server.files.metadata', {'filename': path})))
+            except Exception:                       # no metadata: the file itself says it later
+                was = ''
+            ways = change_ways(st, saved, db, was)
+            lines = ['_JKS_PROMPT_OPEN TITLE="Change it to which filament?"',
+                     '_JKS_PROMPT_TEXT MSG="%s%s"' % (clean(os.path.basename(path)), ' was sliced for %s.' % clean(was) if was else '')]
+            lines += ['_JKS_PROMPT_BUTTON LABEL="%s" CMD="JKS_CHANGE_FILE FILE=%s MATERIAL=%s%s"%s' % (clean(label), code, m, '' if t is None else ' TOOL=%d' % t, ' STYLE=primary' * (n == 0))
+                      for n, (label, m, t) in enumerate(ways)]
+            if not ways:
+                lines.append('_JKS_PROMPT_TEXT MSG="No gate has filament with a known material. Set that in Happy Hare first."')
+            lines += ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+            await self.gcode('\n'.join(lines))
+            return
+        tool = str(args.get('tool', ''))
+        job = (path, str(args['material']).upper().replace(' ', '-'), int(tool) if tool.isdigit() else None)
+        if job not in self.change_todo:
+            self.change_todo.append(job)
+        if not self.change_task or self.change_task.done():
+            self.change_task = asyncio.ensure_future(self.change_loop())
+
+    async def change_loop(self):
+        waited = False
+        while self.change_todo:
+            if self.change_stop:
+                self.change_stop, self.change_todo = False, []
+                await self.say('stopped. No file was changed.')
+                return
+            if self.state != 'ready' or self.busy() or self.slice_todo:
+                waited += 1
+                if waited == 4:
+                    await self.say('%s gets changed when the printer is done with what it does now.' % clean(os.path.basename(self.change_todo[0][0])))
+                await asyncio.sleep(SLICE_WAIT)
+                continue
+            job = self.change_todo[0]
+            name = clean(os.path.basename(job[0]))
+            try:
+                done = await self.change_one(*job)
+            except asyncio.CancelledError:
+                raise
+            except (jks_convert.Refuse, jks_slicer.Refuse) as e:
+                done = True
+                await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="%s was not changed"' % name, '_JKS_PROMPT_TEXT MSG="%s."' % clean(str(e)).rstrip('.'),
+                                            '_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
+            except Exception as e:
+                log(self.name, 'changing %s: %r' % (job[0], e))
+                done = True
+                full = getattr(e, 'errno', 0) == errno.ENOSPC or 'No space left' in str(e)
+                await self.say('%s was not changed: %s.' % (name, 'the disk is full. Delete some files first' if full else 'Engine hit a problem (%s)' % clean(str(e) or type(e).__name__)))
+            if done and job in self.change_todo:
+                self.change_todo.remove(job)
+        self.change_stop = False
+
+    async def change_one(self, path, material, tool):
+        """True when it is dealt with, False to do it again later because a print started."""
+        loop = asyncio.get_event_loop()
+        st, saved, db = await self.change_state()
+        meta = {}
+        try:
+            meta = await self.call('server.files.metadata', {'filename': path})
+        except Exception:
+            pass
+        cfg, missing = change_cfg(material, tool, st, saved, db, (used_materials(meta) or [''])[0])
+        if not cfg:
+            raise jks_convert.Refuse(missing)
+        target = change_name(path, cfg['material'])
+        size = next((f.get('size') or 0 for f in (await self.change_files()).values() if f['path'] == path), 0)
+        folder = os.path.join(self.data_dir, 'slicer')
+        os.makedirs(folder, exist_ok=True)
+        base = os.path.join(folder, re.sub(r'[^\w.-]', '_', self.name) + '_change')
+        copy, out, proc = base + '_in.gcode', base + '_out.gcode', None
+        # on the printer itself the file can be read where it is, without a copy
+        source = copy
+        for r in await self.call('server.files.roots') or []:
+            here = os.path.join(str(r.get('path') or ''), path)
+            if r.get('name') == 'gcodes' and os.path.isfile(here) and os.path.getsize(here) == size:
+                source = here
+        room = ((await self.call('server.files.get_directory', {'path': 'gcodes'})).get('disk_usage') or {}).get('free')
+        need = size * 2.3 + 60e6            # the new one, and Moonraker's own copy while it comes in
+        if room is not None and room < need or shutil.disk_usage(folder).free < size * (1.3 if source != copy else 2.3) + 30e6:
+            raise jks_convert.Refuse('there is not enough room. It needs about %d MB free' % (need / 1e6))
+        try:
+            await self.say('changing %s to %s%s...' % (clean(os.path.basename(path)), cfg['material'], ', this can take a few minutes' if size > 3e7 else ''))
+            if source == copy:
+                await loop.run_in_executor(None, self._http_file, '/server/files/gcodes/' + urllib.parse.quote(path), copy)
+            proc = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(jks_convert.__file__), source, out, json.dumps(cfg),
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=1 << 20)
+            got = {'pct': 0, 'rest': b''}
+
+            async def listen():
+                async for line in proc.stdout:
+                    m = re.match(rb'(\d{1,3})%\s*$', line)
+                    if m:
+                        got['pct'] = int(m.group(1))
+                    else:
+                        got['rest'] += line
+                return await proc.stderr.read()
+            wait, t0, told = asyncio.ensure_future(listen()), time.time(), 0
+            while not wait.done():
+                await asyncio.wait([wait], timeout=1)
+                if wait.done():
+                    break
+                if self.busy() or self.state != 'ready':
+                    return False                    # the printer comes first
+                if self.change_stop:
+                    self.change_stop = False
+                    await self.say('stopped. %s was not changed.' % clean(os.path.basename(path)))
+                    return True
+                if time.time() - t0 > SLICE_MAX:
+                    raise jks_convert.Refuse('it took longer than %d minutes' % (SLICE_MAX // 60))
+                if time.time() - t0 > 15 and got['pct'] // 25 > told:
+                    told = got['pct'] // 25
+                    await self.say('%d%% of %s changed.' % (got['pct'], clean(os.path.basename(path))))
+            err = wait.result()
+            await proc.wait()
+            try:
+                info = json.loads(got['rest'].decode('utf-8'))
+            except ValueError:
+                raise RuntimeError((err.decode('utf-8', 'replace').strip().splitlines() or ['no answer'])[-1])
+            if 'refused' in info:
+                raise jks_convert.Refuse(info['refused'])
+            if self.busy():
+                return False
+            await loop.run_in_executor(None, self._http_send, target, out)
+        finally:
+            if proc and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+            for p in (copy, out):
+                if os.path.exists(p):
+                    os.remove(p)
+        await self.change_done(path, target, cfg, info)
+        return True
+
+    async def change_done(self, path, target, cfg, info):
+        def spell(s):
+            h, m = divmod(int(s) // 60 + 1, 60)
+            return '%d h %d min' % (h, m) if h else '%d min' % m
+        lines = ['_JKS_PROMPT_OPEN TITLE="Now it is for %s"' % cfg['material'],
+                 '_JKS_PROMPT_TEXT MSG="%s: %s%s, nozzle %sC, bed %sC%s. About %s, it was %s."' % (
+                     clean(os.path.basename(path)), cfg['material'], ' on T%d' % cfg['tool'] if cfg.get('tool') is not None else '', cfg['nozzle_temp'], cfg['bed_temp'],
+                     ', chamber %sC' % cfg['chamber'] if cfg.get('chamber') else '', spell(info['seconds']), spell(info['was']))]
+        if info.get('grown'):
+            lines.append('_JKS_PROMPT_TEXT MSG="It is drawn %s%% %s, because of how much your %s shrinks."' % (abs(info['grown']), 'bigger' if info['grown'] > 0 else 'smaller', cfg['material']))
+        lines += ['_JKS_PROMPT_TEXT MSG="Note: %s."' % clean(w) for w in info['warn']]
+        lines += ['_JKS_PROMPT_TEXT MSG="Slicing it again in your slicer is always better. This is for when you can not. Look at it in the G-code viewer first, and stay with the first layers."',
+                  '_JKS_PROMPT_BUTTON LABEL="Look at it first" CMD="_JKS_SLICE_LOOK FILE=%s" STYLE=primary' % target,
+                  '_JKS_PROMPT_BUTTON LABEL="The bed is clear, print it" CMD="_JKS_SLICE_PRINT FILE=%s" STYLE=warning' % target,
+                  '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+        await self.gcode('\n'.join(lines))
+
+    def _http_file(self, path, target):
+        """A big file, straight to the disk."""
+        req = urllib.request.Request(self.http + path)
+        if self.api_key:
+            req.add_header('X-Api-Key', self.api_key)
+        with urllib.request.urlopen(req, timeout=120) as r, open(target, 'wb') as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+            size = r.headers.get('Content-Length', '')
+        if size.isdigit() and os.path.getsize(target) != int(size):
+            raise ConnectionError('the download stopped halfway')
+
+    def _http_send(self, name, source):
+        """Upload a big file into the G-code folder without holding it in memory."""
+        bnd = '----jks%d' % random.randint(10 ** 8, 10 ** 9)
+        head = ('--%s\r\nContent-Disposition: form-data; name="root"\r\n\r\ngcodes\r\n--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n'
+                'Content-Type: application/octet-stream\r\n\r\n' % (bnd, bnd, name)).encode()
+        foot = ('\r\n--%s--\r\n' % bnd).encode()
+
+        def body():
+            yield head
+            with open(source, 'rb') as f:
+                yield from iter(lambda: f.read(1 << 18), b'')
+            yield foot
+        req = urllib.request.Request(self.http + '/server/files/upload', data=body(), method='POST', headers={
+            'Content-Type': 'multipart/form-data; boundary=' + bnd, 'Content-Length': str(len(head) + os.path.getsize(source) + len(foot))})
+        if self.api_key:
+            req.add_header('X-Api-Key', self.api_key)
+        with urllib.request.urlopen(req, timeout=600) as r:
+            r.read()
 
     async def slice_fetch(self, root, path):
         return await asyncio.get_event_loop().run_in_executor(
@@ -3326,6 +3614,8 @@ class PrinterSession:
                     if self.slice_now and self.slice_now['key'] == (root, path):
                         await self.say('%s is being sliced already, %d%% done. JKS_SLICE_STOP stops it.' % (os.path.basename(path), self.slice_now['pct']))
                 await self.slice_ask(root, path, -1 if side is None else turn, material)
+        elif action == 'change_file':
+            await self.change_ask(args)
         elif action == 'ping':
             await self.say('Engine %s is answering, with: %s.' % (VERSION, ', '.join(self.features)))
         elif action in ('spool_set', 'spoolman_sync') and not self.spoolman:
@@ -3464,13 +3754,13 @@ def page_port(path):
 
 def code_time():
     """Changes when an update replaces one of Engine's files."""
-    return [os.path.getmtime(os.path.abspath(f)) for f in (__file__, jks_page.__file__, jks_slicer.__file__)]
+    return [os.path.getmtime(os.path.abspath(f)) for f in (__file__, jks_page.__file__, jks_slicer.__file__, jks_convert.__file__)]
 
 
 def code_whole():
     """No restart into half an update (the power went off, or git is still writing): without systemd nobody starts Engine again."""
     try:
-        for f in (__file__, jks_page.__file__, jks_slicer.__file__):
+        for f in (__file__, jks_page.__file__, jks_slicer.__file__, jks_convert.__file__):
             with open(os.path.abspath(f), encoding='utf-8') as fh:
                 text = fh.read()
             if not text.strip():
@@ -3483,7 +3773,7 @@ def code_whole():
 
 def code_restart_ok(sessions):
     """An updated Engine may restart now: no printer it looks after is printing or in a test, and nothing is being sliced."""
-    return not any(s.busy() or s.slice_todo for s in sessions)
+    return not any(s.busy() or s.slice_todo or s.change_todo for s in sessions)
 
 
 def main():
@@ -3545,9 +3835,10 @@ def main():
         except Exception:
             pass
         for s in sessions:              # its slicer would go on without it
-            if s.slice_task and not s.slice_task.done():
-                s.slice_task.cancel()
-                await asyncio.wait([s.slice_task], timeout=3)
+            for t in (s.slice_task, s.change_task):
+                if t and not t.done():
+                    t.cancel()
+                    await asyncio.wait([t], timeout=3)
         main_task.cancel()
     try:
         loop.add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(stop()))
