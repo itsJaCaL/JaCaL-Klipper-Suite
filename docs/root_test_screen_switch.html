@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing the JKS root guide (Creality printers and pads with a Root switch)</title>
+<style>
+  :root{
+    --bg:#fafafa; --fg:#1b1b1b; --muted:#5a5a5a; --card:#fff; --line:#e3e3e3;
+    --accent:#c0392b; --cmd-bg:#1e1e1e; --cmd-fg:#eaeaea; --ok:#2e7d32; --warn:#b26a00;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#17181a; --fg:#e8e8e8; --muted:#a2a2a2; --card:#202225; --line:#34363a;
+      --accent:#ff6f61; --cmd-bg:#0d0d0d; --cmd-fg:#eaeaea; --ok:#7dd37d; --warn:#e0a44a; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}
+  main{max-width:760px;margin:0 auto;padding:28px 20px 80px;}
+  h1{font-size:1.6rem;line-height:1.2;margin:.2em 0 .1em;}
+  h2{font-size:1.2rem;margin:1.8em 0 .4em;border-bottom:1px solid var(--line);padding-bottom:.25em;}
+  h3{font-size:1rem;margin:1.3em 0 .3em;}
+  p,li{color:var(--fg);}
+  .muted{color:var(--muted);}
+  a{color:var(--accent);}
+  .safety{background:color-mix(in srgb,var(--accent) 10%,transparent);
+    border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);
+    border-radius:10px;padding:14px 16px;margin:18px 0;}
+  .ipbox{position:sticky;top:0;z-index:5;background:var(--card);border:1px solid var(--line);
+    border-radius:12px;padding:16px;margin:20px 0;box-shadow:0 2px 10px rgba(0,0,0,.06);}
+  .ipbox label{display:block;font-weight:600;margin-bottom:8px;}
+  #ip{font:1.05rem monospace;padding:10px 12px;width:100%;border:1.5px solid var(--line);
+    border-radius:8px;background:var(--bg);color:var(--fg);}
+  #ip:focus{outline:none;border-color:var(--accent);}
+  #ip.bad{border-color:var(--accent);}
+  .hint{font-size:.85rem;margin-top:6px;}
+  .hint.bad{color:var(--accent);}
+  .cmd{position:relative;background:var(--cmd-bg);color:var(--cmd-fg);border-radius:8px;
+    padding:12px 86px 12px 14px;margin:10px 0;font:0.95rem/1.5 monospace;overflow-x:auto;white-space:pre;}
+  .cmd .ip{color:#ffd479;font-weight:600;}
+  .copy{position:absolute;top:8px;right:8px;border:1px solid #666;background:#333;color:#eee;
+    border-radius:6px;padding:5px 10px;font-size:.8rem;cursor:pointer;}
+  .copy:hover{background:#444;}
+  .copy.done{background:var(--ok);border-color:var(--ok);color:#06240a;}
+  table{border-collapse:collapse;width:100%;margin:10px 0;font-size:.95rem;}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;}
+  th{background:color-mix(in srgb,var(--fg) 6%,transparent);}
+  code{background:color-mix(in srgb,var(--fg) 10%,transparent);padding:.1em .35em;border-radius:4px;
+    font:0.9rem monospace;}
+  ol,ul{padding-left:1.3em;}
+  li{margin:.25em 0;}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Testing the JKS root guide</h1>
+<p class="muted">For a Creality printer or pad with a <b>Root account</b> switch on its screen — a K1 / K1C / K1 Max / K1 SE, a K2, an Ender-3 V3 (KE / Plus), a <b>Nebula Pad</b>, or a Sonic Pad. (A 2025 K1C with no Root menu is a different case — tell me and I'll send the other guide.)</p>
+
+<div class="safety">
+  <strong>Before you start.</strong> The root guide has only ever run on fake printers I set up on my PC — never a real one. Turning root on is Creality's own switch and is reversible (factory reset, or reflash from their site), but installing over SSH can still go wrong. The guide backs your config up to your PC first and puts it back by itself if Klipper won't start. Go at your own pace, read what it says, and stop and message me the moment anything looks off. Back up your config folder yourself too if you can, and keep a stock firmware file from Creality handy.
+</div>
+
+<div class="ipbox">
+  <label for="ip">Enter your printer's IP address — the commands below fill in automatically</label>
+  <input id="ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="192.168.1.50">
+  <div class="hint muted" id="hint">On the printer's network screen. Until you type it, the commands show <code>YOUR_IP</code>.</div>
+</div>
+
+<h2>What you need</h2>
+<ul>
+  <li>A PC on the same network as the printer.</li>
+  <li>Python 3.8 or newer on the PC.</li>
+  <li>SSH on the PC. On Windows: Settings → System → Optional features → OpenSSH Client.</li>
+  <li>The printer's IP address (the box above).</li>
+  <li>The JKS folder on your PC (the <code>JaCaL-Klipper-Suite</code> folder). Run the commands from inside it.</li>
+</ul>
+
+<h2>Part A — turn Root on (on the screen)</h2>
+<p>Find the Root account menu for your device:</p>
+<table>
+  <tr><th>Device</th><th>Where the Root switch is</th></tr>
+  <tr><td>K1 / K1C / K1 Max / K1 SE, K2 / K2 Plus / K2 Pro, Ender-3 V3 / V3 KE / V3 Plus, <b>Nebula Pad</b></td><td>Settings → Root account information</td></tr>
+  <tr><td>Sonic Pad</td><td>Configure → Other settings → Root account</td></tr>
+</table>
+<ol>
+  <li>Open that menu, read it, tick the box, wait about <b>30 seconds</b>, press OK.</li>
+  <li><b>Write down the user and password it shows.</b></li>
+  <li><b>No such menu?</b> The firmware is too old — update it on the screen first, then look again. (If it's a 2025 K1C and there's still no menu, that's the locked case — tell me and I'll send the other guide.)</li>
+</ol>
+<p>That's root on. Now SSH is open and the guide can do the rest.</p>
+
+<h2>Part B — install JKS</h2>
+<p>Low risk: the guide saves a backup to your PC before it changes anything, and if Klipper won't start with JKS, it puts your old <code>printer.cfg</code> back on its own.</p>
+
+<p><b>1. Run the guide from your PC:</b></p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP}"></div>
+<p>This installs the macros <b>and</b> JKS Engine. Want the macros only (lighter, no Python service)? Add <code>--no-engine</code>:</p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP} --no-engine"></div>
+<p>It will, asking you before every change: look at the printer and show you what it found, save a backup of your config to your PC, offer to put Moonraker and JKS Deck on it <b>if it has none</b> (most printers already run Moonraker, so this is usually skipped), send JKS over and install it, add one line to <code>printer.cfg</code> and restart Klipper — undoing itself if that fails. Your own SSH asks for the printer password once per step. The tool never sees it.</p>
+
+<p><b>2. Check it worked.</b> In the Mainsail or Fluidd console:</p>
+<ul>
+  <li>Type <code>JKS</code> — the menu should open.</li>
+  <li>Run <code>JKS_BUG_REPORT WHAT="test"</code> — it should report the JKS version.</li>
+  <li>Open <b>JKS → Calibrate</b> and run one calibration (any one) to see a wizard work end to end.</li>
+</ul>
+
+<p><b>3. Send me back:</b> whether root switched on, which device it is and the firmware version (Settings → about); the <code>JKS_BUG_REPORT</code> output and the version the <code>JKS</code> menu showed; one calibration you ran, and anything that looked wrong.</p>
+
+<h3>If something goes wrong in Part B</h3>
+<p>The guide tries to put your old <code>printer.cfg</code> back by itself. If it can't, it prints exactly what to do (remove the one <code>[include jks/...]</code> line in Mainsail/Fluidd and restart, or re-run with <code>--restore</code>). Send me the <b>full terminal output</b>, plus <code>JKS_BUG_REPORT</code> and a photo if the screen is involved.</p>
+<p>To undo everything later and go back to your saved config (swap in the backup file it saved):</p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP} --restore jks-root-backups/THE_BACKUP_FILE.tar.gz"></div>
+
+<h2>What I most want back</h2>
+<ol>
+  <li>Did Root switch on? Which device, and what firmware version?</li>
+  <li>Did JKS install, and what version did it report?</li>
+  <li>One calibration run from <b>JKS → Calibrate</b>, and anything that broke.</li>
+</ol>
+<p class="muted">Message me on the beta channel or open an issue on GitHub. Thank you — this is the stuff I can't do without your printer in the room.</p>
+
+</main>
+
+<script>
+(function(){
+  var ipInput = document.getElementById('ip');
+  var hint = document.getElementById('hint');
+  var PLACEHOLDER = 'YOUR_IP';
+  var blocks = [].slice.call(document.querySelectorAll('.cmd'));
+  blocks.forEach(function(el){
+    el.dataset.tpl = el.getAttribute('data-cmd');
+    var btn = document.createElement('button');
+    btn.className = 'copy'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.addEventListener('click', function(){ copyCmd(el, btn); });
+    el.appendChild(btn);
+  });
+  function currentIp(){ var v = ipInput.value.trim(); return v === '' ? PLACEHOLDER : v; }
+  function looksLikeIp(v){
+    return /^(\d{1,3})(\.\d{1,3}){3}$/.test(v) && v.split('.').every(function(n){ return +n <= 255; });
+  }
+  function render(){
+    var ip = currentIp(), safe = escapeHtml(ip);
+    blocks.forEach(function(el){
+      var text = el.dataset.tpl.replace('{IP}', ip);
+      var html = escapeHtml(el.dataset.tpl).replace('{IP}', '<span class="ip">'+safe+'</span>');
+      var btn = el.querySelector('.copy');
+      el.innerHTML = html; el.appendChild(btn); el.dataset.plain = text;
+    });
+  }
+  function escapeHtml(s){
+    return s.replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; });
+  }
+  function copyCmd(el, btn){
+    var text = el.dataset.plain || el.dataset.tpl.replace('{IP}', currentIp());
+    var done = function(){ btn.textContent='Copied'; btn.classList.add('done');
+      setTimeout(function(){ btn.textContent='Copy'; btn.classList.remove('done'); }, 1400); };
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, function(){ fallback(text, done); });
+    } else { fallback(text, done); }
+  }
+  function fallback(text, done){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); done(); }catch(e){}
+    document.body.removeChild(ta);
+  }
+  ipInput.addEventListener('input', function(){
+    var v = ipInput.value.trim();
+    if(v === ''){ ipInput.classList.remove('bad'); hint.classList.remove('bad');
+      hint.innerHTML = 'On the printer\u2019s network screen. Until you type it, the commands show <code>YOUR_IP</code>.'; }
+    else if(looksLikeIp(v)){ ipInput.classList.remove('bad'); hint.classList.remove('bad');
+      hint.textContent = 'Looks good \u2014 every command below now uses ' + v + '.'; }
+    else { ipInput.classList.add('bad'); hint.classList.add('bad');
+      hint.textContent = 'That doesn\u2019t look like an IP address (expected something like 192.168.1.50).'; }
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -4,9 +4,14 @@ Thanks for testing the JaCaL Klipper Suite. This page covers setting it up, whic
 
 JKS is in beta. It runs every day on two of my own printers (an AWD CoreXY with triple Z, Cartographer and an ERCF, and a Sonic Pad Ender 3 S1 Pro), but it hasn't met your printer yet. Back up your config folder before you start.
 
-## Rooting a 2025 Creality K1C?
+## Testing the root guide?
 
-If you've got a 2025 K1C and want to help test the root guide, start here first: open [root_test_2025_k1c.html](root_test_2025_k1c.html) in your browser (type your printer's IP and it fills in every command for you), or read [ROOT_TEST_2025_K1C.md](ROOT_TEST_2025_K1C.md). It walks you through a safe first pass that works out whether your K1C can be rooted at all, before anything is changed.
+JKS can root a Creality printer or pad from the Root switch on its screen, then install itself. If you'd like to help test that:
+
+- **Most devices (K1 / K2 / Ender-3 V3 / Nebula Pad / Sonic Pad):** open [root_test_screen_switch.html](root_test_screen_switch.html) in your browser (type your printer's IP and every command fills in), or read [ROOT_TEST_SCREEN_SWITCH.md](ROOT_TEST_SCREEN_SWITCH.md).
+- **A 2025 K1C with no Root menu:** that one may be locked — use [root_test_2025_k1c.html](root_test_2025_k1c.html) / [ROOT_TEST_2025_K1C.md](ROOT_TEST_2025_K1C.md), which works out whether it can be rooted at all before anything is changed.
+
+The guide has only run on fake printers so far, so back up your config and keep a stock firmware file handy first.
 
 ## The two halves
 
