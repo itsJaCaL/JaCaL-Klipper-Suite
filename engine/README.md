@@ -72,6 +72,8 @@ Python 3.7 or newer, standard library only. Nothing to pip install.
 - **Another filament.** `JKS_CHANGE_FILE` makes a copy of a sliced file for another
   material (`jks_convert.py`, one background process at low priority). It needs about
   2.3 times the size of the file as free disk space, and stops when a print starts.
+- **A brim.** `JKS_ADD_BRIM` makes a copy of a sliced file with a brim around the parts
+  (`jks_brim.py`). It takes the same room on the disk, and also stops when a print starts.
 - **Handshake.** Tells JKS it is running (`_JKS_STATUS` shows `+ Engine` and its version).
   `_JKS_ENGINE_PING` checks it is answering. Engine-only buttons hand over to
   Engine only for the features it says it has.

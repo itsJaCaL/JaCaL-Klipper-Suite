@@ -1731,7 +1731,7 @@ import http.server                                      # noqa: E402
 import check_convert                                    # noqa: E402
 
 
-def change_run(args, files, local=False, free=9e9, mmu=None, saved=None, during=None, cfg=None):
+def change_run(args, files, action='change_file', local=False, free=9e9, mmu=None, saved=None, during=None, cfg=None):
     """JKS_CHANGE_FILE all the way. files: {name: text}. Returns (said, sent, uploaded, what is left on the disk)."""
     import tempfile as T
     import threading as Th
@@ -1787,7 +1787,7 @@ def change_run(args, files, local=False, free=9e9, mmu=None, saved=None, during=
 
         async def say(m):
             said.append(m)
-            if during and m.startswith('changing') and not during.get('was'):
+            if during and m.startswith(('changing', 'drawing')) and not during.get('was'):
                 during['was'] = True
                 during['do'](s, asyncio.get_event_loop())
 
@@ -1796,7 +1796,7 @@ def change_run(args, files, local=False, free=9e9, mmu=None, saved=None, during=
             return True
         s.call, s.say, s.gcode = call, say, gcode
         E.SLICE_WAIT = 0.05
-        await s.do_remote({'action': 'change_file', 'args': args})
+        await s.do_remote({'action': action, 'args': args})
         if s.change_task:
             await asyncio.wait_for(s.change_task, 30)
         left = os.path.join(s.data_dir, 'slicer')
@@ -1848,6 +1848,35 @@ check(c['guess'] == 1 and abs(c['max_flow'] - 24 * DB['PETG'].get('flow', 10) / 
 c = E.change_cfg('PETG', None, dict(TH, configfile={'settings': CFG1}), {'jks_cal_petg_max_flow': 9}, DB, 'PLA')[0]
 check(c['max_flow'] == 9 and 'guess' not in c, 'a tested flow is used as it is: %r' % c)
 check(len({E.change_name(q, 'ABS') for q in ('a b.gcode', 'a_b.gcode', 'x/a_b.gcode', 'a-b.gcode')}) == 4, 'no two files share a name')
+
+# ---- a brim for a sliced file
+import check_brim                                       # noqa: E402
+BOX = check_brim.flat(skirt=2)
+said, sent, up, left = change_run({}, {'old.gcode': BOX, odd: BOX, 'JKS_tests/pa.gcode': BOX}, 'add_brim')
+check(sent[0].count('CMD="JKS_ADD_BRIM FILE=') == 2 and 'JKS_CHANGE_FILE' not in sent[0], 'a brim for which file: %r' % sent)
+said, sent, up, left = change_run({'file': code}, {'old.gcode': BOX, odd: BOX}, 'add_brim')
+check('JKS_ADD_BRIM FILE=%s WIDTH=8" STYLE=primary' % code in sent[0] and sent[0].count('WIDTH=') == 5 and not up, 'how wide: %r' % sent)
+for local in (False, True):
+    said, sent, up, left = change_run({'file': code, 'width': '6'}, {'old.gcode': BOX, odd: BOX}, 'add_brim', local=local)
+    name = E.brim_name(odd)
+    check(name in up and re.match(r'[\w.-]+_brim\.gcode$', name) and ';TYPE:Brim' in up[name] and left == [] and bool(up.get('copied')) != local, 'a brim, local %s: %r %r %r' % (local, list(up), said, left))
+    check('6 mm wide' in sent[-1] and '_JKS_SLICE_PRINT FILE=' + name in sent[-1] and 'skirt is left out' in sent[-1], 'the popup of the brim: %r' % sent)
+said, sent, up, left = change_run({'file': 'old.gcode', 'width': '900'}, {'old.gcode': check_brim.flat(skirt=14)}, 'add_brim')
+check('30 mm wide' in sent[-1], 'not wider than makes sense: %r' % sent)
+for args, files, kw, want in (({'file': 'a.gcode', 'width': '8'}, {'a.gcode': BOX}, {'free': 1e7}, 'not enough room'), ({'file': 'a.gcode', 'width': 'x'}, {'a.gcode': BOX}, {}, 'How wide'), ({'stop': '1'}, {}, {}, 'no file is being changed'),
+                              ({'file': 'a.gcode', 'width': '8'}, {'a.gcode': BOX.replace('Inner wall', 'Brim')}, {}, 'has a brim already')):
+    said, sent, up, left = change_run(args, files, 'add_brim', **kw)
+    check(want in ' '.join(said + sent) and 'a_brim.gcode' not in up and left == [], 'says why, %s: %r %r' % (want, said, sent))
+said, sent, up, left = change_run({'file': 'a.gcode', 'width': '8'}, {'a.gcode': BOX}, 'add_brim', during={'do': print_starts})
+check(sum(q.startswith('drawing') for q in said) == 2 and 'a_brim.gcode' in up and left == [], 'a print comes first: %r' % said)
+DB['ABS'] = dict(DB['PETG'], nozzle=250, bed=100)
+big = change_run({'file': 'big.gcode', 'material': 'ABS'}, {'big.gcode': check_convert.made(size=180)})[1]
+check('CMD="JKS_ADD_BRIM FILE=big_for_ABS.gcode WIDTH=8"' in big[-1], 'a big ABS part: a button for a brim: %r' % big)
+check('JKS_ADD_BRIM' not in change_run({'file': 'a.gcode', 'material': 'ABS'}, {'a.gcode': PLA})[1][-1], 'a small one: no button')
+del DB['ABS']
+check(len({E.brim_name(q) for q in ('a b.gcode', 'a_b.gcode', 'x/a_b.gcode')}) == 3 and E.brim_name('big_for_ABS.gcode') == 'big_for_ABS_brim.gcode', 'names with a brim')
+c = E.brim_cfg(8, dict(TH, configfile={'settings': CFG1}))
+check(c['bed'] == E.slice_cfg('x_PLA.stl', CFG1, {}, TH, DB)[0]['bed'] and abs(c['strip'] + c['bed'][1] - TH['toolhead']['axis_minimum'][1] - 9.2) < 0.01, 'the same bed as the slicer: %r' % c)
 
 r = slice_run(cube_stl(15), notify=None)
 check(('gcodes', E.slice_name('new.STL')) in r[2], 'JKS_SLICE takes the newest STL: %r' % list(r[2]))

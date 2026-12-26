@@ -496,6 +496,13 @@ def sliced(k, tmp, name, material):
         except jks_engine.jks_convert.Refuse as e:
             return bad + ['%s was not changed: %s' % (name, e)]
         bad += ['%s for PETG: %s' % (name, b) for b in play(k, 'changed.gcode', 200)[:2]]
+        try:                            # and with a brim
+            jks_engine.jks_brim.brim(k.gcodes + '/changed.gcode', k.gcodes + '/brim.gcode', jks_engine.brim_cfg(6, st))
+        except jks_engine.jks_brim.Refuse as e:
+            if 'has a brim already' not in str(e):
+                bad.append('%s got no brim: %s' % (name, e))
+        else:
+            bad += ['%s with a brim: %s' % (name, b) for b in play(k, 'brim.gcode', 200)[:2]]
     return bad
 
 

@@ -1684,7 +1684,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.15-macro', 'version in the link')
+    sim.require('jks_version=0.6.16-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -2051,7 +2051,7 @@ def scenario_stl(macros, delayed):
     sim.require('SDCARD_PRINT_FILE FILENAME=part_jks.gcode', 'the button prints the file')
     sim.out.clear(); sim.log.clear()
     for hw in ('ABS', ''):          # the wrong filament is loaded: JKS Engine can change the file
-        sim.step('_JKS_ENGINE_HELLO VERSION=0.6.11 FEATURES=slicer,slice_stl%s' % (',change_file' if hw else ''))
+        sim.step('_JKS_ENGINE_HELLO VERSION=0.6.12 FEATURES=slicer,slice_stl%s' % (',change_file,add_brim' if hw else ''))
         sim.p['save_variables']['variables']['jks_material'] = 'ABS'
         sim.p['print_stats'].update(state='printing', filename='my part.gcode')
         sim.out.clear(); sim.log.clear()

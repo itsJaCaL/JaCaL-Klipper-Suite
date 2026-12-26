@@ -38,12 +38,13 @@ import urllib.parse
 import urllib.request
 import zlib
 
+import jks_brim
 import jks_convert
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.11'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl', 'change_file']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.6.12'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl', 'change_file', 'add_brim']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -683,6 +684,23 @@ def between(v, lo, hi, other):
     return v if lo <= v <= hi else other
 
 
+def bed_area(cfg, lo, hi):
+    """([x, y, x, y], is it round) of the bed, from printer.cfg and how far the nozzle goes."""
+    pr = cfg.get('printer') or {}
+    round_bed = pr.get('kinematics') in ('delta', 'rotary_delta', 'polar', 'deltesian')
+    # the nozzle can often go past the bed, and below 0. The bed mesh is where there surely is a bed.
+    mesh = cfg.get('bed_mesh') or {}
+    bed = [q if q < -30 else max(0.0, q) for q in lo[:2]] + [hi[0], hi[1]]      # far below 0: X0 Y0 is the middle
+    if round_bed:
+        r = float(pr.get('print_radius') or pr.get('delta_radius') or min(hi[0], hi[1]))
+        bed = [-r, -r, r, r]
+    elif mesh.get('mesh_min') and mesh.get('mesh_max'):
+        a, b = mesh['mesh_min'], mesh['mesh_max']
+        pad = 15                    # a mesh stays off the edge by about this much
+        bed = [max(bed[0], a[0] - pad), max(bed[1], a[1] - pad), min(bed[2], b[0] + pad), min(bed[3], b[1] + pad)]
+    return bed, round_bed
+
+
 def slice_cfg(name, cfg, saved, st, db, pick=''):
     """Settings for the little slicer from what the printer and JKS know: (settings, '') or (None, what is missing).
     cfg: printer.cfg as Klipper read it. st: toolhead and mmu state. db: JKS materials. pick: the material the user chose.
@@ -722,17 +740,7 @@ def slice_cfg(name, cfg, saved, st, db, pick=''):
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     e, th, pr = cfg.get('extruder') or {}, st.get('toolhead') or {}, cfg.get('printer') or {}
     lo, hi = th.get('axis_minimum') or [0, 0, 0], th.get('axis_maximum') or [220, 220, 250]
-    round_bed = pr.get('kinematics') in ('delta', 'rotary_delta', 'polar', 'deltesian')
-    # the nozzle can often go past the bed, and below 0. The bed mesh is where there surely is a bed.
-    mesh = cfg.get('bed_mesh') or {}
-    bed = [q if q < -30 else max(0.0, q) for q in lo[:2]] + [hi[0], hi[1]]      # far below 0: X0 Y0 is the middle
-    if round_bed:
-        r = float(pr.get('print_radius') or pr.get('delta_radius') or min(hi[0], hi[1]))
-        bed = [-r, -r, r, r]
-    elif mesh.get('mesh_min') and mesh.get('mesh_max'):
-        a, b = mesh['mesh_min'], mesh['mesh_max']
-        pad = 15                    # a mesh stays off the edge by about this much
-        bed = [max(bed[0], a[0] - pad), max(bed[1], a[1] - pad), min(bed[2], b[0] + pad), min(bed[3], b[1] + pad)]
+    bed, round_bed = bed_area(cfg, lo, hi)
     flow = between(cal('max_flow'), 0.5, 100, None)
     # what JKS_SPEED_TEST put to use, else printer.cfg. Not the toolhead: the last print may have turned that down.
     use = saved.get('jks_speed_use') if isinstance(saved.get('jks_speed_use'), dict) else {}
@@ -819,6 +827,26 @@ def change_name(path, material):
     if out != name:
         out += '_%08x' % (zlib.crc32(path.encode('utf-8', 'surrogatepass')) & 0xffffffff)
     return '%s_for_%s.gcode' % (out, material)
+
+
+def brim_name(path):
+    """part.gcode -> part_brim.gcode, in the same way."""
+    return change_name(path, 'x')[:-len('_for_x.gcode')] + '_brim.gcode'
+
+
+def brim_cfg(width, st):
+    """What jks_brim needs to know about the printer."""
+    cfg, th = st['configfile']['settings'], st.get('toolhead') or {}
+    lo, hi = th.get('axis_minimum') or [0, 0, 0], th.get('axis_maximum') or [220, 220, 250]
+    bed, round_bed = bed_area(cfg, lo, hi)
+    own = st.get('gcode_macro _JKS_SETTINGS') or {}
+    edge, margin = between(own.get('edge_margin'), 0, 50, 5.0), between(own.get('purge_margin'), 0, 100, 10.0)
+    nozzle = between((cfg.get('extruder') or {}).get('nozzle_diameter'), 0.1, 2, 0.4)
+    return {'width': width, 'bed': bed, 'round': round_bed, 'edge': edge, 'margin': margin,
+            'strip': lo[1] + edge + 8 * nozzle + 1 - bed[1]}                # the purge line: up to 4 lines of twice the nozzle
+
+
+BRIMS = (3, 5, 8, 10, 15)       # mm, the buttons
 
 
 def change_ways(st, saved, db, was=''):
@@ -2163,6 +2191,8 @@ class PrinterSession:
         mats = [objs[o] for o in ('gcode_macro _jks_materials', 'gcode_macro _jks_user_materials') if o in objs]
         want = {'configfile': ['settings'], 'toolhead': ['axis_minimum', 'axis_maximum', 'max_accel']}
         want.update({m: ['db'] for m in mats})
+        if 'gcode_macro _jks_settings' in objs:
+            want[objs['gcode_macro _jks_settings']] = ['edge_margin', 'purge_margin']
         want.update({o: None for o in ('save_variables', 'mmu', 'print_stats') if o in objs})
         st = await self.query(want)
         db = {}
@@ -2170,8 +2200,9 @@ class PrinterSession:
             db.update((st.get(m) or {}).get('db') or {})
         return st, (st.get('save_variables') or {}).get('variables') or {}, db
 
-    async def change_ask(self, args):
-        """JKS_CHANGE_FILE: which file, then which material, then off it goes."""
+    async def change_ask(self, args, brim=False):
+        """JKS_CHANGE_FILE and JKS_ADD_BRIM: which file, then which material or how wide, then off it goes."""
+        macro = 'JKS_ADD_BRIM' if brim else 'JKS_CHANGE_FILE'
         if args.get('stop'):
             self.change_stop = bool(self.change_todo)
             if not self.change_todo:
@@ -2187,12 +2218,23 @@ class PrinterSession:
             if not show:
                 await self.say('there are no G-code files yet.')
                 return
-            await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="Change which file?"',
-                                        '_JKS_PROMPT_TEXT MSG="For a file that was sliced for another filament than you want to print. JKS makes a second file, and the first one stays as it is."']
-                                       + ['_JKS_PROMPT_BUTTON LABEL="%s" CMD="JKS_CHANGE_FILE FILE=%s"' % (clean(os.path.basename(p))[:70], c) for c, p in show]
+            await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="%s"' % ('A brim for which file?' if brim else 'Change which file?'),
+                                        '_JKS_PROMPT_TEXT MSG="For a file that was sliced %s. JKS makes a second file, and the first one stays as it is."'
+                                        % ('without a brim, when the corners could lift' if brim else 'for another filament than you want to print')]
+                                       + ['_JKS_PROMPT_BUTTON LABEL="%s" CMD="%s FILE=%s"' % (clean(os.path.basename(p))[:70], macro, c) for c, p in show]
                                        + ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
             return
         path = files[code]['path']
+        if brim:
+            width = between(args.get('width'), 0.1, 1000, None)
+            if width is None:
+                await self.gcode('\n'.join(['_JKS_PROMPT_OPEN TITLE="How wide a brim?"',
+                                            '_JKS_PROMPT_TEXT MSG="%s. 5 mm is normal. For a big part in ABS or ASA take 8 or more. Wider holds better and takes longer to cut off."' % clean(os.path.basename(path))]
+                                           + ['_JKS_PROMPT_BUTTON LABEL="%d mm" CMD="JKS_ADD_BRIM FILE=%s WIDTH=%d"%s' % (w, code, w, ' STYLE=primary' * (w == 8)) for w in BRIMS]
+                                           + ['_JKS_PROMPT_BUTTON LABEL="Close" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']))
+                return
+            self.change_add((path, '', None, min(max(width, 2.0), 30.0)))
+            return
         if not args.get('material'):
             st, saved, db = await self.change_state()
             try:
@@ -2210,7 +2252,10 @@ class PrinterSession:
             await self.gcode('\n'.join(lines))
             return
         tool = str(args.get('tool', ''))
-        job = (path, str(args['material']).upper().replace(' ', '-'), int(tool) if tool.isdigit() else None)
+        job = (path, str(args['material']).upper().replace(' ', '-'), int(tool) if tool.isdigit() else None, 0)
+        self.change_add(job)
+
+    def change_add(self, job):
         if job not in self.change_todo:
             self.change_todo.append(job)
         if not self.change_task or self.change_task.done():
@@ -2248,7 +2293,7 @@ class PrinterSession:
                 self.change_todo.remove(job)
         self.change_stop = False
 
-    async def change_one(self, path, material, tool):
+    async def change_one(self, path, material, tool, brim):
         """True when it is dealt with, False to do it again later because a print started."""
         loop = asyncio.get_event_loop()
         st, saved, db = await self.change_state()
@@ -2257,10 +2302,11 @@ class PrinterSession:
             meta = await self.call('server.files.metadata', {'filename': path})
         except Exception:
             pass
-        cfg, missing = change_cfg(material, tool, st, saved, db, (used_materials(meta) or [''])[0])
+        cfg, missing = (brim_cfg(brim, st), '') if brim else change_cfg(material, tool, st, saved, db, (used_materials(meta) or [''])[0])
         if not cfg:
             raise jks_convert.Refuse(missing)
-        target = change_name(path, cfg['material'])
+        target = brim_name(path) if brim else change_name(path, cfg['material'])
+        code = jks_brim if brim else jks_convert
         size = next((f.get('size') or 0 for f in (await self.change_files()).values() if f['path'] == path), 0)
         folder = os.path.join(self.data_dir, 'slicer')
         os.makedirs(folder, exist_ok=True)
@@ -2277,10 +2323,10 @@ class PrinterSession:
         if room is not None and room < need or shutil.disk_usage(folder).free < size * (1.3 if source != copy else 2.3) + 30e6:
             raise jks_convert.Refuse('there is not enough room. It needs about %d MB free' % (need / 1e6))
         try:
-            await self.say('changing %s to %s%s...' % (clean(os.path.basename(path)), cfg['material'], ', this can take a few minutes' if size > 3e7 else ''))
+            await self.say('%s%s...' % ('drawing a brim around %s' % clean(os.path.basename(path)) if brim else 'changing %s to %s' % (clean(os.path.basename(path)), cfg['material']), ', this can take a few minutes' if size > 3e7 else ''))
             if source == copy:
                 await loop.run_in_executor(None, self._http_file, '/server/files/gcodes/' + urllib.parse.quote(path), copy)
-            proc = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(jks_convert.__file__), source, out, json.dumps(cfg),
+            proc = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(code.__file__), source, out, json.dumps(cfg),
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=1 << 20)
             got = {'pct': 0, 'rest': b''}
 
@@ -2329,8 +2375,23 @@ class PrinterSession:
             for p in (copy, out):
                 if os.path.exists(p):
                     os.remove(p)
-        await self.change_done(path, target, cfg, info)
+        await (self.brim_done if brim else self.change_done)(path, target, cfg, info)
         return True
+
+    @staticmethod
+    def change_end(target, more=()):
+        """The last lines of the popup, with the buttons to look at it or print it."""
+        return ['_JKS_PROMPT_BUTTON LABEL="Look at it first" CMD="_JKS_SLICE_LOOK FILE=%s" STYLE=primary' % target] + list(more) + [
+                '_JKS_PROMPT_BUTTON LABEL="The bed is clear, print it" CMD="_JKS_SLICE_PRINT FILE=%s" STYLE=warning' % target,
+                '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+
+    async def brim_done(self, path, target, cfg, info):
+        lines = ['_JKS_PROMPT_OPEN TITLE="It has a brim now"',
+                 '_JKS_PROMPT_TEXT MSG="%s: %g mm wide, %d lines. It takes %d min and %.1f g more."' % (
+                     clean(os.path.basename(path)), info['width'], info['rings'], max(1, round(info['seconds'] / 60)), info['grams'])]
+        lines += ['_JKS_PROMPT_TEXT MSG="Note: %s."' % clean(w) for w in info['warn']]
+        lines += ['_JKS_PROMPT_TEXT MSG="The rest of the print is the same. Look at the first layer in the G-code viewer before you print it."'] + self.change_end(target)
+        await self.gcode('\n'.join(lines))
 
     async def change_done(self, path, target, cfg, info):
         def spell(s):
@@ -2343,10 +2404,8 @@ class PrinterSession:
         if info.get('grown'):
             lines.append('_JKS_PROMPT_TEXT MSG="It is drawn %s%% %s, because of how much your %s shrinks."' % (abs(info['grown']), 'bigger' if info['grown'] > 0 else 'smaller', cfg['material']))
         lines += ['_JKS_PROMPT_TEXT MSG="Note: %s."' % clean(w) for w in info['warn']]
-        lines += ['_JKS_PROMPT_TEXT MSG="Slicing it again in your slicer is always better. This is for when you can not. Look at it in the G-code viewer first, and stay with the first layers."',
-                  '_JKS_PROMPT_BUTTON LABEL="Look at it first" CMD="_JKS_SLICE_LOOK FILE=%s" STYLE=primary' % target,
-                  '_JKS_PROMPT_BUTTON LABEL="The bed is clear, print it" CMD="_JKS_SLICE_PRINT FILE=%s" STYLE=warning' % target,
-                  '_JKS_PROMPT_BUTTON LABEL="Not now" CMD="_JKS_PROMPT_CLOSE" FOOTER=1', '_JKS_PROMPT_SHOW']
+        lines += ['_JKS_PROMPT_TEXT MSG="Slicing it again in your slicer is always better. This is for when you can not. Look at it in the G-code viewer first, and stay with the first layers."']
+        lines += self.change_end(target, ['_JKS_PROMPT_BUTTON LABEL="Add an 8 mm brim" CMD="JKS_ADD_BRIM FILE=%s WIDTH=8" STYLE=info' % target] if info.get('no_brim') else [])
         await self.gcode('\n'.join(lines))
 
     def _http_file(self, path, target):
@@ -3616,6 +3675,8 @@ class PrinterSession:
                 await self.slice_ask(root, path, -1 if side is None else turn, material)
         elif action == 'change_file':
             await self.change_ask(args)
+        elif action == 'add_brim':
+            await self.change_ask(args, True)
         elif action == 'ping':
             await self.say('Engine %s is answering, with: %s.' % (VERSION, ', '.join(self.features)))
         elif action in ('spool_set', 'spoolman_sync') and not self.spoolman:
@@ -3754,13 +3815,13 @@ def page_port(path):
 
 def code_time():
     """Changes when an update replaces one of Engine's files."""
-    return [os.path.getmtime(os.path.abspath(f)) for f in (__file__, jks_page.__file__, jks_slicer.__file__, jks_convert.__file__)]
+    return [os.path.getmtime(os.path.abspath(f)) for f in (__file__, jks_page.__file__, jks_slicer.__file__, jks_convert.__file__, jks_brim.__file__)]
 
 
 def code_whole():
     """No restart into half an update (the power went off, or git is still writing): without systemd nobody starts Engine again."""
     try:
-        for f in (__file__, jks_page.__file__, jks_slicer.__file__, jks_convert.__file__):
+        for f in (__file__, jks_page.__file__, jks_slicer.__file__, jks_convert.__file__, jks_brim.__file__):
             with open(os.path.abspath(f), encoding='utf-8') as fh:
                 text = fh.read()
             if not text.strip():

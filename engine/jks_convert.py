@@ -463,7 +463,7 @@ class Converter:
         big = max(box[2] - box[0], box[3] - box[1]) if box[2] > box[0] else 0
         f = base(self.new)
         if f in SHRINKS and big >= WARPS:
-            w.append('%s lifts off the bed at the corners, and this part is %d mm%s' % (f, big, '' if self.brim else ' with no brim. Glue or a brim from the slicer helps'))
+            w.append('%s lifts off the bed at the corners, and this part is %d mm%s' % (f, big, '' if self.brim else ' with no brim. JKS can add one, and glue helps'))
         if f in SHRINKS and (self.k == 1 or not self.rel) and big >= WARPS:
             w.append('%s shrinks: expect it about %.1f mm too small. After the Size test JKS makes up for that' % (f, big * SHRINKS[f] / 100))
         if f in SHRINKS and not self.c.get('chamber') and big >= WARPS:
@@ -480,7 +480,8 @@ class Converter:
             w.append('the speed is a careful guess (%g mm3/s). The Max flow test finds the real one' % round(self.fast, 1))
         t = self.time or (self.after * 1.1, self.before * 1.1)
         return {'from': self.old, 'to': self.new, 'layers': self.layer, 'seconds': int(t[0]), 'was': int(t[1]), 'size': round(big), 'warn': w,
-                'slowed': self.slowed, 'grown': round((self.k - 1) * 100, 2) if self.rel else 0.0, 'labels': self.labels}
+                'slowed': self.slowed, 'grown': round((self.k - 1) * 100, 2) if self.rel else 0.0, 'labels': self.labels,
+                'no_brim': f in SHRINKS and big >= WARPS and not self.brim}
 
 
 def spell(s):

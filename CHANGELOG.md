@@ -2,6 +2,16 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.16 (Macro) and Engine 0.6.12
+
+Not run on a real printer yet: the brim has only been tested on the PC, with real sliced files and in the real Klipper software.
+
+- **Add a brim to a sliced file** (`JKS_ADD_BRIM`, needs Engine): pick a file and a width from 3 to 15 mm, and JKS makes a copy with a brim around every part. For big ABS and ASA parts that were sliced without one. It stays off supports, a prime tower, purge lines and the edge of the bed, and leaves out a skirt that is in the way. The print itself stays exactly the same.
+- After changing a big part to ABS or ASA, the popup has a button to add an 8 mm brim.
+- The README says which features are beta and have not run on a real printer yet.
+
+After updating, restart Klipper, then JKS Engine.
+
 ## 0.6.15 (Macro) and Engine 0.6.11
 
 Not run on a real printer yet: everything here has only been tested on the PC, with real sliced files.

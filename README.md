@@ -4,7 +4,19 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.6.15 and JKS Engine 0.6.11, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.6.16 and JKS Engine 0.6.12, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+
+**Beta, not run on a real printer yet.** These have only been tested on a PC. Try them on something small, and stay with the printer:
+
+| What | Command |
+|---|---|
+| A sliced file in another filament | `JKS_CHANGE_FILE` |
+| A brim on a sliced file | `JKS_ADD_BRIM` |
+| First check of a new printer | `JKS_FIRST_CHECK` |
+| Happy Hare gate, swap, tip and color tests | `JKS_GATE_TEST`, `JKS_SWAP_TEST`, `_JKS_CAL_COLORS` |
+| Copies, other sizes and 3MF files in the slicer | `JKS_SLICE COPIES= SCALE=` |
+| The printer.cfg maker | `tools/jks_make_cfg.py` |
+| The root guide | `tools/jks_root.py`, `install_root.sh` |
 
 ## What it does
 
@@ -171,9 +183,20 @@ Sliced for PLA, but you want it in ABS, PETG or TPU, and slicing again is not an
 - JKS makes a second file. The first one stays as it is.
 - It changes the nozzle, bed and chamber temperature, the fan, the speeds and the pressure advance. It reads what each line is (outer wall, bridge, infill), so each gets its own limit, and nothing goes faster than your Max flow result for that filament. Short layers are slowed down.
 - With a Size test result for the new filament, the part is drawn that much bigger, so it ends up the right size.
-- **What it can't change:** supports, brim, layer height and infill. A big ABS part without a brim lifts at the corners, and the popup says so.
+- **What it can't change:** supports, layer height and infill. A big ABS part without a brim lifts at the corners, so then the popup has a button to add one.
 - One filament per file. It takes files from OrcaSlicer, Bambu Studio, PrusaSlicer, Creality Print and Cura.
 - Slicing it again is always better. Look at the changed file in the G-code viewer, and stay with the first layers.
+
+## Add a brim to a sliced file
+
+Sliced without a brim, and the corners could lift? Type `JKS_ADD_BRIM`, pick the file and how wide (needs JKS Engine). `JKS_ADD_BRIM FILE=part.gcode WIDTH=8` does it at once.
+
+- JKS makes a second file, `part_brim.gcode`. The first one stays as it is, and the print itself does not change.
+- The brim goes around the outside of every part, as thick and as fast as the first layer. It stays off supports, a prime tower, a purge line in the file and the edge of the bed. A skirt that is in the way is left out.
+- In a hole of a part nothing is drawn, except around another part in there when the whole brim fits.
+- The mesh and the JKS purge line move along. With your own start macro, check that its purge line stays off the brim.
+- It says no when the file has a brim already, stands on a raft, or prints one object after the other.
+- Look at the first layer in the G-code viewer before you print it.
 
 ## Install by hand (no SSH, no updates)
 
@@ -190,7 +213,7 @@ Sliced for PLA, but you want it in ABS, PETG or TPU, and slicing again is not an
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.6.15-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.6.16-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -277,6 +300,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
 | `JKS_FIRST_CHECK` | A new printer or new wiring: checks every part one at a time before the first home. It remembers what was good (`NEW=1` starts over) |
 | `JKS_CHANGE_FILE` | Makes a copy of a sliced file for another filament (`FILE=part.gcode MATERIAL=ABS`, `TOOL=2` with a filament changer) |
+| `JKS_ADD_BRIM` | Makes a copy of a sliced file with a brim around the parts (`FILE=part.gcode WIDTH=8`) |
 | `JKS_SWAP_TEST` | Happy Hare: many filament changes without a print, counts failures and seconds (`TOOLS=0,4 SWAPS=20`). One tool is the tip test |
 | `JKS_GATE_TEST` | Happy Hare: shows how often each gate failed or slipped so far, then loads and unloads the gates you pick and names the bad ones (`GATE=2`, `ALL=1`, `ROUNDS=3`, `STOP=1`) |
 | `_JKS_CAL_COLORS` | Happy Hare: how much to flush from a dark color to a light one and back |
