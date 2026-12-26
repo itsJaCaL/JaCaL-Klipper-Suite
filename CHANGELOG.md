@@ -2,6 +2,19 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.15 (Macro) and Engine 0.6.11
+
+Not run on a real printer yet: everything here has only been tested on the PC, with real sliced files.
+
+- **Print a sliced file in another filament** (`JKS_CHANGE_FILE`, needs Engine): makes a copy of a PLA file for ABS, PETG, TPU and so on. Temperatures, fan, speeds per line type, pressure advance and the start line change. Your own calibration results are used, and with a Size test result the part is drawn bigger to make up for shrinking. Made for big prints: it reads one layer at a time. The popup shows the new print time and warns about warping, supports and a missing brim.
+- When the file is for another filament than the loaded one, the popup at print start has a button to change the file.
+- **Swap test and tip test for Happy Hare** (`JKS_SWAP_TEST`): changes filament 20 times or more without a print, and counts what fails and how long it takes. With one tool it unloads and loads the same filament, to see if the tip is good.
+- **Root guide: tells you up front whether your device can be rooted at all.** `tools/jks_root.py --check` and the README now split devices into three: a root switch on the screen (K1/K1C/K1 Max/K1 SE, the K2 family, Ender-3 V3 family, Nebula Pad, Sonic Pad on 2024-and-earlier firmware — the one JKS does for you); no root menu but the chip still open (2025 K1C and newer K1-series, where only a community software exploit gets in, not JKS and killable by a Creality update); and secure boot locked (X2600E, the 2025 K1C chip, where USB boot and the board buttons cannot help). When ssh is open it also names your recovery route if the board ever bricks. So nobody spends a night with a cable on a device that can't take it.
+- **Root guide: install the macros only.** `tools/jks_root.py --no-engine` puts the JKS macros on without JKS Engine — handy for a locked-down screen, a printer with no spare Python, or a first test. Without the flag it installs both, as before.
+- **A tester pack for the 2025 K1C.** `docs/root_test_2025_k1c.html` (open it and type your printer's IP; every command fills in) and `docs/ROOT_TEST_2025_K1C.md` walk a tester through a zero-risk check before anything is changed.
+
+After updating, restart Klipper, then JKS Engine.
+
 ## 0.6.14 (Macro)
 
 Not run on a real printer yet: everything here has only been tested on the PC. JKS Engine stays at 0.6.10.

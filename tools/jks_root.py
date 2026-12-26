@@ -3,7 +3,8 @@
 Sonic Pad. Run it on your PC, next to the printer:
 
     python tools/jks_root.py 192.168.1.50              guide me through it
-    python tools/jks_root.py 192.168.1.50 --check      only look, change nothing
+    python tools/jks_root.py 192.168.1.50 --no-engine  guide me through it, but install the macros only (no JKS Engine)
+    python tools/jks_root.py 192.168.1.50 --check      only look: the board and its rooting/recovery outlook, change nothing
     python tools/jks_root.py 192.168.1.50 --backup     only save a backup to this PC
     python tools/jks_root.py 192.168.1.50 --restore jks-root-backups/FILE.tar.gz
 
@@ -57,6 +58,22 @@ BACK = {
           "from Creality's site on a USB stick.",
     'sonic': "Switching root on changes nothing by itself. To go back to stock, Creality has a guide and the files on "
              "https://www.creality.com/pages/download-creality-sonic-pad",
+}
+# Links for the devices this guide cannot root itself. These are community projects, not ours, and
+# none of the case-2/case-3 claims below are verified by JKS - they are reports from those projects.
+ROOT_HELP = {
+    'exploit_2025': 'https://gist.github.com/C0DEbrained/c6f508109e34f43a39f4c22e901408dd',
+    'nocry': 'https://github.com/destinal/nocry',
+}
+# A rough recovery outlook for someone who is already in (so --check has something to say): if the
+# board ever bricks, is there a low-level way back over USB? Keyed on the family install_root.sh reports.
+RECOVERY = {
+    'K1 or Nebula Pad': 'Ingenic X2000E. A bricked board can be brought back over USB boot (e.g. nocry, '
+                        '%s) - best installed before trouble. The 2025 K1C chip (X2600E) is locked and is NOT this.' % ROOT_HELP['nocry'],
+    'K2': 'no community low-level recovery tool was found for the K2 family. Keep a stock firmware file '
+          'from Creality on a USB stick as your only sure way back.',
+    'Sonic Pad': 'Allwinner. Recoverable over USB (FEL mode) with PhoenixSuit and a USB-A-to-USB-A cable, '
+                 'or with the recessed pinhole button if the software way fails.',
 }
 
 
@@ -411,23 +428,26 @@ def home_for(facts):
     return conf.rsplit('/', 2)[0] + '/JaCaL-Klipper-Suite'
 
 
-def install(remote, facts):
+def install(remote, facts, no_engine=False):
     data = bundle()
     if facts.get('free', '').isdigit() and int(facts['free']) < 50:
         raise Stop('only %s MB free on the printer. Make room first (old G-code files).' % facts['free'])
     where = home_for(facts)
     conf = quote('--config=' + facts['conf'])
+    flag = ' --no-engine' if no_engine else ''
     say('sending JKS to %s (%d KB) and having its installer look around' % (where, len(data) // 1024))
     code, out, bad = remote.run('d=%s; if [ -d "$d/.git" ]; then echo JKSGIT; exit 0; fi; mkdir -p "$d" && cd "$d" && gzip -dc | tar xf - '
-                                '&& sh ./install_root.sh --check %s' % (quote(where), conf), data)
+                                '&& sh ./install_root.sh --check%s %s' % (quote(where), flag, conf), data)
     if 'JKSGIT' in out:
         raise Stop('%s was made with git. Update it there with: git pull --ff-only, then: sh install_root.sh' % where)
     print(out.rstrip())
     if code:
         raise Stop('that did not work, so JKS was not installed. %s' % bad[-300:])
+    say('Engine too: crash reports, Spoolman and slicer checks (needs Python 3 on the printer).' if not no_engine
+        else 'Macros only, no JKS Engine (--no-engine).')
     if not yes('Install JKS now?'):
         raise Stop('JKS is on the printer in %s but not installed. Your config was not touched.' % where)
-    code, out, bad = remote.run('cd %s && sh ./install_root.sh %s' % (quote(where), conf))
+    code, out, bad = remote.run('cd %s && sh ./install_root.sh%s %s' % (quote(where), flag, conf))
     print(out.rstrip())
     if code:
         raise Stop('the installer stopped. %s' % bad[-300:])
@@ -474,6 +494,28 @@ def put_moonraker(host, remote, facts, deck):
         say('open http://%s:7140 in your browser: that is JKS Deck.' % host)
 
 
+def root_paths():
+    """The three kinds of device, for someone deciding whether they can root it at all.
+    Prints only; adds no ssh call and asks nothing."""
+    say()
+    say('There are three kinds of device, and only the first has a root switch this guide can use:')
+    say('  1. Root switch on the screen: K1 / K1C / K1 Max / K1 SE, the K2 family, the')
+    say('     Ender-3 V3 family, Nebula Pad, and the Sonic Pad on 2024-and-earlier firmware.')
+    say('     Turn it on, then run this guide. This is the supported way.')
+    say('  2. No root menu, but the chip is still open: the 2025 K1C and newer K1-series,')
+    say('     where Creality took the menu away. People get in with a community software')
+    say('     exploit, not a cable - it is a bug, it is not part of JKS, and a firmware')
+    say('     update can close it again. At your own risk: %s' % ROOT_HELP['exploit_2025'])
+    say('  3. Secure boot locked: X2600E boards, the 2025 K1C chip. The chip checks a')
+    say('     signature before it runs anything, so USB boot and the board buttons do not')
+    say('     help - it answers the PC but refuses unsigned code, and that is permanent.')
+    say('     There is no software way in. Stop here.')
+    say()
+    say('The screen tells you which you have: a "Root account" menu means case 1. No such')
+    say('menu on a 2025 K1C or later means case 2 or 3, and this guide cannot do it for you.')
+    say('Cases 2 and 3 are community reports, not checked by JKS.')
+
+
 def go(a):
     say('JKS root guide. Tested on fake printers only so far, so stay with the printer.')
     if not shutil.which('ssh') and not os.environ.get('JKS_SSH'):
@@ -482,7 +524,12 @@ def go(a):
     if not re.match(r'^[A-Za-z0-9][A-Za-z0-9.:_-]*$', host):
         raise Stop('that is not an address.')
     if not port_open(host, a.ssh_port):
-        if a.check or a.backup or a.restore:
+        if a.check:
+            say('ssh is closed on %s, so root is not switched on yet (or this device cannot be rooted this way).' % host)
+            root_paths()
+            raise Stop('ssh is closed, so there is nothing on the printer to look at yet. '
+                       'Switch root on (case 1 above), then run --check again.')
+        if a.backup or a.restore:
             raise Stop('ssh is closed on %s. Run this without options and it shows how to switch root on.' % host)
         guide(host)
     say('ssh is open. Log in with the user "%s" and the password the screen showed. You type it into ssh, once for each step.' % a.user)
@@ -491,6 +538,9 @@ def go(a):
     report(host, facts)
     check_ok(facts)
     if a.check:
+        say('rooted:          yes - ssh is open, so this device has the screen root switch (case 1).')
+        say('recovery:        %s' % RECOVERY.get(facts.get('family'),
+                                                  'unknown board. Keep a stock firmware file from the maker as your way back.'))
         say('only looked, nothing was changed.')
         return 0
     if a.restore:
@@ -521,7 +571,7 @@ def go(a):
     path = backup(remote, facts, a.folder)
     if pad:
         put_moonraker(host, remote, facts, deck)
-    install(remote, facts)
+    install(remote, facts, a.no_engine)
     say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % (host, path))
     if facts.get('included') != '1' and not add_line(host, facts):
         say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg as shown above, then restart Klipper.')
@@ -533,6 +583,7 @@ def main(argv=None):
     ap.add_argument('host', nargs='?', default='')
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--backup', action='store_true')
+    ap.add_argument('--no-engine', action='store_true', help='install the macros only, not JKS Engine')
     ap.add_argument('--restore', default='', metavar='FILE')
     ap.add_argument('--config', default='', help='the folder printer.cfg is in, if it finds the wrong one')
     ap.add_argument('--user', default='root')

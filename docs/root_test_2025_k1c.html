@@ -96,6 +96,8 @@
 
 <p><b>2. Run the guide from your PC</b> (no <code>--check</code> this time):</p>
 <div class="cmd" data-cmd="python tools/jks_root.py {IP}"></div>
+<p>This installs the macros <b>and</b> JKS Engine. Want the macros only (lighter, no Python service)? Add <code>--no-engine</code>:</p>
+<div class="cmd" data-cmd="python tools/jks_root.py {IP} --no-engine"></div>
 <p>It will, asking you before every change: look at the printer and show you what it found, save a backup of your config to your PC, offer to put Moonraker and JKS Deck on it if it has none, send JKS over and install it, add one line to <code>printer.cfg</code>, and restart Klipper — undoing itself if that fails. Your own SSH asks for the printer password once per step. The tool never sees it.</p>
 
 <p><b>3. Check it worked.</b> In the Mainsail or Fluidd console:</p>

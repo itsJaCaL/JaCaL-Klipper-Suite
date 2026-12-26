@@ -49,6 +49,10 @@ This is the real test. Low risk: the guide saves a backup to your PC before it c
 
     python tools/jks_root.py YOUR_IP
 
+This installs the macros **and** JKS Engine. Want the macros only (lighter, no Python service)? Add `--no-engine`:
+
+    python tools/jks_root.py YOUR_IP --no-engine
+
 It will, asking you before every change:
 
 - look at the printer and show you what it found,

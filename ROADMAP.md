@@ -104,6 +104,8 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
 
 **0.5.0, input shaper in words (Macro and Engine):** `jks/calibrations/shaper.cfg`. Step 7 with an accelerometer goes through Engine when it has the `shaper` feature (older Engine: plain SHAPER_CALIBRATE as before). Engine runs SHAPER_CALIBRATE, reads Klipper's fitted shapers and pick for each axis, and says in words which shaper, what it does, how much ringing is left, the max_accel it allows against printer.cfg's, a lighter shaper when it is nearly as good, two strong peaks in the csv (something loose), and under 30 Hz. Saved as `jks_shaper_auto`; Save and restart uses SAVE_CONFIG. Not yet run on a real printer.
 
+**0.6.15 (Macro) and Engine 0.6.11:** `engine/jks_convert.py` changes a sliced file to another material: one layer in memory at a time, limits per `;TYPE:` label (`SPEEDS`), flow from the Max flow result (or scaled from the other material's), fan by layer time, shrink by scaling X, Y, I, J and E around the middle of the part. `JKS_CHANGE_FILE`, `_JKS_PS_CHANGE` and `change_*` in the Engine. Absolute E files keep size and retraction. Next: a brim drawn around the first layer, and files with more than one filament. `JKS_SWAP_TEST` is the swap test and the tip test. `check_jks.py` now fails on two macros with the same name.
+
 **0.6.14 (Macro):** `jks/calibrations/mmu_tests.cfg` has the gate test (reads Happy Hare's per-gate counts from save_variables, v4 per unit and v3; runs from a timer because v4 writes them after the command) and the color change test (`colors` in the test print framework). `jks/calibrations/first_check.cfg` is `JKS_FIRST_CHECK`; parts that were good are kept in `jks_first_good`. `tools/jks_make_cfg.py` makes a printer.cfg from Klipper's samples. `tools/jks_pad_parts.py` fetches Moonraker 0.10.0 and its packages by checksum, `engine/root/jks_pad.py` installs and runs them with the Deck, and `engine/root/stand_ins/` replaces libnacl and streaming-form-data, which need compiled code. Checked by `check_pad.py` with the real Moonraker on Python 3.8. Not tried on a real pad, and not on MIPS.
 
 **0.6.13 (Macro) and Engine 0.6.10:** `read_3mf()` in `engine/jks_slicer.py` reads a 3MF with zipfile and iterparse, throwing each vertex away after use. `layout()` and `Job.spread()` place copies as one bigger mesh, so labels, supports and brim work as before. `bigger()` scales what `sides()` found, so a side keeps its number at any size. `SLICE_ONCE` settings are never saved. `add_line()` in `tools/jks_root.py` puts the include in printer.cfg through Moonraker, waits for Klipper, and undoes it on an error. Not run on a real printer or pad yet.
@@ -170,15 +172,16 @@ Goal: every calibration and tuning test a Klipper printer can do, in JKS. Macro 
   - Says which pad and firmware you have, whether it can be rooted, and what you could lose, before touching anything.
   - Backs up first and shows the way back to stock.
   - Installs what is missing (Moonraker and JKS Deck), then JKS, with the paths for their old Moonraker / Python.
+  - **Choose the parts (0.9):** the guide installs macros + Engine together now, with `--no-engine` for macros only. Add a Macro / Engine / Deck / Full chooser once the basic root path is proven on a real printer. Deck standalone — onto a printer that already runs Moonraker, like a rooted K1C — is the new part, and gets its own test rather than riding the first real-hardware run.
   - Makes a printer.cfg from your printer and parts, and checks motors, endstops, heaters and probe one at a time before the first home.
   - Every step can be run again and carries on where it stopped.
 - **JKS Mainsail**, both ways: the skin on the real Mainsail (look and buttons 0.6.6, JKS page 0.6.7) and JKSsail, a fork with JKS built in (started, local only). Fluidd's look is done in 0.6.8. JKSsail has a docs link behind every config section. Next: try them on Larry and Chris.
 - MMU setup and colour change tests (idea 2026-12-17, after the root maker). Today `_JKS_CAL_MMU` is only a list of buttons for Happy Hare's own commands.
   - **Guided Happy Hare setup:** one step at a time, checks what Happy Hare already has saved, says what to load where, reads the result back and only then moves on. Happy Hare still does the calibrating and saving.
   - **Gate test** (done in 0.6.14)**:** load and unload each gate several times, compare gear movement with the encoder, and name the gates that slip. Retry slower for slippery filament (silk) and suggest a per-gate speed.
-  - **Tip test:** cut or shape the tip a few times and check it reloads cleanly.
+  - **Tip test** (done in 0.6.15)**:** cut or shape the tip a few times and check it reloads cleanly.
   - **Colour change test** (done in 0.6.14)**:** two gates, dark to light and light to dark, purge amount rising in bands; pick the first clean band, give the flush volume for Orca.
-  - **Swap test:** many tool changes in a row with no print, counting failures and seconds per swap, before trusting a long print.
+  - **Swap test** (done in 0.6.15)**:** many tool changes in a row with no print, counting failures and seconds per swap, before trusting a long print.
   - Fixed first: the JKS load and unload now ask Happy Hare how it went instead of always saying it worked.
 
 ## After that: Phase 4, Engine extras

@@ -167,6 +167,7 @@ a = snap(root)
 code, out, _ = run('--check')
 ok('check: works and changes nothing', code == 0 and snap(root) == a and 'K1 or Nebula Pad' in out and 'Moonraker:       answers' in out)
 ok('check: one ssh call, nothing sent but the look', open(root + '.log').read().count('\n') == 1)
+ok('check: names the rooting case and the recovery route', 'case 1' in out and 'X2000E' in out and 'recovery:' in out)
 
 # the whole way on a K1
 code, out, left = run(answers=['y', 'y'])
@@ -202,6 +203,16 @@ with tarfile.open(evil, 'w:gz') as t:
 a = snap(root)
 ok('restore: refuses a file that reaches outside', run('--restore', evil, answers=['y'])[0] == 1 and snap(root) == a)
 ok('restore: refuses something else', run('--restore', WRAP, answers=['y'])[0] == 1 and snap(root) == a)
+
+# the Engine choice: a flag (default installs it, --no-engine leaves it out)
+root, conf = fake('/usr/data/printer_data')
+clear()
+code, out, _ = run(answers=['y', 'y'])
+ok('default: the installer runs without --no-engine', code == 0 and '--no-engine' not in open(root + '.log').read())
+root, conf = fake('/usr/data/printer_data')
+clear()
+code, out, _ = run('--no-engine', answers=['y', 'y'])
+ok('--no-engine: macros only, the flag reaches install_root.sh', code == 0 and '--no-engine' in open(root + '.log').read() and os.path.exists(conf + '/jks/jks_loader.cfg'))
 
 # saying no, printing, not knowing
 for what, answers, state in (('no to the start', ['n'], 'standby'), ('printing', ['y', 'y'], 'printing'), ('paused', ['y', 'y'], 'paused')):
@@ -397,7 +408,9 @@ for i, word in (('1', 'Root account information'), ('2', 'USB stick'), ('4', 'Co
     code, out, _ = run(answers=[i, '', 'stop'], port=SHUT)
     ok('root off, kind %s: shows where' % i, code == 1 and word in out and 'warranty' in out and 'still closed' in out)
 ok('root off: a wrong number stops', run(answers=['9'], port=SHUT)[0] == 1)
-ok('root off with --check: no questions', run('--check', port=SHUT)[0] == 1)
+code, out, _ = run('--check', port=SHUT)
+ok('root off with --check: no questions', code == 1)
+ok('root off with --check: shows the three cases', 'Secure boot locked' in out and 'case 2 or 3' in out and jr.ROOT_HELP['exploit_2025'] in out)
 
 # other layouts
 root, conf = fake('/mnt/UDISK', folder='printer_config')
