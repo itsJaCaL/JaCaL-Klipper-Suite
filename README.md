@@ -339,6 +339,8 @@ jks/                     <- replaced by updates
   profiles/              <- built-in materials
   aliases/               <- opt-in START_PRINT / PAUSE / LOAD_FILAMENT names, slicer G-codes, scaling
 test_files/              <- each Calibrate test as a G-code file, and ready-made STLs (linked to gcodes/JKS_tests)
+deck/                    <- JKS Deck, the page for your browser, and its source
+orca-sync/               <- the OrcaSlicer plugin for your results (local install)
 jks_user/                <- YOURS, never touched
   jks_user_config.cfg
   jks_user_materials.cfg

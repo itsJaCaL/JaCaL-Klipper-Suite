@@ -749,7 +749,7 @@ index b31df1f4d9e0f5b24ab71d1d716ca01ab12ad9e8..abaa99d454a12a5d2258a8474691bdf4
 +jks-deck.zip
 diff --git a/JKS-DECK.md b/JKS-DECK.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ceb3da1d40b4156a964d477bb7a0b59c865ee4f
+index 0000000000000000000000000000000000000000..a28c9a5d4841285e2d05c7f724f45bb0e72a7ca8
 --- /dev/null
 +++ b/JKS-DECK.md
 @@ -0,0 +1,72 @@
@@ -760,7 +760,7 @@ index 0000000000000000000000000000000000000000..3ceb3da1d40b4156a964d477bb7a0b59
 +supported by them, so report JKS Deck problems here, not there. Changed since 2026-12-23. The licence is
 +the same as Mainsail's: GPLv3, see `LICENSE`.
 +
-+**Not run on a real printer yet**, only on the demo printer below.
++**Beta.** It is installed on two real printers since 2026-12-24. The demo printer below shows it without one.
 +
 +Prefer to keep the normal Mainsail and its updates? Use the JKS skin instead
 +(`tools/jks_mainsail.py` in the JaCaL Klipper Suite). It adds the look, the buttons and a read-only
