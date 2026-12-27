@@ -43,7 +43,7 @@ import jks_convert
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.12'
+VERSION = '0.6.13'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl', 'change_file', 'add_brim']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
@@ -517,6 +517,9 @@ def read_slicer(head, tail, commands, sections, aliases):
         elif p.get('WAIT') != '1':
             tips.append('Add WAIT=1 to the start line and two _JKS_START_WAIT lines under it, so a heat soak waits '
                         'without pausing the print (JKS_SETUP shows them).')
+        if re.search(r'^SET_PRINT_STATS_INFO .*CURRENT_LAYER=', head, re.M | re.I) and 'TOTAL_LAYER=' not in head.upper():
+            tips.append('Add SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count] as the last line of the start G-code. '
+                        'Klipper ignores the layer number without it (JKS_SETUP shows it).')
     if 'before' in boxes:
         has_hook = '_JKS_LAYER_HOOK' in boxes['before'].upper() or '_JKS_LAYER_HOOK' in boxes.get('after', '').upper()
     else:

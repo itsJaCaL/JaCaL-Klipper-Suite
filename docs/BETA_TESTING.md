@@ -42,7 +42,7 @@ Then:
 1. Add `[include jks/jks_loader.cfg]` near the top of `printer.cfg`.
 2. Make sure `printer.cfg` has `[pause_resume]`, `[exclude_object]` and `[respond]`.
 3. Set up `[save_variables]` in `jks_user/jks_user_config.cfg` (instructions are in the file).
-4. Restart Moonraker, then Klipper. The console should say `JKS 0.6.17-macro ready`.
+4. Restart Moonraker, then Klipper. The console should say `JKS 0.6.18-macro ready` (or newer).
 5. Set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 6. Type `JKS_SETUP`. It walks you through material, nozzle, plate and park, and gives you the start G-code to paste. After that, `JKS` opens the menu.
 
@@ -56,7 +56,7 @@ Upload the `jks` and `jks_user` folders into your config folder from Mainsail or
 
     ~/JaCaL-Klipper-Suite/engine/install.sh
 
-It asks for your sudo password once to set up the service. Restart Moonraker afterwards. Type `_JKS_STATUS` and it should show `+ Engine 0.5.3`.
+It asks for your sudo password once to set up the service. Restart Moonraker afterwards. Type `_JKS_STATUS` and it should show `+ Engine` and its version.
 
 ## Your settings
 
@@ -83,10 +83,19 @@ Post in the JaCaL beta channel or open an issue on GitHub with:
 3. the console lines around it, and `klippy.log` if Klipper stopped
 4. the output of `_JKS_STATUS`
 
-## Coming soon
+## Extras you can try
 
-- automatic speed test (Engine), no checking by eye
-- calibration results read automatically and saved per spool
-- support for less common printers: CoreXZ, IDEX copy and mirror modes, tool changers
-- JKS for the Creality Nebula Pad and Sonic Pad
-- a JKS look for Mainsail and Fluidd
+All beta. The first two are for printers that already run well with JKS.
+
+- **Slice a small STL on the printer** (Engine): upload it, or use `JKS_SLICE`. See the [README](../README.md#print-a-small-stl-or-3mf-without-a-slicer).
+- **Speed curve** (Engine): JKS finds how fast your motors can go. In the speed test menu.
+- **JKS look and buttons in Mainsail or Fluidd**: see the [README](../README.md#jks-look-and-buttons-in-mainsail).
+- **JKS Deck**: a page for your browser with JKS built in, next to your normal Mainsail. See [deck/](../deck/README.md).
+- **JKS Orca Sync**: puts your results into your Orca profiles. See [orca-sync/](../orca-sync/README.md).
+
+The table at the top of the README says what has not run on a real printer yet. Try those only if you can stay with the printer.
+
+## Coming later
+
+- calibration results saved per spool
+- more for less common printers: IDEX copy and mirror modes, tool changers

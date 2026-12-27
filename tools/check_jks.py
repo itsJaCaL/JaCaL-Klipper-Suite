@@ -1690,7 +1690,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.17-macro', 'version in the link')
+    sim.require('jks_version=0.6.18-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -2057,7 +2057,7 @@ def scenario_stl(macros, delayed):
     sim.require('SDCARD_PRINT_FILE FILENAME=part_jks.gcode', 'the button prints the file')
     sim.out.clear(); sim.log.clear()
     for hw in ('ABS', ''):          # the wrong filament is loaded: JKS Engine can change the file
-        sim.step('_JKS_ENGINE_HELLO VERSION=0.6.12 FEATURES=slicer,slice_stl%s' % (',change_file,add_brim' if hw else ''))
+        sim.step('_JKS_ENGINE_HELLO VERSION=0.6.13 FEATURES=slicer,slice_stl%s' % (',change_file,add_brim' if hw else ''))
         sim.p['save_variables']['variables']['jks_material'] = 'ABS'
         sim.p['print_stats'].update(state='printing', filename='my part.gcode')
         sim.out.clear(); sim.log.clear()
@@ -4560,6 +4560,21 @@ def scenario_smart_soak(macros, delayed):
             err('[smart soak] %s: smart %s, stage %s' % (kw, st['job']['smart'], st['stage']))
 
 
+def scenario_orca_boxes(macros, delayed):
+    """The Orca boxes from the wizard, with and without a filament changer, are the ones in docs/ORCA_SETUP.md."""
+    with open(os.path.join(ROOT, 'docs', 'ORCA_SETUP.md'), encoding='utf-8') as f:
+        doc = f.read()
+    v = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4}})
+    sim = Sim(macros, delayed, v, 'Orca boxes')
+    st = v['gcode_macro _JKS_SETUP']
+    for key in ('orca_start', 'orca_mmu_start', 'orca_layer'):
+        if '\n'.join(st[key]) + '\n```' not in doc:
+            err('[orca boxes] %s in the wizard is not what docs/ORCA_SETUP.md says' % key)
+    for key in ('orca_start', 'orca_mmu_start'):
+        if st[key][-1] != 'SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]':
+            err('[orca boxes] %s does not tell Klipper how many layers there are' % key)
+
+
 def scenario_soak_wait(macros, delayed):
     """The soak holds the file without a pause; an older start G-code still gets paused."""
     start = '_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 SOAK=%s%s'
@@ -6088,7 +6103,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_mmu_tests, scenario_first_check):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_mmu_tests, scenario_first_check):
         m, d = build(load())
         try:
             fn(m, d)

@@ -2,6 +2,14 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.18 (Macro) and Engine 0.6.13
+
+- **Layer count on printers without a filament changer:** the Orca start G-code from `JKS_SETUP` and the Orca guide missed `SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]`. Klipper ignores the layer number without it. JKS cannot change your saved Orca profile: add that line yourself, as the last line of **Machine start G-code**.
+- JKS Engine tells you when a sliced file misses that line.
+- The beta guide is up to date again.
+
+After updating, restart Klipper, then JKS Engine.
+
 ## 0.6.17 (Macro)
 
 - **Skipping the last part:** when every part on the bed is skipped, the pause popup now says there is nothing left to print and offers to cancel. Before, Resume ran a hot nozzle through the rest of the file with nothing to print. It works for parts skipped in Mainsail or Fluidd too, once the print is paused.
