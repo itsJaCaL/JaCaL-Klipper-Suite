@@ -536,6 +536,12 @@ def scenario_chris(macros, delayed):
     sim.require('Skip a failed part', 'exclude menu offered')
     sim.step('_JKS_EXCLUDE_MENU')
     sim.step('_JKS_EXCLUDE NAME=CUBE_2')
+    sim.require('action:prompt_begin Print paused', 'one part left: the normal pause menu')
+    p['exclude_object']['excluded_objects'] = ['CUBE_1', 'CUBE_2']
+    sim.step('_JKS_PAUSE_MENU')
+    sim.require('action:prompt_begin Nothing left to print', 'all parts skipped: says so')
+    sim.require('Cancel print|JKS_CANCEL_PRINT', 'all parts skipped: offers to cancel')
+    p['exclude_object']['excluded_objects'] = []
     sim.fire('_JKS_PAUSE_COOL')
     if p['extruder']['target'] != 0:
         err('[Chris] nozzle not cooled while paused')
@@ -1684,7 +1690,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.16-macro', 'version in the link')
+    sim.require('jks_version=0.6.17-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')

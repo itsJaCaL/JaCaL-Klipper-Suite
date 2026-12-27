@@ -2,6 +2,12 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.6.17 (Macro)
+
+- **Skipping the last part:** when every part on the bed is skipped, the pause popup now says there is nothing left to print and offers to cancel. Before, Resume ran a hot nozzle through the rest of the file with nothing to print. It works for parts skipped in Mainsail or Fluidd too, once the print is paused.
+
+After updating, restart Klipper. JKS Engine did not change.
+
 ## 0.6.16 (Macro) and Engine 0.6.12
 
 Not run on a real printer yet: the brim has only been tested on the PC, with real sliced files and in the real Klipper software.

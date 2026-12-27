@@ -517,6 +517,19 @@ def skipped(k, tmp):
             got = k.get('save_variables')['variables'].get('jks_slice')
             if e or want is not None and got != want or want is None and got['walls'] != 4:
                 return ['JKS_SLICE_NUMBERS %s: %s, saved %r' % (line, e, got)]
+    if has:                             # the pause popup, when parts are skipped one by one
+        k.run('EXCLUDE_OBJECT_DEFINE RESET=1')
+        for n in 'AB':
+            k.run('EXCLUDE_OBJECT_DEFINE NAME=part_%s' % n)
+        for n, want in (('A', 'Print paused'), ('B', 'Nothing left to print')):
+            k.until(lambda: False, 0.1)
+            k.out.clear()
+            e = k.run('_JKS_EXCLUDE NAME=part_%s' % n)
+            k.until(lambda: any('prompt_begin' in q for q in k.out), 3)
+            if e or not any('prompt_begin ' + want in q for q in k.out):
+                return ['skipping part %s: %s, no popup %r in %r' % (n, e, want, k.out[-6:])]
+        k.run('_JKS_PROMPT_CLOSE')
+        k.run('EXCLUDE_OBJECT_DEFINE RESET=1')
     tris = []
     for d in (0, 30):
         c = [(d + x, y, z) for z in (0, 3) for x, y in ((0, 0), (12, 0), (12, 12), (0, 12))]
