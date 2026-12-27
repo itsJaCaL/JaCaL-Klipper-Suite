@@ -2,6 +2,12 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## JKS Deck, 2026-12-28
+
+- **Choosing a file on a phone:** a phone can drop the connection while its file picker is open. The Deck then rebuilt the page, forgot the file you picked and said nothing. Now it uploads it, on the Slice page and in the file lists.
+
+JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.
+
 ## 0.6.18 (Macro) and Engine 0.6.13
 
 - **Layer count on printers without a filament changer:** the Orca start G-code from `JKS_SETUP` and the Orca guide missed `SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]`. Klipper ignores the layer number without it. JKS cannot change your saved Orca profile: add that line yourself, as the last line of **Machine start G-code**.

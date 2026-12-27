@@ -1,6 +1,6 @@
 diff --git a/.github/workflows/label-actions.yml b/.github/workflows/label-actions.yml
 deleted file mode 100644
-index 143df6e80d46306f2a5ad52ff3fc391dc82ed836..0000000000000000000000000000000000000000
+index 143df6e..0000000
 --- a/.github/workflows/label-actions.yml
 +++ /dev/null
 @@ -1,15 +0,0 @@
@@ -21,7 +21,7 @@ index 143df6e80d46306f2a5ad52ff3fc391dc82ed836..00000000000000000000000000000000
 -      - uses: dessant/label-actions@v5
 diff --git a/.github/workflows/pr-checks.yml b/.github/workflows/pr-checks.yml
 deleted file mode 100644
-index ce699c7ad2e98f17243e3469a8fa6b905b64f77e..0000000000000000000000000000000000000000
+index ce699c7..0000000
 --- a/.github/workflows/pr-checks.yml
 +++ /dev/null
 @@ -1,150 +0,0 @@
@@ -177,7 +177,7 @@ index ce699c7ad2e98f17243e3469a8fa6b905b64f77e..00000000000000000000000000000000
 -          path: bundle-report.md
 diff --git a/.github/workflows/pr-comment.yml b/.github/workflows/pr-comment.yml
 deleted file mode 100644
-index f9fc7036e98f5c12492802ed18dca139db1f329b..0000000000000000000000000000000000000000
+index f9fc703..0000000
 --- a/.github/workflows/pr-comment.yml
 +++ /dev/null
 @@ -1,76 +0,0 @@
@@ -259,7 +259,7 @@ index f9fc7036e98f5c12492802ed18dca139db1f329b..00000000000000000000000000000000
 -          comment-tag: bundle-report
 diff --git a/.github/workflows/pr-title.yml b/.github/workflows/pr-title.yml
 deleted file mode 100644
-index 25422df781ce4797aab9a92d67482871ad69127a..0000000000000000000000000000000000000000
+index 25422df..0000000
 --- a/.github/workflows/pr-title.yml
 +++ /dev/null
 @@ -1,35 +0,0 @@
@@ -300,7 +300,7 @@ index 25422df781ce4797aab9a92d67482871ad69127a..00000000000000000000000000000000
 -            ignore-semantic-pull-request
 diff --git a/.github/workflows/publish_docker.yml b/.github/workflows/publish_docker.yml
 deleted file mode 100644
-index 28d7bfb59d3ec52e2e68ef49f53f3ed7df9fd9f5..0000000000000000000000000000000000000000
+index 28d7bfb..0000000
 --- a/.github/workflows/publish_docker.yml
 +++ /dev/null
 @@ -1,86 +0,0 @@
@@ -392,7 +392,7 @@ index 28d7bfb59d3ec52e2e68ef49f53f3ed7df9fd9f5..00000000000000000000000000000000
 -          labels: ${{ steps.meta-unprivileged.outputs.labels }}
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
 deleted file mode 100644
-index 274b0acd57d46ad9ad4b83d9f357a9f4b3ca92a5..0000000000000000000000000000000000000000
+index 274b0ac..0000000
 --- a/.github/workflows/release.yml
 +++ /dev/null
 @@ -1,161 +0,0 @@
@@ -559,7 +559,7 @@ index 274b0acd57d46ad9ad4b83d9f357a9f4b3ca92a5..00000000000000000000000000000000
 -          git push origin master
 diff --git a/.github/workflows/stale.yml b/.github/workflows/stale.yml
 deleted file mode 100644
-index a4cfd095a2b8c3249b4a3d510cd595b013d013b6..0000000000000000000000000000000000000000
+index a4cfd09..0000000
 --- a/.github/workflows/stale.yml
 +++ /dev/null
 @@ -1,56 +0,0 @@
@@ -621,7 +621,7 @@ index a4cfd095a2b8c3249b4a3d510cd595b013d013b6..00000000000000000000000000000000
 -            *PS: I'm just an automated script, not a real sailor.*
 diff --git a/.github/workflows/vouch-check-pr.yml b/.github/workflows/vouch-check-pr.yml
 deleted file mode 100644
-index 46cd83318e0434d1649bdd9295f6f29316d39621..0000000000000000000000000000000000000000
+index 46cd833..0000000
 --- a/.github/workflows/vouch-check-pr.yml
 +++ /dev/null
 @@ -1,54 +0,0 @@
@@ -681,7 +681,7 @@ index 46cd83318e0434d1649bdd9295f6f29316d39621..00000000000000000000000000000000
 -          gh pr edit "$PR" --repo "$REPO" --remove-label "unvouched" || true
 diff --git a/.github/workflows/vouch-manage-by-issue.yml b/.github/workflows/vouch-manage-by-issue.yml
 deleted file mode 100644
-index f756e28dfd8347783238c1e70ffc8c9aa101f132..0000000000000000000000000000000000000000
+index f756e28..0000000
 --- a/.github/workflows/vouch-manage-by-issue.yml
 +++ /dev/null
 @@ -1,53 +0,0 @@
@@ -739,7 +739,7 @@ index f756e28dfd8347783238c1e70ffc8c9aa101f132..00000000000000000000000000000000
 -            /repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions \
 -            -f content=+1
 diff --git a/.gitignore b/.gitignore
-index b31df1f4d9e0f5b24ab71d1d716ca01ab12ad9e8..abaa99d454a12a5d2258a8474691bdf43df1a98c 100644
+index b31df1f..abaa99d 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -21,3 +21,4 @@ cypress/screenshots/
@@ -749,10 +749,10 @@ index b31df1f4d9e0f5b24ab71d1d716ca01ab12ad9e8..abaa99d454a12a5d2258a8474691bdf4
 +jks-deck.zip
 diff --git a/JKS-DECK.md b/JKS-DECK.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..a28c9a5d4841285e2d05c7f724f45bb0e72a7ca8
+index 0000000..10826e7
 --- /dev/null
 +++ b/JKS-DECK.md
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,74 @@
 +# JKS Deck
 +
 +Mainsail with JKS (JaCaL Klipper Suite) built in. This is a changed copy of
@@ -779,6 +779,8 @@ index 0000000000000000000000000000000000000000..a28c9a5d4841285e2d05c7f724f45bb0
 +  It asks how the part should lie, with a picture of each way, and shows a bar with the time left while it slices
 +  (JKS 0.6.12 or newer).
 +- **Copies and Size** on the Slice page, for one file at a time, and `.3mf` files next to `.stl` (JKS 0.6.13 or newer).
++- **Choosing a file on a phone:** a phone can drop the connection while its file picker is open. Mainsail then rebuilds
++  the page and forgets the file you pick. On the Slice page and in the file lists the Deck uploads it anyway.
 +- **Quiet connection:** after 10 quiet seconds the page asks the printer if it is still there before it reconnects.
 +- **JKS theme**, on by default. All of Mainsail's own themes are still there in Settings, UI Settings.
 +- **Docs links** in the config editor: a "docs" button behind every `[section]`, for Klipper, Moonraker, JKS and
@@ -826,7 +828,7 @@ index 0000000000000000000000000000000000000000..a28c9a5d4841285e2d05c7f724f45bb0
 +
 +`upstream` is Mainsail's repository. Never push there.
 diff --git a/README.md b/README.md
-index 0616d054a964decbb0c4a21c1a3b9d936d165ba1..74a89f81080ab28616e03b53667e5271f9717d15 100644
+index 0616d05..74a89f8 100644
 --- a/README.md
 +++ b/README.md
 @@ -1,3 +1,5 @@
@@ -836,7 +838,7 @@ index 0616d054a964decbb0c4a21c1a3b9d936d165ba1..74a89f81080ab28616e03b53667e5271
    <a>
      <img src="https://raw.githubusercontent.com/mainsail-crew/docs/master/assets/img/logo.png" alt='Mainsail logo' height="152">
 diff --git a/eslint.config.mjs b/eslint.config.mjs
-index 79ca392c038330c88f1eb161567754a8f5d1e34e..feab329b223f08993b4031a1450b80e377ded8da 100644
+index 79ca392..feab329 100644
 --- a/eslint.config.mjs
 +++ b/eslint.config.mjs
 @@ -39,7 +39,7 @@ export default defineConfigWithVueTs(
@@ -849,7 +851,7 @@ index 79ca392c038330c88f1eb161567754a8f5d1e34e..feab329b223f08993b4031a1450b80e3
              globals: globals.node,
          },
 diff --git a/index.html b/index.html
-index 8861e8fad5b4abb9c619128bf9f5cb94f6337242..f5311142de4d250022847174caa771422b779f5c 100644
+index 8861e8f..f531114 100644
 --- a/index.html
 +++ b/index.html
 @@ -4,8 +4,8 @@
@@ -882,7 +884,7 @@ index 8861e8fad5b4abb9c619128bf9f5cb94f6337242..f5311142de4d250022847174caa77142
          </noscript>
          <div id="app"></div>
 diff --git a/package.json b/package.json
-index c425ee3eb6dcc4e6559672f5561734ffa3315dd3..c30ec2f9f1e7e09d4bf0b05d61dc3a2ae237415a 100644
+index c425ee3..c30ec2f 100644
 --- a/package.json
 +++ b/package.json
 @@ -11,6 +11,7 @@
@@ -894,7 +896,7 @@ index c425ee3eb6dcc4e6559672f5561734ffa3315dd3..c30ec2f9f1e7e09d4bf0b05d61dc3a2a
          "format": "npm run format:base -- --write",
          "format:base": "prettier .",
 diff --git a/public/config.json b/public/config.json
-index d28bd65eb0131270ef4319aafcfa1b577395a921..1b231e10a016f99fa18d5f13421291d0f98588fa 100644
+index d28bd65..1b231e1 100644
 --- a/public/config.json
 +++ b/public/config.json
 @@ -1,7 +1,7 @@
@@ -908,7 +910,7 @@ index d28bd65eb0131270ef4319aafcfa1b577395a921..1b231e10a016f99fa18d5f13421291d0
      "path": null,
 diff --git a/public/css/themes/jks.css b/public/css/themes/jks.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5050d06c5a2a87c8d867ef29121542401b68a3f
+index 0000000..e5050d0
 --- /dev/null
 +++ b/public/css/themes/jks.css
 @@ -0,0 +1,73 @@
@@ -1061,7 +1063,7 @@ gxtIv$&#!#^11@CiTNN3q(EtDd07*qoM6N<$f(R=c1ONa4
 
 diff --git a/public/img/themes/sidebarLogo-jks.svg b/public/img/themes/sidebarLogo-jks.svg
 new file mode 100644
-index 0000000000000000000000000000000000000000..29ea675f2fcf1ba2f52c1b81fde499844dd08635
+index 0000000..29ea675
 --- /dev/null
 +++ b/public/img/themes/sidebarLogo-jks.svg
 @@ -0,0 +1,3 @@
@@ -1070,7 +1072,7 @@ index 0000000000000000000000000000000000000000..29ea675f2fcf1ba2f52c1b81fde49984
 +<g fill="none" stroke="#ff2e93" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M196 76 V88 M196 112 V124 Q196 146 178 146 Q162 146 160 131"/><polygon points="182,88 210,88 196,110" fill="#ff2e93"/><line x1="181" y1="112" x2="211" y2="112"/><circle cx="160" cy="126" r="4.5" fill="#0b0b0d" stroke="#3dff7a" stroke-width="1"/></g></g></svg>
 \ No newline at end of file
 diff --git a/src/App.vue b/src/App.vue
-index fef98b0de4b374f45e56fce448d3c54475723c56..6b6ca7edb72fc129d76eae1e54c8bd03414be075 100644
+index fef98b0..6b6ca7e 100644
 --- a/src/App.vue
 +++ b/src/App.vue
 @@ -26,6 +26,7 @@
@@ -1109,7 +1111,7 @@ index fef98b0de4b374f45e56fce448d3c54475723c56..6b6ca7edb72fc129d76eae1e54c8bd03
          // remove linked CSS file if it exists
          const style = document.getElementById('theme-css')
 diff --git a/src/components/TheFullscreenUpload.vue b/src/components/TheFullscreenUpload.vue
-index a10f40d52ab7001a28293b9c97be9928ced558e6..a6aa02b26f12e1294cb4a4934991cb550fe12f43 100644
+index a10f40d..a6aa02b 100644
 --- a/src/components/TheFullscreenUpload.vue
 +++ b/src/components/TheFullscreenUpload.vue
 @@ -6,6 +6,7 @@
@@ -1131,7 +1133,7 @@ index a10f40d52ab7001a28293b9c97be9928ced558e6..a6aa02b26f12e1294cb4a4934991cb55
              let path = ''
              if (this.currentRoute === '/files' && isGcode) path = this.currentPathGcodes
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
-index b47553d0f54021f3fe1671e9625128d8541c9a1f..79c08327fc803fc97b2e7cd85dc74cc464430d40 100644
+index b47553d..79c0832 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
 +++ b/src/components/dialogs/MacroPromptButton.vue
 @@ -7,6 +7,7 @@ import { Component, Mixins, Prop } from 'vue-property-decorator'
@@ -1153,8 +1155,93 @@ index b47553d0f54021f3fe1671e9625128d8541c9a1f..79c08327fc803fc97b2e7cd85dc74cc4
      }
  }
  </script>
+diff --git a/src/components/files/FileBrowser.vue b/src/components/files/FileBrowser.vue
+index d13cbba..644b15b 100644
+--- a/src/components/files/FileBrowser.vue
++++ b/src/components/files/FileBrowser.vue
+@@ -36,22 +36,14 @@
+                             @click="openDeleteDialog(selected)">
+                             <v-icon>{{ mdiDelete }}</v-icon>
+                         </v-btn>
+-                        <template v-if="uploadAccept !== null">
+-                            <input
+-                                ref="fileUpload"
+-                                type="file"
+-                                :accept="uploadAccept.join(', ')"
+-                                class="d-none"
+-                                multiple
+-                                @change="uploadFiles" />
+-                            <v-btn
+-                                :title="$t('Files.UploadFile')"
+-                                class="px-2 minwidth-0 ml-3"
+-                                :loading="isUploading"
+-                                @click="fileUpload.click()">
+-                                <v-icon>{{ mdiUpload }}</v-icon>
+-                            </v-btn>
+-                        </template>
++                        <v-btn
++                            v-if="uploadAccept !== null"
++                            :title="$t('Files.UploadFile')"
++                            class="px-2 minwidth-0 ml-3"
++                            :loading="isUploading"
++                            @click="chooseFiles">
++                            <v-icon>{{ mdiUpload }}</v-icon>
++                        </v-btn>
+                         <v-btn
+                             v-if="canCreateFile"
+                             :title="$t('Files.CreateFile')"
+@@ -232,7 +224,7 @@
+ </template>
+ 
+ <script lang="ts">
+-import { Component, Mixins, Prop, Ref, Watch } from 'vue-property-decorator'
++import { Component, Mixins, Prop, Watch } from 'vue-property-decorator'
+ import type { LongpressEvent } from '@/directives/longpress'
+ import BaseMixin from '@/components/mixins/base'
+ import FilesDeleteDialog from '@/components/dialogs/files/FilesDeleteDialog.vue'
+@@ -240,6 +232,7 @@ import FilesNameDialog from '@/components/dialogs/files/FilesNameDialog.vue'
+ import PathNavigation from '@/components/ui/PathNavigation.vue'
+ import { escapePath, formatFilesize, generateTimestamp, sortFiles } from '@/plugins/helpers'
+ import { CLOSE_CONTEXT_MENU, EventBus } from '@/plugins/eventBus'
++import { pickFiles } from '@/jks/pickFiles'
+ import { getUploadLoadingName, joinPath, normalizePath, splitPath } from '@/store/files/helpers'
+ import { FileStateDirectoryListing, FileStateFile, FileUploadItem } from '@/store/files/types'
+ import type { FileBrowserColumn, FileRelatedFilesGetter, FilesNameDialogMode } from '@/components/files/types'
+@@ -314,7 +307,6 @@ export default class FileBrowser extends Mixins(BaseMixin) {
+     @Prop({ type: Function, default: null }) readonly relatedFiles!: FileRelatedFilesGetter | null
+     /** Writable root in which the zip archives of downloads are created */
+     @Prop({ type: String, default: 'config' }) readonly zipRoot!: string
+-    @Ref() readonly fileUpload!: HTMLInputElement
+ 
+     page = 1
+     isDownloadingZip = false
+@@ -528,15 +520,16 @@ export default class FileBrowser extends Mixins(BaseMixin) {
+         this.updateSelected([])
+     }
+ 
+-    async uploadFiles() {
+-        const files: FileUploadItem[] = [...(this.fileUpload.files ?? [])].map((file) => ({
+-            file,
+-            root: this.root,
+-            path: this.currentPath,
+-        }))
+-        this.fileUpload.value = ''
++    chooseFiles() {
++        // the folder that is open now: the page can be gone when the files are picked
++        const { root, currentPath: path } = this
++        pickFiles(this.uploadAccept ?? [], (picked) => this.uploadFiles(picked, root, path))
++    }
++
++    async uploadFiles(picked: File[], root: string, path: string) {
++        const files: FileUploadItem[] = picked.map((file) => ({ file, root, path }))
+ 
+-        await this.$store.dispatch('files/uploadFiles', { files, loading: getUploadLoadingName(this.root) })
++        await this.$store.dispatch('files/uploadFiles', { files, loading: getUploadLoadingName(root) })
+     }
+ 
+     onDragStart(e: DragEvent, item: FileStateFile) {
 diff --git a/src/components/inputs/Codemirror.vue b/src/components/inputs/Codemirror.vue
-index da5b8a04cbcb00bb73c59d442307259f544c545f..7e375d29367f48dbdb2a4c4bfaca2e88f14955d6 100644
+index da5b8a0..7e375d2 100644
 --- a/src/components/inputs/Codemirror.vue
 +++ b/src/components/inputs/Codemirror.vue
 @@ -16,7 +16,7 @@ import { EditorState, Prec } from '@codemirror/state'
@@ -1179,7 +1266,7 @@ index da5b8a04cbcb00bb73c59d442307259f544c545f..7e375d29367f48dbdb2a4c4bfaca2e88
  
          if (['cfg', 'conf'].includes(this.fileExtension))
 diff --git a/src/components/mixins/settingsGeneralDatabase.ts b/src/components/mixins/settingsGeneralDatabase.ts
-index f2e6e577b46e5fcefe9508bb76f8836114d89bd0..25e2f7bdcd01edce3688582292137fcf5a662e02 100644
+index f2e6e57..25e2f7b 100644
 --- a/src/components/mixins/settingsGeneralDatabase.ts
 +++ b/src/components/mixins/settingsGeneralDatabase.ts
 @@ -1,5 +1,6 @@
@@ -1202,7 +1289,7 @@ index f2e6e577b46e5fcefe9508bb76f8836114d89bd0..25e2f7bdcd01edce3688582292137fcf
                  // read json
                  .then((response) => response?.json())
 diff --git a/src/components/mixins/theme.ts b/src/components/mixins/theme.ts
-index bb1bf7fb8fe2dd14d20970094fb086bd0562e0fb..c2d1aa27d3a1a44a69d117caa49629ee34239e1c 100644
+index bb1bf7f..c2d1aa2 100644
 --- a/src/components/mixins/theme.ts
 +++ b/src/components/mixins/theme.ts
 @@ -58,12 +58,14 @@ export default class ThemeMixin extends Vue {
@@ -1255,7 +1342,7 @@ index bb1bf7fb8fe2dd14d20970094fb086bd0562e0fb..c2d1aa27d3a1a44a69d117caa49629ee
      }
  }
 diff --git a/src/components/panels/GcodefilesPanel.vue b/src/components/panels/GcodefilesPanel.vue
-index 59ad9adaa0fe37655ed22311e8869101baf801f7..185e88d4a286b78a711e257e7adacd393348a2fc 100644
+index 59ad9ad..185e88d 100644
 --- a/src/components/panels/GcodefilesPanel.vue
 +++ b/src/components/panels/GcodefilesPanel.vue
 @@ -182,7 +182,8 @@ export default class GcodefilesPanel extends Mixins(BaseMixin, ControlMixin, Gco
@@ -1269,7 +1356,7 @@ index 59ad9adaa0fe37655ed22311e8869101baf801f7..185e88d4a286b78a711e257e7adacd39
  
      get existsJobQueue() {
 diff --git a/src/components/settings/SettingsUiSettingsTab.vue b/src/components/settings/SettingsUiSettingsTab.vue
-index 2962f257403f0b7cd620a6e5d40de57fcb30edb5..d6de0a270368da45362ca63f490a9b103dff72b9 100644
+index 2962f25..d6de0a2 100644
 --- a/src/components/settings/SettingsUiSettingsTab.vue
 +++ b/src/components/settings/SettingsUiSettingsTab.vue
 @@ -56,6 +56,56 @@
@@ -1372,7 +1459,7 @@ index 2962f257403f0b7cd620a6e5d40de57fcb30edb5..d6de0a270368da45362ca63f490a9b10
      }
 diff --git a/src/jks/SectionDocsLinks.ts b/src/jks/SectionDocsLinks.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ab087a9ca734e3285e8d787e8f13bc7cd6293b3
+index 0000000..8ab087a
 --- /dev/null
 +++ b/src/jks/SectionDocsLinks.ts
 @@ -0,0 +1,81 @@
@@ -1459,7 +1546,7 @@ index 0000000000000000000000000000000000000000..8ab087a9ca734e3285e8d787e8f13bc7
 +}
 diff --git a/src/jks/colors.ts b/src/jks/colors.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0eb84fa46d781865dc13209d19ccac685d82aaab
+index 0000000..0eb84fa
 --- /dev/null
 +++ b/src/jks/colors.ts
 @@ -0,0 +1,44 @@
@@ -1509,7 +1596,7 @@ index 0000000000000000000000000000000000000000..0eb84fa46d781865dc13209d19ccac68
 +}
 diff --git a/src/jks/macros.ts b/src/jks/macros.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..99a58f1b6fa9ff4759f927b672a4615567868b34
+index 0000000..99a58f1
 --- /dev/null
 +++ b/src/jks/macros.ts
 @@ -0,0 +1,84 @@
@@ -1599,7 +1686,7 @@ index 0000000000000000000000000000000000000000..99a58f1b6fa9ff4759f927b672a46155
 +}
 diff --git a/src/jks/model.ts b/src/jks/model.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad80e67fbfd052f7e8912cb20b8265e39415260d
+index 0000000..ad80e67
 --- /dev/null
 +++ b/src/jks/model.ts
 @@ -0,0 +1,185 @@
@@ -1788,9 +1875,41 @@ index 0000000000000000000000000000000000000000..ad80e67fbfd052f7e8912cb20b8265e3
 +export function slicedFileToView(command: string): string | null {
 +    return /^_JKS_SLICE_LOOK FILE=([A-Za-z0-9._-]+_jks\.gcode)$/.exec(command.trim())?.[1] ?? null
 +}
+diff --git a/src/jks/pickFiles.ts b/src/jks/pickFiles.ts
+new file mode 100644
+index 0000000..dc314c3
+--- /dev/null
++++ b/src/jks/pickFiles.ts
+@@ -0,0 +1,26 @@
++let input: HTMLInputElement | null = null
++
++/**
++ * Opens the file picker of the browser and passes on what was picked.
++ *
++ * The input is not part of a page: a phone cuts the connection while its file picker is open, App.vue then removes
++ * the page, and an input in that page loses the picked files.
++ */
++export function pickFiles(accept: string[], picked: (files: File[]) => void): void {
++    input?.remove()
++
++    const element = document.createElement('input')
++    input = element
++    element.type = 'file'
++    element.accept = accept.join(', ')
++    element.multiple = true
++    element.style.display = 'none'
++    element.addEventListener('change', () => {
++        const files = [...(element.files ?? [])]
++        element.remove()
++        if (input === element) input = null
++        if (files.length) picked(files)
++    })
++    document.body.appendChild(element)
++    element.click()
++}
 diff --git a/src/jks/sectionDocs.ts b/src/jks/sectionDocs.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4baf3fe3110b0befe3771b9b9454490476b7f19
+index 0000000..a4baf3f
 --- /dev/null
 +++ b/src/jks/sectionDocs.ts
 @@ -0,0 +1,40 @@
@@ -1836,7 +1955,7 @@ index 0000000000000000000000000000000000000000..a4baf3fe3110b0befe3771b9b9454490
 +}
 diff --git a/src/jks/settings.ts b/src/jks/settings.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..55921e5b82c03c7c38d45f65d35115c32ca4b557
+index 0000000..55921e5
 --- /dev/null
 +++ b/src/jks/settings.ts
 @@ -0,0 +1,10 @@
@@ -1852,7 +1971,7 @@ index 0000000000000000000000000000000000000000..55921e5b82c03c7c38d45f65d35115c3
 +}
 diff --git a/src/jks/slice.ts b/src/jks/slice.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e9401cbe412faa24726eda2a9fde63d6816ab54
+index 0000000..1e9401c
 --- /dev/null
 +++ b/src/jks/slice.ts
 @@ -0,0 +1,168 @@
@@ -2026,7 +2145,7 @@ index 0000000000000000000000000000000000000000..1e9401cbe412faa24726eda2a9fde63d
 +}
 diff --git a/src/jks/tables.json b/src/jks/tables.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..726b179a55a45b3228ee4caada3cc7bb79605113
+index 0000000..726b179
 --- /dev/null
 +++ b/src/jks/tables.json
 @@ -0,0 +1,211 @@
@@ -2242,7 +2361,7 @@ index 0000000000000000000000000000000000000000..726b179a55a45b3228ee4caada3cc7bb
 +    ]
 +}
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 0a6b3da8102e95d5a930b1666e8c46ec3ea6f811..bc938026fcd95c4ffffc837dacf1068e637d33a6 100644
+index 0a6b3da..bc93802 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -1114,8 +1114,10 @@
@@ -2269,7 +2388,7 @@ index 0a6b3da8102e95d5a930b1666e8c46ec3ea6f811..bc938026fcd95c4ffffc837dacf1068e
              "LockSlidersDelayDescription": "Sliders will lock after a given delay. If set to 0 or left blank, sliders will only lock on page change/reload.",
 diff --git a/src/pages/Jks.vue b/src/pages/Jks.vue
 new file mode 100644
-index 0000000000000000000000000000000000000000..ccb5a378113274f7555b9d6f1e71d07a50f4da47
+index 0000000..ccb5a37
 --- /dev/null
 +++ b/src/pages/Jks.vue
 @@ -0,0 +1,275 @@
@@ -2550,10 +2669,10 @@ index 0000000000000000000000000000000000000000..ccb5a378113274f7555b9d6f1e71d07a
 +</style>
 diff --git a/src/pages/Slice.vue b/src/pages/Slice.vue
 new file mode 100644
-index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344b00c1453
+index 0000000..18f11b5
 --- /dev/null
 +++ b/src/pages/Slice.vue
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,501 @@
 +<template>
 +    <div>
 +        <v-row>
@@ -2571,13 +2690,6 @@ index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344
 +                                    to do. Nothing prints by itself. It is made for small parts in one color.
 +                                </div>
 +                            </div>
-+                            <input
-+                                ref="upload"
-+                                type="file"
-+                                accept=".stl,.3mf"
-+                                multiple
-+                                class="d-none"
-+                                @change="upload" />
 +                            <v-btn color="primary" :loading="uploading" @click="chooseFile">
 +                                <v-icon left>{{ mdiUpload }}</v-icon>
 +                                Choose file
@@ -2798,7 +2910,7 @@ index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins, Ref, Watch } from 'vue-property-decorator'
++import { Component, Mixins, Watch } from 'vue-property-decorator'
 +import {
 +    mdiCubeOutline,
 +    mdiLayersTripleOutline,
@@ -2826,6 +2938,7 @@ index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344
 +    sliceSides,
 +    stlFiles,
 +} from '@/jks/slice'
++import { pickFiles } from '@/jks/pickFiles'
 +import { escapePath, formatFilesize } from '@/plugins/helpers'
 +import { FileStateGcodefile } from '@/store/files/types'
 +
@@ -2849,8 +2962,6 @@ index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344
 +    once = ONCE
 +    onceTyped: Record<string, string> = { copies: '', scale: '' }
 +    typed: Record<string, string> = { walls: '', infill: '', layer: '', brim: '' }
-+
-+    @Ref('upload') readonly uploadInput!: HTMLInputElement
 +
 +    get ready(): boolean {
 +        return this.klippyIsConnected && this.klipperReadyForGui
@@ -2992,14 +3103,11 @@ index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344
 +    }
 +
 +    chooseFile(): void {
-+        this.uploadInput.click()
++        pickFiles(['.stl', '.3mf'], this.upload)
 +    }
 +
-+    async upload(): Promise<void> {
-+        const files = [...(this.uploadInput.files ?? [])]
-+            .filter((file) => isModel(file.name))
-+            .map((file) => ({ file, root: 'gcodes', path: '' }))
-+        this.uploadInput.value = ''
++    async upload(picked: File[]): Promise<void> {
++        const files = picked.filter((file) => isModel(file.name)).map((file) => ({ file, root: 'gcodes', path: '' }))
 +        this.uploading = true
 +        try {
 +            await this.$store.dispatch('files/uploadFiles', { files })
@@ -3067,7 +3175,7 @@ index 0000000000000000000000000000000000000000..8fb7db6706f8b14f11d91db69ccd8344
 +}
 +</style>
 diff --git a/src/plugins/build-release_info.ts b/src/plugins/build-release_info.ts
-index 8db98f8ac692050654db7e94c4fb5324d67d122b..6caec45b25d08606fa1e376de76bc50bf320971e 100644
+index 8db98f8..6caec45 100644
 --- a/src/plugins/build-release_info.ts
 +++ b/src/plugins/build-release_info.ts
 @@ -20,8 +20,8 @@ export default function buildReleaseInfo(): PluginOption {
@@ -3082,7 +3190,7 @@ index 8db98f8ac692050654db7e94c4fb5324d67d122b..6caec45b25d08606fa1e376de76bc50b
                      })
                  )
 diff --git a/src/plugins/jsonRpcSocket.ts b/src/plugins/jsonRpcSocket.ts
-index ee4c38ff5ac8819b281db2c902a269a28e454ae2..50dd3b2467f385bccb3ff5ac51ee73ca0d982825 100644
+index ee4c38f..50dd3b2 100644
 --- a/src/plugins/jsonRpcSocket.ts
 +++ b/src/plugins/jsonRpcSocket.ts
 @@ -25,6 +25,8 @@ export interface JsonRpcSocketOptions {
@@ -3139,7 +3247,7 @@ index ee4c38ff5ac8819b281db2c902a269a28e454ae2..50dd3b2467f385bccb3ff5ac51ee73ca
  
      private stopHeartbeat(): void {
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
-index 2d31ce4324b24bdf4a2651df9e58f2af97a5d2d1..59a64e2d5d520caa849e51716fe012364e1344cb 100644
+index 2d31ce4..59a64e2 100644
 --- a/src/plugins/router.ts
 +++ b/src/plugins/router.ts
 @@ -5,7 +5,8 @@ import routes from '@/routes'
@@ -3153,7 +3261,7 @@ index 2d31ce4324b24bdf4a2651df9e58f2af97a5d2d1..59a64e2d5d520caa849e51716fe01236
  })
  
 diff --git a/src/plugins/vuetify.ts b/src/plugins/vuetify.ts
-index 9368371ee85a902ea32e678b3c5dfc8f7a709e1b..d45dcf046f6ce7ac476afb1a24abfd0aec847121 100644
+index 9368371..d45dcf0 100644
 --- a/src/plugins/vuetify.ts
 +++ b/src/plugins/vuetify.ts
 @@ -1,6 +1,7 @@
@@ -3174,7 +3282,7 @@ index 9368371ee85a902ea32e678b3c5dfc8f7a709e1b..d45dcf046f6ce7ac476afb1a24abfd0a
      icons: {
          iconfont: 'mdiSvg',
 diff --git a/src/plugins/webSocketClient.ts b/src/plugins/webSocketClient.ts
-index bb718441772d4a507c48bc627f0da024e15b2b02..922607adf1b143988abb4c7bea259e3f6f5bebfc 100644
+index bb71844..922607a 100644
 --- a/src/plugins/webSocketClient.ts
 +++ b/src/plugins/webSocketClient.ts
 @@ -16,6 +16,7 @@ export class WebSocketClient {
@@ -3186,7 +3294,7 @@ index bb718441772d4a507c48bc627f0da024e15b2b02..922607adf1b143988abb4c7bea259e3f
              {
                  onOpen: () => this.store.dispatch('socket/onOpen'),
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 211e6fa77e12085b0d9e4ed4309320e5ac7bd5eb..6856e24ba02060fbdd52a6ad7671a435b1142940 100644
+index 211e6fa..6856e24 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
 @@ -10,6 +10,8 @@ import { AsyncComponent, Component } from 'vue'
@@ -3228,7 +3336,7 @@ index 211e6fa77e12085b0d9e4ed4309320e5ac7bd5eb..6856e24ba02060fbdd52a6ad7671a435
          name: 'farm',
          title: 'Printers',
 diff --git a/src/routes/paths.ts b/src/routes/paths.ts
-index ea07aa21518d349763184f7ccde384e6b6481e0b..4dd4438a805002b6bbe64152762363b2086e1988 100644
+index ea07aa2..4dd4438 100644
 --- a/src/routes/paths.ts
 +++ b/src/routes/paths.ts
 @@ -5,6 +5,8 @@
@@ -3241,7 +3349,7 @@ index ea07aa21518d349763184f7ccde384e6b6481e0b..4dd4438a805002b6bbe64152762363b2
      webcam: '/cam',
      console: '/console',
 diff --git a/src/store/getters.ts b/src/store/getters.ts
-index 0d0ceb219afa183d5a10d2782da286c10df9830a..f1c3dd9321f81437ab8c4d2b4fa0dae4e4dc2281 100644
+index 0d0ceb2..f1c3dd9 100644
 --- a/src/store/getters.ts
 +++ b/src/store/getters.ts
 @@ -10,7 +10,7 @@ export const getters: GetterTree<RootState, RootState> = {
@@ -3254,7 +3362,7 @@ index 0d0ceb219afa183d5a10d2782da286c10df9830a..f1c3dd9321f81437ab8c4d2b4fa0dae4
  
          // get printer_state
 diff --git a/src/store/gui/actions.ts b/src/store/gui/actions.ts
-index efc0f01ab111cd8441babdf999e898f8465885f9..71b16dd14be23f52a215a0d5f306262aab3b8601 100644
+index efc0f01..71b16dd 100644
 --- a/src/store/gui/actions.ts
 +++ b/src/store/gui/actions.ts
 @@ -3,7 +3,8 @@ import { ActionTree } from 'vuex'
@@ -3390,7 +3498,7 @@ index efc0f01ab111cd8441babdf999e898f8465885f9..71b16dd14be23f52a215a0d5f306262a
                  value: payload.restoreObjects[key],
              })
 diff --git a/src/store/gui/index.ts b/src/store/gui/index.ts
-index 97431dda3d6e7c1980f1d8c4971f48a7b5796054..c6624840ab0d2e1eed01d23d49b0bd80a3e31c1d 100644
+index 97431dd..c662484 100644
 --- a/src/store/gui/index.ts
 +++ b/src/store/gui/index.ts
 @@ -1,3 +1,4 @@
@@ -3408,7 +3516,7 @@ index 97431dda3d6e7c1980f1d8c4971f48a7b5796054..c6624840ab0d2e1eed01d23d49b0bd80
              lockSlidersOnTouchDevices: true,
              lockSlidersDelay: 1.5,
 diff --git a/src/store/gui/presets/actions.ts b/src/store/gui/presets/actions.ts
-index 77a31bb6aaac956a8a33a8f8fa501ae7bec8ff96..f68123c882867ba42d8b78f0003b07bd0ce36627 100644
+index 77a31bb..f68123c 100644
 --- a/src/store/gui/presets/actions.ts
 +++ b/src/store/gui/presets/actions.ts
 @@ -1,6 +1,7 @@
@@ -3429,7 +3537,7 @@ index 77a31bb6aaac956a8a33a8f8fa501ae7bec8ff96..f68123c882867ba42d8b78f0003b07bd
              value,
          })
 diff --git a/src/store/gui/types.ts b/src/store/gui/types.ts
-index fa8fb573dcf9cf676942f02d4bfb5ef1de72b184..87a6b975deb26f0f389353cbeef9499ff9659ddb 100644
+index fa8fb57..87a6b97 100644
 --- a/src/store/gui/types.ts
 +++ b/src/store/gui/types.ts
 @@ -106,6 +106,8 @@ export interface GuiState {
@@ -3442,7 +3550,7 @@ index fa8fb573dcf9cf676942f02d4bfb5ef1de72b184..87a6b975deb26f0f389353cbeef9499f
          lockSlidersOnTouchDevices: boolean
          lockSlidersDelay: number
 diff --git a/src/store/server/actions.ts b/src/store/server/actions.ts
-index 58ad066d1acb9ed754c2f4cf5a7473d900d9dcad..c3ab9a0716cc547048f281a1dee491c3f5399806 100644
+index 58ad066..c3ab9a0 100644
 --- a/src/store/server/actions.ts
 +++ b/src/store/server/actions.ts
 @@ -114,10 +114,10 @@ export const actions: ActionTree<ServerState, RootState> = {
@@ -3459,7 +3567,7 @@ index 58ad066d1acb9ed754c2f4cf5a7473d900d9dcad..c3ab9a0716cc547048f281a1dee491c3
          commit('setData', connection)
      },
 diff --git a/src/store/server/history/helpers.ts b/src/store/server/history/helpers.ts
-index 8b2069016a9788d05e404b84308e122d06e278c2..6730a21b826f00c6c823452501b20a91c434b451 100644
+index 8b20690..6730a21 100644
 --- a/src/store/server/history/helpers.ts
 +++ b/src/store/server/history/helpers.ts
 @@ -8,10 +8,10 @@ import type { HistoryJob } from '@/types/moonraker/HistoryRPC'
@@ -3476,7 +3584,7 @@ index 8b2069016a9788d05e404b84308e122d06e278c2..6730a21b826f00c6c823452501b20a91
  /** Database namespace of the job notes */
  export const NOTES_NAMESPACE = 'history_notes'
 diff --git a/src/store/variables.ts b/src/store/variables.ts
-index 842308ccd3f5405f3ce5026e436a3db1e476fb13..3c982c3864831a4cd854172e364b15f6b3897c08 100644
+index 842308c..3c982c3 100644
 --- a/src/store/variables.ts
 +++ b/src/store/variables.ts
 @@ -1,10 +1,13 @@
@@ -3515,7 +3623,7 @@ index 842308ccd3f5405f3ce5026e436a3db1e476fb13..3c982c3864831a4cd854172e364b15f6
          displayName: 'Klipper',
 diff --git a/tests/jks/colors.spec.ts b/tests/jks/colors.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5931493abec0c66c55e9b47eccd9a3137e8fdf2e
+index 0000000..5931493
 --- /dev/null
 +++ b/tests/jks/colors.spec.ts
 @@ -0,0 +1,27 @@
@@ -3548,7 +3656,7 @@ index 0000000000000000000000000000000000000000..5931493abec0c66c55e9b47eccd9a313
 +})
 diff --git a/tests/jks/look.spec.ts b/tests/jks/look.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c367b3cd56e800737ca4f6aaca82f1e28186d956
+index 0000000..c367b3c
 --- /dev/null
 +++ b/tests/jks/look.spec.ts
 @@ -0,0 +1,11 @@
@@ -3565,7 +3673,7 @@ index 0000000000000000000000000000000000000000..c367b3cd56e800737ca4f6aaca82f1e2
 +})
 diff --git a/tests/jks/macros.spec.ts b/tests/jks/macros.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..453c08a02fc9e3cf0f130b411784adcf6409e1dc
+index 0000000..453c08a
 --- /dev/null
 +++ b/tests/jks/macros.spec.ts
 @@ -0,0 +1,54 @@
@@ -3625,7 +3733,7 @@ index 0000000000000000000000000000000000000000..453c08a02fc9e3cf0f130b411784adcf
 +})
 diff --git a/tests/jks/model.spec.ts b/tests/jks/model.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b56576745f28be99138466a28cc7d93af152289
+index 0000000..1b56576
 --- /dev/null
 +++ b/tests/jks/model.spec.ts
 @@ -0,0 +1,78 @@
@@ -3707,9 +3815,59 @@ index 0000000000000000000000000000000000000000..1b56576745f28be99138466a28cc7d93
 +        expect(history[1].time).toBeNull()
 +    })
 +})
+diff --git a/tests/jks/pickFiles.spec.ts b/tests/jks/pickFiles.spec.ts
+new file mode 100644
+index 0000000..e762761
+--- /dev/null
++++ b/tests/jks/pickFiles.spec.ts
+@@ -0,0 +1,44 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { pickFiles } from '@/jks/pickFiles'
++
++const inputs = () => [...document.querySelectorAll<HTMLInputElement>('input[type=file]')]
++const pick = (input: HTMLInputElement, ...names: string[]) => {
++    Object.defineProperty(input, 'files', { value: names.map((name) => new File(['x'], name)) })
++    input.dispatchEvent(new Event('change'))
++}
++
++describe('file picker', () => {
++    afterEach(() => {
++        document.body.innerHTML = ''
++        vi.restoreAllMocks()
++    })
++
++    it('opens the picker outside the page and passes on the files, also when the page is gone', () => {
++        const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
++        const picked = vi.fn()
++        document.body.innerHTML = '<div id="app"><button></button></div>'
++        pickFiles(['.stl', '.3mf'], picked)
++
++        const [input] = inputs()
++        expect(click).toHaveBeenCalledOnce()
++        expect(input.accept).toBe('.stl, .3mf')
++        expect(input.multiple).toBe(true)
++        document.getElementById('app')?.remove()
++        pick(input, 'a.stl', 'b.3mf')
++
++        expect(picked.mock.calls[0][0].map((file: File) => file.name)).toEqual(['a.stl', 'b.3mf'])
++        expect(inputs()).toHaveLength(0)
++    })
++
++    it('keeps one input, and says nothing when nothing was picked', () => {
++        vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
++        const picked = vi.fn()
++        pickFiles([], picked)
++        pickFiles([], picked)
++
++        expect(inputs()).toHaveLength(1)
++        pick(inputs()[0])
++        expect(picked).not.toHaveBeenCalled()
++    })
++})
 diff --git a/tests/jks/sectionDocs.spec.ts b/tests/jks/sectionDocs.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bb8ad58a0409db47c2365755434871329176f3bf
+index 0000000..bb8ad58
 --- /dev/null
 +++ b/tests/jks/sectionDocs.spec.ts
 @@ -0,0 +1,41 @@
@@ -3756,7 +3914,7 @@ index 0000000000000000000000000000000000000000..bb8ad58a0409db47c236575543487132
 +})
 diff --git a/tests/jks/settings.spec.ts b/tests/jks/settings.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a474f97650e58554fba1100d2b3d8879f2624ad6
+index 0000000..a474f97
 --- /dev/null
 +++ b/tests/jks/settings.spec.ts
 @@ -0,0 +1,15 @@
@@ -3777,7 +3935,7 @@ index 0000000000000000000000000000000000000000..a474f97650e58554fba1100d2b3d8879
 +})
 diff --git a/tests/jks/slice.spec.ts b/tests/jks/slice.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c232a5f9f6694253efd7f8dcde6a7768fc1cc82
+index 0000000..9c232a5
 --- /dev/null
 +++ b/tests/jks/slice.spec.ts
 @@ -0,0 +1,160 @@
@@ -3942,7 +4100,7 @@ index 0000000000000000000000000000000000000000..9c232a5f9f6694253efd7f8dcde6a776
 +    })
 +})
 diff --git a/tests/plugins/jsonRpcSocket.spec.ts b/tests/plugins/jsonRpcSocket.spec.ts
-index 8d6c8653a622d3eadf98312e6aabf3d1e7b09233..4f2b2443b0f2a6cd979b23ed6d9041f2ab44c28f 100644
+index 8d6c865..4f2b244 100644
 --- a/tests/plugins/jsonRpcSocket.spec.ts
 +++ b/tests/plugins/jsonRpcSocket.spec.ts
 @@ -265,6 +265,48 @@ describe('JsonRpcSocket', () => {
@@ -3995,7 +4153,7 @@ index 8d6c8653a622d3eadf98312e6aabf3d1e7b09233..4f2b2443b0f2a6cd979b23ed6d9041f2
          const onClose = vi.fn()
          const client = createOpenSocket({ maxReconnects: 0 }, { onClose })
 diff --git a/tests/store/gui/presets/actions.spec.ts b/tests/store/gui/presets/actions.spec.ts
-index f17e1fa57c958e0c87fcab0d9751cba4fd92493e..8a0dbca44915d965742ffc9c598a1018c7915a17 100644
+index f17e1fa..8a0dbca 100644
 --- a/tests/store/gui/presets/actions.spec.ts
 +++ b/tests/store/gui/presets/actions.spec.ts
 @@ -40,7 +40,7 @@ describe('gui/presets/actions', () => {
@@ -4017,7 +4175,7 @@ index f17e1fa57c958e0c87fcab0d9751cba4fd92493e..8a0dbca44915d965742ffc9c598a1018
              value: { name: 'PETG', gcode: '', values: {} },
          })
 diff --git a/tests/store/server/history/actions.spec.ts b/tests/store/server/history/actions.spec.ts
-index bff4af9b19fe6a98a4c1d95e8615a81e07153387..57e77677980252ec84eabe65ec5474fca74960f6 100644
+index bff4af9..57e7767 100644
 --- a/tests/store/server/history/actions.spec.ts
 +++ b/tests/store/server/history/actions.spec.ts
 @@ -90,18 +90,18 @@ describe('server/history/actions', () => {
@@ -4045,7 +4203,7 @@ index bff4af9b19fe6a98a4c1d95e8615a81e07153387..57e77677980252ec84eabe65ec5474fc
  
      it('loads jobs without notes when the notes namespace does not exist', async () => {
 diff --git a/tests/store/server/history/helpers.spec.ts b/tests/store/server/history/helpers.spec.ts
-index 12814f988987e0cf0e8e06ed1a0629c56c1965f3..1e413a93a0e8004d1d8b01248fd3e46a6124677f 100644
+index 12814f9..1e413a9 100644
 --- a/tests/store/server/history/helpers.spec.ts
 +++ b/tests/store/server/history/helpers.spec.ts
 @@ -62,9 +62,9 @@ describe('server/history/helpers', () => {
@@ -4062,7 +4220,7 @@ index 12814f988987e0cf0e8e06ed1a0629c56c1965f3..1e413a93a0e8004d1d8b01248fd3e46a
      })
 diff --git a/tools/deck_site.sh b/tools/deck_site.sh
 new file mode 100644
-index 0000000000000000000000000000000000000000..484ecf8b2f77cc7212b90d9b1c0e9be5c205f91a
+index 0000000..484ecf8
 --- /dev/null
 +++ b/tools/deck_site.sh
 @@ -0,0 +1,40 @@
@@ -4108,7 +4266,7 @@ index 0000000000000000000000000000000000000000..484ecf8b2f77cc7212b90d9b1c0e9be5
 +fi
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0117905def42a8750fb0901cec9bef62e52ff659
+index 0000000..0117905
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
 @@ -0,0 +1,551 @@
@@ -4665,7 +4823,7 @@ index 0000000000000000000000000000000000000000..0117905def42a8750fb0901cec9bef62
 +server.listen(Number(port), '127.0.0.1', () => console.log(`demo printer at http://localhost:${port}`))
 diff --git a/tools/make_zip.py b/tools/make_zip.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..063a7d0d244592d137bd0a23a81793b3655c09d6
+index 0000000..063a7d0
 --- /dev/null
 +++ b/tools/make_zip.py
 @@ -0,0 +1,12 @@
@@ -4682,7 +4840,7 @@ index 0000000000000000000000000000000000000000..063a7d0d244592d137bd0a23a81793b3
 +            z.write(p, os.path.relpath(p, os.path.join(root, 'dist')).replace(os.sep, '/'))
 +print('%s, %.1f MB' % (os.path.normpath(out), os.path.getsize(out) / 1e6))
 diff --git a/vite.config.ts b/vite.config.ts
-index 872bfdd488e6151cf1f8d15322ace6ff18dd8c21..33097b54973ad0168e88ae0bf2da630d85e7ecf9 100644
+index 872bfdd..33097b5 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
 @@ -11,45 +11,40 @@ import buildVersion from './src/plugins/build-version.ts'
