@@ -4,7 +4,7 @@ Older versions are described in [ROADMAP.md](ROADMAP.md).
 
 ## JKS Deck, 2026-12-28
 
-- **Choosing a file on a phone:** a phone can drop the connection while its file picker is open. The Deck then rebuilt the page, forgot the file you picked and said nothing. Now it uploads it, on the Slice page and in the file lists.
+- **Choosing a file on a phone:** a phone can drop the connection while its file picker is open. The Deck then rebuilt the page, forgot the file you picked and said nothing. Now it uploads it, on the Slice page, in the file lists and with **Upload & Print**. The upload progress and its cancel button stay too.
 
 JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.
 

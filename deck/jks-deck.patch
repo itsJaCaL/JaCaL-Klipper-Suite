@@ -749,10 +749,10 @@ index b31df1f..abaa99d 100644
 +jks-deck.zip
 diff --git a/JKS-DECK.md b/JKS-DECK.md
 new file mode 100644
-index 0000000..10826e7
+index 0000000..08d6869
 --- /dev/null
 +++ b/JKS-DECK.md
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,75 @@
 +# JKS Deck
 +
 +Mainsail with JKS (JaCaL Klipper Suite) built in. This is a changed copy of
@@ -780,7 +780,8 @@ index 0000000..10826e7
 +  (JKS 0.6.12 or newer).
 +- **Copies and Size** on the Slice page, for one file at a time, and `.3mf` files next to `.stl` (JKS 0.6.13 or newer).
 +- **Choosing a file on a phone:** a phone can drop the connection while its file picker is open. Mainsail then rebuilds
-+  the page and forgets the file you pick. On the Slice page and in the file lists the Deck uploads it anyway.
++  the page and forgets the file you pick. The Deck uploads it anyway, on the Slice page, in the file lists and with
++  **Upload & Print**. The progress and the cancel button stay too.
 +- **Quiet connection:** after 10 quiet seconds the page asks the printer if it is still there before it reconnects.
 +- **JKS theme**, on by default. All of Mainsail's own themes are still there in Settings, UI Settings.
 +- **Docs links** in the config editor: a "docs" button behind every `[section]`, for Klipper, Moonraker, JKS and
@@ -1132,6 +1133,181 @@ index a10f40d..a6aa02b 100644
  
              let path = ''
              if (this.currentRoute === '/files' && isGcode) path = this.currentPathGcodes
+diff --git a/src/components/TheTopbar.vue b/src/components/TheTopbar.vue
+index 61c1e2b..27b5e8b 100644
+--- a/src/components/TheTopbar.vue
++++ b/src/components/TheTopbar.vue
+@@ -10,12 +10,6 @@
+             <v-toolbar-title class="text-no-wrap ml-0 pl-2 mr-2">{{ printerName }}</v-toolbar-title>
+             <printer-selector v-if="countPrinters" />
+             <v-spacer />
+-            <input
+-                ref="fileUploadAndStart"
+-                type="file"
+-                :accept="gcodeInputFileAccept.join(', ')"
+-                style="display: none"
+-                @change="uploadAndStart" />
+             <v-btn
+                 v-if="showSaveConfigButton"
+                 tile
+@@ -57,29 +51,17 @@
+             <the-settings-menu />
+             <the-top-corner-menu />
+         </v-app-bar>
+-        <v-snackbar v-model="uploadSnackbar.status" :timeout="-1" fixed right bottom>
+-            <strong>{{ $t('App.TopBar.Uploading') }} {{ uploadSnackbar.filename }}</strong>
+-            <br />
+-            {{ Math.round(uploadSnackbar.percent) }} % @ {{ formatFilesize(Math.round(uploadSnackbar.speed)) }}/s
+-            <br />
+-            <v-progress-linear class="mt-2" :value="uploadSnackbar.percent"></v-progress-linear>
+-            <template #action="{ attrs }">
+-                <v-btn color="red" text v-bind="attrs" style="min-width: auto" @click="cancelUpload">
+-                    <v-icon class="0">{{ mdiClose }}</v-icon>
+-                </v-btn>
+-            </template>
+-        </v-snackbar>
+         <emergency-stop-dialog v-model="showEmergencyStopDialog" />
+     </div>
+ </template>
+ 
+ <script lang="ts">
+-import { Mixins, Ref } from 'vue-property-decorator'
++import { Mixins } from 'vue-property-decorator'
+ import BaseMixin from '@/components/mixins/base'
+ import { validGcodeExtensions } from '@/store/variables'
+ import Component from 'vue-class-component'
+-import axios, { AxiosProgressEvent, CancelTokenSource } from 'axios'
+-import { formatFilesize } from '@/plugins/helpers'
++import { pickFiles } from '@/jks/pickFiles'
++import { FileUploadItem } from '@/store/files/types'
+ import TheTopCornerMenu from '@/components/TheTopCornerMenu.vue'
+ import TheSettingsMenu from '@/components/TheSettingsMenu.vue'
+ import Panel from '@/components/ui/Panel.vue'
+@@ -87,20 +69,11 @@ import PrinterSelector from '@/components/ui/PrinterSelector.vue'
+ import MainsailLogo from '@/components/ui/MainsailLogo.vue'
+ import TheNotificationMenu from '@/components/notifications/TheNotificationMenu.vue'
+ import { topbarHeight } from '@/store/variables'
+-import { mdiAlertOctagonOutline, mdiContentSave, mdiFileUpload, mdiClose, mdiCloseThick } from '@mdi/js'
++import { mdiAlertOctagonOutline, mdiContentSave, mdiFileUpload, mdiCloseThick } from '@mdi/js'
+ import EmergencyStopDialog from '@/components/dialogs/EmergencyStopDialog.vue'
+ import InlineSvg from 'vue-inline-svg'
+ import ThemeMixin from '@/components/mixins/theme'
+ 
+-type uploadSnackbar = {
+-    status: boolean
+-    filename: string
+-    percent: number
+-    speed: number
+-    total: number
+-    cancelTokenSource: CancelTokenSource | null
+-}
+-
+ @Component({
+     components: {
+         EmergencyStopDialog,
+@@ -117,26 +90,12 @@ export default class TheTopbar extends Mixins(BaseMixin, ThemeMixin) {
+     mdiAlertOctagonOutline = mdiAlertOctagonOutline
+     mdiContentSave = mdiContentSave
+     mdiFileUpload = mdiFileUpload
+-    mdiClose = mdiClose
+     mdiCloseThick = mdiCloseThick
+ 
+     topbarHeight = topbarHeight
+ 
+     showEmergencyStopDialog = false
+ 
+-    uploadSnackbar: uploadSnackbar = {
+-        status: false,
+-        filename: '',
+-        percent: 0,
+-        speed: 0,
+-        total: 0,
+-        cancelTokenSource: null,
+-    }
+-
+-    formatFilesize = formatFilesize
+-
+-    @Ref() readonly fileUploadAndStart!: HTMLInputElement
+-
+     get gcodeInputFileAccept() {
+         if (this.isIOS) return []
+ 
+@@ -256,69 +215,15 @@ export default class TheTopbar extends Mixins(BaseMixin, ThemeMixin) {
+     }
+ 
+     btnUploadAndStart() {
+-        this.fileUploadAndStart?.click()
+-    }
+-
+-    async uploadAndStart() {
+-        if (!this.fileUploadAndStart?.files?.length) return
+-
+-        await this.$store.dispatch('socket/addLoading', { name: 'btnUploadAndStart' })
+-        const successFiles = []
+-        for (const file of this.fileUploadAndStart.files) {
+-            const result = await this.doUploadAndStart(file)
+-            successFiles.push(result)
+-        }
+-
+-        await this.$store.dispatch('socket/removeLoading', { name: 'btnUploadAndStart' })
+-        for (const file of successFiles) {
+-            const text = this.$t('App.TopBar.UploadOfFileSuccessful', { file: file }).toString()
+-            this.$toast.success(text)
+-        }
+-
+-        this.fileUploadAndStart.value = ''
+-        if (this.currentPage !== '/') await this.$router.push('/')
++        pickFiles(this.gcodeInputFileAccept, this.uploadAndStart, false)
+     }
+ 
+-    doUploadAndStart(file: File) {
+-        const formData = new FormData()
+-        const filename = file.name
+-
+-        this.uploadSnackbar.filename = filename
+-        this.uploadSnackbar.status = true
+-        this.uploadSnackbar.percent = 0
+-        this.uploadSnackbar.speed = 0
+-
+-        formData.append('file', file, filename)
+-        formData.append('print', 'true')
+-
+-        return new Promise((resolve) => {
+-            this.uploadSnackbar.cancelTokenSource = axios.CancelToken.source()
+-            axios
+-                .post(this.apiUrl + '/server/files/upload', formData, {
+-                    cancelToken: this.uploadSnackbar.cancelTokenSource.token,
+-                    headers: { 'Content-Type': 'multipart/form-data' },
+-                    onUploadProgress: (progressEvent: AxiosProgressEvent) => {
+-                        this.uploadSnackbar.percent = (progressEvent.progress ?? 0) * 100
+-                        this.uploadSnackbar.speed = progressEvent.rate ?? 0
+-                        this.uploadSnackbar.total = progressEvent.total ?? 0
+-                    },
+-                })
+-                .then((result) => {
+-                    this.uploadSnackbar.status = false
+-                    resolve(result.data.result)
+-                })
+-                .catch(() => {
+-                    this.uploadSnackbar.status = false
+-                    this.$store.dispatch('socket/removeLoading', { name: 'btnUploadAndStart' })
+-                    const text = this.$t('App.TopBar.CannotUploadTheFile').toString()
+-                    this.$toast.error(text)
+-                })
+-        })
+-    }
++    /** Uses the upload queue of the store: its progress and cancel button stay when the connection drops. */
++    async uploadAndStart(picked: File[]) {
++        const files: FileUploadItem[] = picked.map((file) => ({ file, root: 'gcodes', path: '', print: true }))
++        await this.$store.dispatch('files/uploadFiles', { files, loading: 'btnUploadAndStart' })
+ 
+-    cancelUpload(): void {
+-        this.uploadSnackbar.cancelTokenSource?.cancel()
+-        this.uploadSnackbar.status = false
++        if (files.some((item) => item.uploaded) && this.$router.currentRoute.path !== '/') await this.$router.push('/')
+     }
+ }
+ </script>
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
 index b47553d..79c0832 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
@@ -1877,7 +2053,7 @@ index 0000000..ad80e67
 +}
 diff --git a/src/jks/pickFiles.ts b/src/jks/pickFiles.ts
 new file mode 100644
-index 0000000..dc314c3
+index 0000000..e6a7239
 --- /dev/null
 +++ b/src/jks/pickFiles.ts
 @@ -0,0 +1,26 @@
@@ -1889,14 +2065,14 @@ index 0000000..dc314c3
 + * The input is not part of a page: a phone cuts the connection while its file picker is open, App.vue then removes
 + * the page, and an input in that page loses the picked files.
 + */
-+export function pickFiles(accept: string[], picked: (files: File[]) => void): void {
++export function pickFiles(accept: string[], picked: (files: File[]) => void, multiple = true): void {
 +    input?.remove()
 +
 +    const element = document.createElement('input')
 +    input = element
 +    element.type = 'file'
 +    element.accept = accept.join(', ')
-+    element.multiple = true
++    element.multiple = multiple
 +    element.style.display = 'none'
 +    element.addEventListener('change', () => {
 +        const files = [...(element.files ?? [])]
@@ -3348,6 +3524,60 @@ index ea07aa2..4dd4438 100644
      farm: '/allPrinters',
      webcam: '/cam',
      console: '/console',
+diff --git a/src/store/files/helpers.ts b/src/store/files/helpers.ts
+index 8457ca2..be0be8e 100644
+--- a/src/store/files/helpers.ts
++++ b/src/store/files/helpers.ts
+@@ -278,11 +278,12 @@ export const abortUploadQueue = (): void => {
+ export const getUploadLoadingName = (root: string): string => `upload_${root}`
+ 
+ /** Form data of the HTTP upload endpoint. @param path directory relative to the root */
+-export const createUploadFormData = (file: File, root: string, path: string): FormData => {
++export const createUploadFormData = (file: File, root: string, path: string, print = false): FormData => {
+     const formData = new FormData()
+     formData.append('file', file, file.name)
+     formData.append('root', root)
+     formData.append('path', normalizePath(path))
++    if (print) formData.append('print', 'true')
+ 
+     return formData
+ }
+@@ -294,7 +295,7 @@ export const uploadFile = async (
+     signal: AbortSignal,
+     onProgress: (progress: Partial<FileStateUpload>) => void
+ ): Promise<string | null> => {
+-    const formData = createUploadFormData(item.file, item.root, item.path)
++    const formData = createUploadFormData(item.file, item.root, item.path, item.print)
+ 
+     try {
+         const response = await axios.post<FileUploadResponse>(`${apiUrl}/server/files/upload`, formData, {
+@@ -327,7 +328,10 @@ export const runUploadQueue = async (queue: UploadQueue, apiUrl: string, commit:
+                 commit('setUpload', progress)
+             )
+ 
+-            if (filename !== null) Vue.$toast.success(i18n.t('Files.SuccessfullyUploaded', { filename }).toString())
++            if (filename === null) continue
++
++            item.uploaded = true
++            Vue.$toast.success(i18n.t('Files.SuccessfullyUploaded', { filename }).toString())
+         }
+     } finally {
+         // after a cancel, a new batch could already be running
+diff --git a/src/store/files/types.ts b/src/store/files/types.ts
+index a4af484..4df49cb 100644
+--- a/src/store/files/types.ts
++++ b/src/store/files/types.ts
+@@ -54,6 +54,10 @@ export interface FileUploadItem {
+     root: string
+     /** Directory relative to the root */
+     path: string
++    /** Moonraker starts the print when the file has arrived */
++    print?: boolean
++    /** Set by the upload queue when the file has arrived */
++    uploaded?: boolean
+ }
+ 
+ /** Applications whose logs can be rolled over */
 diff --git a/src/store/getters.ts b/src/store/getters.ts
 index 0d0ceb2..f1c3dd9 100644
 --- a/src/store/getters.ts
@@ -3817,10 +4047,10 @@ index 0000000..1b56576
 +})
 diff --git a/tests/jks/pickFiles.spec.ts b/tests/jks/pickFiles.spec.ts
 new file mode 100644
-index 0000000..e762761
+index 0000000..d5f455e
 --- /dev/null
 +++ b/tests/jks/pickFiles.spec.ts
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +// @vitest-environment jsdom
 +import { afterEach, describe, expect, it, vi } from 'vitest'
 +import { pickFiles } from '@/jks/pickFiles'
@@ -3858,9 +4088,10 @@ index 0000000..e762761
 +        vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
 +        const picked = vi.fn()
 +        pickFiles([], picked)
-+        pickFiles([], picked)
++        pickFiles([], picked, false)
 +
 +        expect(inputs()).toHaveLength(1)
++        expect(inputs()[0].multiple).toBe(false)
 +        pick(inputs()[0])
 +        expect(picked).not.toHaveBeenCalled()
 +    })
@@ -4152,6 +4383,44 @@ index 8d6c865..4f2b244 100644
      it('reconnectIfDisconnected() connects again after all reconnects failed', () => {
          const onClose = vi.fn()
          const client = createOpenSocket({ maxReconnects: 0 }, { onClose })
+diff --git a/tests/store/files/actions.spec.ts b/tests/store/files/actions.spec.ts
+index 6e48c12..956f4d1 100644
+--- a/tests/store/files/actions.spec.ts
++++ b/tests/store/files/actions.spec.ts
+@@ -571,6 +571,33 @@ describe('files/actions', () => {
+             expect(loadings.sort()).toEqual(['+configFileUpload', '+gcodeUpload', '-configFileUpload', '-gcodeUpload'])
+         })
+ 
++        it('asks for a print only for the file that should print, and marks it when it has arrived', async () => {
++            const store = createStore()
++            const files = [{ ...upload('print.gcode'), print: true }, upload('keep.gcode')]
++            const done = store.dispatch('files/uploadFiles', { files })
++            await vi.waitFor(() => expect(pending).toHaveLength(1))
++            expect(files[0].uploaded).toBeUndefined()
++            await finishNext()
++            await finishNext()
++            await done
++
++            const forms = vi.mocked(axios.post).mock.calls.map((call) => call[1] as FormData)
++            expect(forms.map((form) => form.get('print'))).toEqual(['true', null])
++            expect(forms[0].get('root')).toBe('gcodes')
++            expect(files.map((item) => item.uploaded)).toEqual([true, true])
++        })
++
++        it('does not mark a cancelled print as uploaded', async () => {
++            const store = createStore()
++            const files: FileUploadItem[] = [{ ...upload('print.gcode'), print: true }]
++            const done = store.dispatch('files/uploadFiles', { files })
++            await vi.waitFor(() => expect(pending).toHaveLength(1))
++            await store.dispatch('files/cancelUpload')
++            await done
++
++            expect(files[0].uploaded).toBeUndefined()
++        })
++
+         it('cancels the running upload with all appended files', async () => {
+             const store = createStore()
+             const loadings = trackLoadings(store)
 diff --git a/tests/store/gui/presets/actions.spec.ts b/tests/store/gui/presets/actions.spec.ts
 index f17e1fa..8a0dbca 100644
 --- a/tests/store/gui/presets/actions.spec.ts
