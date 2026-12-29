@@ -1693,7 +1693,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.2-macro', 'version in the link')
+    sim.require('jks_version=0.7.3-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -5124,7 +5124,7 @@ def scenario_size(macros, delayed):
     sim.step('JKS_FIND_SIZE')
     sim.require('X - printer.cfg says -5 to 245', 'axis list')
     sim.step('_JKS_SIZE_AXIS AXIS=z')
-    sim.require('the highest end', 'Z homes at min: push to the other end')
+    sim.require('Raise the gantry by hand all the way to the top', 'Z homes at min: push to the other end')
     sim.log.clear()
     sim.step('_JKS_SIZE_AXIS AXIS=z STEP=2')
     if not sim.saw('G28 X Y') or not sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_z ENABLE=0') or not sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_z1 ENABLE=0') or sim.saw('M84'):
@@ -5189,17 +5189,27 @@ def scenario_size(macros, delayed):
     sim.step('_JKS_SIZE_GO AXIS=x POINT=bed_hi')
     if not sim.saw('G1 Z10 F600'):
         err('[Size Chris] homes right above the bed')
-    # a bed on more than one Z motor is never let go, not without force_move and not to measure Z
+    # a bed on more than one Z motor is never let go for X and Y. For Z it goes down on its stops, a hanging gantry never
     p['configfile']['settings']['z_tilt'] = {}
     p['toolhead']['homed_axes'] = 'xyz'
     sim.log.clear()
     sim.step('_JKS_SIZE_LOOSE AXIS=x POINT=bed_hi')
+    p['configfile']['settings']['quad_gantry_level'] = {}
     sim.step('_JKS_SIZE_AXIS AXIS=z')
     sim.step('_JKS_SIZE_AXIS AXIS=z STEP=2')
     if sim.saw('M84') or sim.saw('SET_STEPPER_ENABLE'):
         err('[Size Chris] a bed on more than one Z motor was let go: %s' % sim.log)
     sim.require('Nothing was switched off', 'says what it needs')
     sim.require('measure the height with a ruler', 'Z by hand')
+    del p['configfile']['settings']['quad_gantry_level']
+    sim.step('_JKS_SIZE_AXIS AXIS=z')
+    sim.require('Lower the bed by hand all the way down, gently, until it rests on its stop at every Z motor', 'the bed goes down')
+    sim.log.clear()
+    sim.step('_JKS_SIZE_AXIS AXIS=z STEP=2')
+    if sim.saw('M84') or not sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_z ENABLE=0') or sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_x'):
+        err('[Size Chris] Z on its stops: %s' % sim.log)
+    sim.step('_JKS_SIZE_DONE AXIS=z TRAVEL=382.0 OPT=position_max VAL=380 OLD=380 FAR="382.0"')
+    sim.require('Z_TILT_ADJUST, then G28 Z', 'level it again')
     del p['configfile']['settings']['z_tilt'], p['configfile']['settings']['force_move']
     sim.step('_JKS_SIZE_GO AXIS=x POINT=bed_lo')
     sim.require("REMOTE jks_engine {'action': 'measure_axis', 'args': {'axis': 'x', 'point': 'bed_lo'}}", 'Engine measures the edge')
@@ -5234,6 +5244,67 @@ def scenario_size(macros, delayed):
     sim.step('_JKS_SIZE_MARK AXIS=y POINT=far POS=-3.4')
     sim.require('3. Hard end, front: -3.4', 'Y hard end at the front')
     sim.require('position_min should be -1.0', 'Y min with 2 mm clear')
+    # Chris for real, 29 Dec 2026. Y homes at the back, and the nozzle stops 0.2 mm before the front edge of the bed: the same spot
+    size = p['gcode_macro _JKS_SIZE']
+    def put(ax, **m):
+        size['marks'] = {ax: m}
+        sim.out.clear()
+        sim.step('_JKS_SIZE_TABLE AXIS=' + ax)
+    put('y', bed_lo=-9.4, home=388.0)
+    if any('_JKS_CFG_CHANGE' in o for o in sim.out):
+        err('[Size Chris] offers a change after one reading')
+    put('y', bed_lo=-9.4, bed_hi=361.6, far=-9.2, home=388.0)
+    sim.require('homes at the back, so its hard end is at the front', 'which way it homes')
+    sim.require('only 0.2 mm apart', 'the same spot')
+    sim.require('SET=position_endstop:397.4,position_max:397.4,position_min:0.0', 'Y min is 0: %s' % [o for o in sim.out if 'SET=' in o])
+    sim.require('No, they really are 0.2 mm apart', 'asks')
+    sim.out.clear()
+    sim.step('_JKS_SIZE_TABLE AXIS=y SAME=0')
+    sim.require('position_min:0.2', 'not the same: the real hard end')
+    # 2 mm clear never takes any of the bed; a nozzle that stops 6 mm before it is not told to go to 0
+    for far, low in ((-1.0, '0.0'), (-5.0, '-3.0'), (6.0, '6.0')):
+        put('y', bed_lo=0.0, bed_hi=371.0, far=far, home=388.0)
+        sim.require('position_min should be %s ' % low, 'hard end %s' % far)
+    put('x', bed_lo=-2.2, bed_hi=374.6, far=391.4, home=-16.0)
+    sim.require('homes at the left, so its hard end is at the right', 'X')
+    sim.require('SET=position_endstop:-13.8,position_max:391.0,position_min:-13.8', 'X as it was offered')
+    for far, top in ((377.0, '376.8'), (378.0, '376.8'), (370.0, '370.0')):
+        p['gcode_macro _MMU_CUT_TIP_VARS']['pin_loc_compressed_xy'] = [300, 326]
+        put('x', bed_lo=0.0, bed_hi=376.8, far=far, home=-16.0)
+        sim.require('position_max should be %s' % top, 'X hard end %s' % far)
+    # Chris's cutter arm touches at 368, 9 mm before the bed ends; on the other side it is the start of the bed that counts
+    vars_ = p['gcode_macro _MMU_CUT_TIP_VARS']
+    for touch, press, words in ((368, 386, 'bed end at X 366,'), (6, -8, 'everything below X 8 '), (378, 387, None), (-2, -9, None)):
+        vars_.update(pin_loc_xy=[touch, 326], pin_loc_compressed_xy=[press, 326])
+        put('x', bed_lo=0.0, bed_hi=376.8, far=393.6, home=-16.0)
+        if words:
+            sim.require(words, 'cutter over the bed')
+        elif any('cutter arm starts' in o for o in sim.out):
+            err('[Size Chris] warns about a cutter beside the bed')
+    vars_.update(pin_loc_xy=[368, 326], pin_loc_compressed_xy=[386, 326])
+    put('x', bed_lo=-2.2, bed_hi=374.6, far=391.4, home=-16.0)
+    sim.require('press at X 370.2, before the bed ends at 376.8', 'the pin moves along')
+    # after the change the old readings move along, and they come back after a restart
+    p['configfile']['settings']['stepper_x'].update(position_endstop=-13.8, position_min=-13.8, position_max=391.0)
+    size['marks'] = {}
+    p['save_variables']['variables']['jks_size'] = {'x': {'bed_lo': -2.2, 'bed_hi': 374.6, 'far': 391.4, 'home': -16.0}}
+    sim.out.clear()
+    sim.step('_JKS_SIZE_TABLE AXIS=x')
+    sim.require('1. Bed left edge: 0.0', 'moved along')
+    if any('_JKS_CFG_CHANGE' in o for o in sim.out):
+        err('[Size Chris] asks for the same change again: %s' % [o for o in sim.out if 'SET=' in o])
+    sim.log.clear()
+    sim.step('_JKS_SIZE_MARK AXIS=x POINT=far POS=393.5')
+    if not sim.saw('SAVE_VARIABLE VARIABLE=jks_size') or not sim.saw("'bed_hi': 376.8"):
+        err('[Size Chris] a reading is not kept: %s' % sim.log)
+    # the restart: a hanging bed sinks, and an unsaved calibration is lost
+    p['configfile']['settings']['z_tilt'] = {}
+    p['configfile']['save_config_pending'] = True
+    sim.out.clear()
+    sim.step('_JKS_CFG_CHANGE SECTION=stepper_y SET=position_min:0.0')
+    sim.require('can sink crooked', 'warns about the bed')
+    sim.require('the restart loses it', 'warns about unsaved results')
+    del p['configfile']['settings']['z_tilt'], p['configfile']['save_config_pending']
     sim.step('_JKS_SIZE_POINT AXIS=z POINT=far')
     sim.require('usage _JKS_SIZE_POINT', 'Z is not a three-spot axis')
 

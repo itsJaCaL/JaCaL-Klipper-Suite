@@ -2,6 +2,21 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.3 (Macro)
+
+**Find my printer size**
+
+- **0 stays reachable.** The 2 mm JKS keeps clear of the hard end never takes any of the bed any more. A printer whose nozzle stops right at the bed edge was told to start at 3.
+- A hard end and a bed edge within 0.5 mm of each other count as the same spot. The popup says so, with a button if they really are apart.
+- If the nozzle can't reach the edge of the bed, JKS says how much it misses and stops there, not at 0.
+- The popup says which way your axis homes, and which side the hard end is on.
+- The button to change printer.cfg only comes after all three readings. The readings are kept over a restart.
+- **Z can be measured on a bed with several Z motors again:** lower the bed all the way down onto its stops, where it can't sink any further. Only a hanging gantry (`quad_gantry_level`) is still left out.
+- If Happy Hare's cutter arm starts to press before the bed ends, JKS says where the slicer's bed has to end, so a print can't press the cutter.
+- Before a change to printer.cfg, JKS warns that a bed or gantry on several Z motors can sink in the restart, and that a calibration you did not save is lost.
+
+After updating, restart Klipper. JKS Engine and JKS Deck did not change.
+
 ## 0.7.2 (Macro)
 
 - **Find my printer size keeps Z on.** It switched every motor off for each reading, so a bed or gantry that hangs on its Z motors could sink crooked, and the nozzle could hit the bed on the next home. Now only X and Y go loose. This needs `[force_move]` with `enable_force_move: True` in printer.cfg, and a Klipper from 2025 or newer. Without those, a printer with one Z motor works as before, and a printer that levels with several (`z_tilt`, `quad_gantry_level`) is told what is missing and nothing is switched off.
