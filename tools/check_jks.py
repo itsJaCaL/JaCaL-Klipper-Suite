@@ -1693,7 +1693,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.3-macro', 'version in the link')
+    sim.require('jks_version=0.7.4-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -5284,8 +5284,19 @@ def scenario_size(macros, delayed):
     vars_.update(pin_loc_xy=[368, 326], pin_loc_compressed_xy=[386, 326])
     put('x', bed_lo=-2.2, bed_hi=374.6, far=391.4, home=-16.0)
     sim.require('press at X 370.2, before the bed ends at 376.8', 'the pin moves along')
+    # his cutter is only pressed at the very end of X (393 of 393.6): 2 mm clear there is a cutter that does not cut
+    sim.require('keeps nothing clear here', 'the cutter gets all the room')
+    sim.require('SET=position_endstop:-13.8,position_max:393.6,', 'no buffer at the cutter: %s' % [o for o in sim.out if 'SET=' in o])
+    # a cutter on the other side of X leaves this end alone, and gets its own end when X homes at max
+    vars_.update(pin_loc_xy=[2, 326], pin_loc_compressed_xy=[-9, 326])
+    put('x', bed_lo=0.0, bed_hi=376.8, far=393.6, home=-16.0)
+    sim.require('position_max should be 391.0', 'cutter at the other end')
+    vars_.update(pin_loc_xy=[326, 5], pin_loc_compressed_xy=[326, -9], cutting_axis='y')
+    put('y', bed_lo=0.0, bed_hi=371.0, far=-9.3, home=388.0)
+    sim.require('position_min should be -9.3', 'cutter at the hard end of Y')
+    vars_.update(pin_loc_xy=[368, 326], pin_loc_compressed_xy=[386, 326], cutting_axis='x')
     # after the change the old readings move along, and they come back after a restart
-    p['configfile']['settings']['stepper_x'].update(position_endstop=-13.8, position_min=-13.8, position_max=391.0)
+    p['configfile']['settings']['stepper_x'].update(position_endstop=-13.8, position_min=-13.8, position_max=393.6)
     size['marks'] = {}
     p['save_variables']['variables']['jks_size'] = {'x': {'bed_lo': -2.2, 'bed_hi': 374.6, 'far': 391.4, 'home': -16.0}}
     sim.out.clear()

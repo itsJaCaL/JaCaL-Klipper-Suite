@@ -2,6 +2,12 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.4 (Macro)
+
+- **Find my printer size keeps nothing clear where Happy Hare's cutter is.** The 2 mm JKS kept free at the hard end could stop the head just before the cutter really cuts. If you changed `position_max` or `position_min` with 0.7.3 or older and your cutter sits at that end, check that a cut still goes all the way through.
+
+After updating, restart Klipper. JKS Engine and JKS Deck did not change.
+
 ## 0.7.3 (Macro)
 
 **Find my printer size**
