@@ -336,6 +336,33 @@ def play(k, name, secs=100):
     return bad
 
 
+def size(k):
+    """Find my printer size: X and Y go loose for the push, Z keeps holding, and Klipper forgets where X and Y were."""
+    s = k.get('configfile')['settings']
+    if s['printer']['kinematics'] not in ('cartesian', 'corexy'):
+        return []
+    many, bad = any(q in s for q in ('z_tilt', 'quad_gantry_level')), []
+    force = s.get('force_move', {}).get('enable_force_move')
+    bad += [e for e in [k.run('G28')] if e]
+    for ax, pt in (('x', 'bed_lo'), ('x', 'far'), ('y', 'bed_hi')):
+        k.out = []
+        bad += [e for e in [k.run('_JKS_SIZE_POINT AXIS=%s POINT=%s' % (ax, pt))] if e]
+        k.until(lambda: False, 0.3)
+        on, homed = k.get('stepper_enable')['steppers'], k.get('toolhead')['homed_axes']
+        z = [on[q] for q in on if q.startswith('stepper_z')]
+        xy = [on[q] for q in on if q.startswith(('stepper_x', 'stepper_y'))]
+        if force:
+            if not all(z) or any(xy) or homed != 'z':
+                bad.append('size %s %s: on %s, homed "%s"' % (ax, pt, on, homed))
+        elif many:
+            if not all(z) or not all(xy) or homed != 'xyz' or not any('Nothing was switched off' in m for m in k.out):
+                bad.append('size %s %s without force_move: on %s, homed "%s"' % (ax, pt, on, homed))
+        elif any(z) or any(xy) or homed:
+            bad.append('size %s %s, motors off: on %s, homed "%s"' % (ax, pt, on, homed))
+        bad += [e for e in [k.run('G28 ' + ax.upper())] if e]        # what JKS Engine does for Measure
+    return bad + faults(k)
+
+
 def first(k):
     """JKS_FIRST_CHECK from the first part to the last. Nobody presses the switches here, so that part says so and is skipped."""
     k.run('G28'), k.run('M84')
@@ -670,6 +697,8 @@ def main():
 
             jobs.append((n, 'first check', first))
             jobs.append((n, 'test list', listed))
+            jobs.append((n, 'find size', size))
+            jobs.append((n, 'find size, force_move', size))
 
             def press(k, seed=a.seed * 100 + i):
                 bad, m = presses(k, seed, a.secs)
@@ -698,7 +727,7 @@ def main():
             n, what, f = job[:3]
             k = None
             try:
-                more = {'force_move': {'enable_force_move': 'True'}} if what == 'first check' and n in ('plain cartesian', 'bltouch bed slinger') else {}
+                more = {'force_move': {'enable_force_move': 'True'}} if what == 'find size, force_move' or what == 'first check' and n in ('plain cartesian', 'bltouch bed slinger') else {}
                 k = Klipper(where, board, dict(PRINTERS[n][0], **more), PRINTERS[n][1], jks=job[3] if len(job) > 3 else a.update_from if a.update_from else REPO + '/jks')
                 k.until(lambda: False, 0.7)         # the popup of the first start
                 return ['%s, %s: %s' % (n, what, b) for b in f(k)]

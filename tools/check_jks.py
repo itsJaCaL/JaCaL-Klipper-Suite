@@ -1693,7 +1693,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.1-macro', 'version in the link')
+    sim.require('jks_version=0.7.2-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -5168,6 +5168,39 @@ def scenario_size(macros, delayed):
     if not sim.saw('G28') or not sim.saw('M84') or not sim.saw('G1 Y'):
         err('[Size Chris] bed edge step: %s' % sim.log)
     sim.require('right over the left edge of the bed', 'edge words')
+    # with force_move only X and Y go loose. The state after each command is set by hand here, check_klipper.py does it for real
+    p['configfile']['settings']['force_move'] = {'enable_force_move': True}
+    p['toolhead']['homed_axes'] = 'xz'
+    sim.log.clear()
+    sim.step('_JKS_SIZE_POINT AXIS=x POINT=bed_hi')
+    if not sim.saw('G1 Z5 F300'):
+        err('[Size Chris] the nozzle stays too high to see the edge')
+    if not sim.saw('G28 X Y') or not sim.saw('SET_KINEMATIC_POSITION SET_HOMED= CLEAR_HOMED=XY'):
+        err('[Size Chris] homes only what is loose, and forgets it: %s' % sim.log)
+    p['toolhead']['homed_axes'] = 'z'
+    sim.log.clear()
+    sim.out.clear()
+    sim.step('_JKS_SIZE_LOOSE AXIS=x POINT=bed_hi')
+    if not all(sim.saw('SET_STEPPER_ENABLE STEPPER=stepper_%s ENABLE=0' % a) for a in 'xy') or sim.saw('STEPPER=stepper_z') or sim.saw('M84'):
+        err('[Size Chris] Z does not stay on: %s' % sim.log)
+    sim.require('X and Y are loose, Z stays on', 'says Z holds')
+    p['toolhead']['position'] = {'x': 188.0, 'y': 194.0, 'z': 5.0, 'e': 0.0}
+    sim.log.clear()
+    sim.step('_JKS_SIZE_GO AXIS=x POINT=bed_hi')
+    if not sim.saw('G1 Z10 F600'):
+        err('[Size Chris] homes right above the bed')
+    # a bed on more than one Z motor is never let go, not without force_move and not to measure Z
+    p['configfile']['settings']['z_tilt'] = {}
+    p['toolhead']['homed_axes'] = 'xyz'
+    sim.log.clear()
+    sim.step('_JKS_SIZE_LOOSE AXIS=x POINT=bed_hi')
+    sim.step('_JKS_SIZE_AXIS AXIS=z')
+    sim.step('_JKS_SIZE_AXIS AXIS=z STEP=2')
+    if sim.saw('M84') or sim.saw('SET_STEPPER_ENABLE'):
+        err('[Size Chris] a bed on more than one Z motor was let go: %s' % sim.log)
+    sim.require('Nothing was switched off', 'says what it needs')
+    sim.require('measure the height with a ruler', 'Z by hand')
+    del p['configfile']['settings']['z_tilt'], p['configfile']['settings']['force_move']
     sim.step('_JKS_SIZE_GO AXIS=x POINT=bed_lo')
     sim.require("REMOTE jks_engine {'action': 'measure_axis', 'args': {'axis': 'x', 'point': 'bed_lo'}}", 'Engine measures the edge')
     sim.step('_JKS_SIZE_MARK AXIS=x POINT=bed_lo POS=-0.3')

@@ -2,6 +2,14 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.2 (Macro)
+
+- **Find my printer size keeps Z on.** It switched every motor off for each reading, so a bed or gantry that hangs on its Z motors could sink crooked, and the nozzle could hit the bed on the next home. Now only X and Y go loose. This needs `[force_move]` with `enable_force_move: True` in printer.cfg, and a Klipper from 2025 or newer. Without those, a printer with one Z motor works as before, and a printer that levels with several (`z_tilt`, `quad_gantry_level`) is told what is missing and nothing is switched off.
+- For the bed edges the nozzle now sits 5 mm above the bed, so you can line it up. It goes back up to 10 mm before X or Y homes.
+- Z itself is no longer measured on printers that level with several Z motors, because that means letting the bed or gantry go. Use a ruler there.
+
+After updating, restart Klipper. JKS Engine and JKS Deck did not change.
+
 ## 0.7.1 (Macro)
 
 - **Fixed:** `_JKS_CAL_WARM`, typed in the console, homed the printer and heated the nozzle on printers without an eddy probe. It is only for Klipper's own eddy probes, and now says so and does nothing on any other printer. No button led to it there.
