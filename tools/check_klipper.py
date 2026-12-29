@@ -459,6 +459,40 @@ def saving(k):
     return ([e] if e else []) + ([] if k.restarts > was and got.get('jks_park_pos') == 'front' else ['%s restarts, saved %s' % (k.restarts - was, got)])
 
 
+def listed(k):
+    """A test list after the restart that saves the heater tuning: the leveling follows by itself, saves and restarts
+    again, and then the list waits for you. A restart by someone else starts nothing."""
+    config = k.get('configfile')['config']
+    if 'save_variables' not in config or 'bed_mesh' not in config or k.get('gcode_macro _JKS_HW')['probe'] == 'none':
+        return []
+    was, bad = k.restarts, []
+    run = "{'todo': ['level', 'pa'], 'total': 3, 'now': '', 'last': 'pid', 'resume': 1}"
+    k.run('SAVE_VARIABLE VARIABLE=jks_slicer_ok VALUE=True')     # else that question is open, and gets a Next test button
+    k.run('SAVE_VARIABLE VARIABLE=jks_cal_list VALUE="%s"' % run)
+    k.run('RESTART')
+    if not k.until(lambda: k.restarts > was + 1, 60):
+        return ['test list: %d restarts instead of 2, list %s' % (k.restarts - was, k.get('save_variables')['variables'].get('jks_cal_list'))]
+    if not k.until(lambda: any('Test 3 of 3: Pressure advance' in str(o) for o in k.out), 30):
+        bad.append('test list: did not come back after the second restart: %s' % k.out[-3:])
+    v = k.get('save_variables')['variables']
+    if v['jks_cal_list'].get('todo') != ['pa'] or v['jks_cal_list'].get('resume') or 'level' not in v['jks_cal_done']:
+        bad.append('test list: after leveling %s' % v['jks_cal_list'])
+    if not k.get('bed_mesh')['profiles']:
+        bad.append('test list: no mesh was saved')
+    was = k.restarts
+    k.run('RESTART')
+    k.until(lambda: k.restarts > was, 20)
+    k.out = []
+    k.until(lambda: False, 17)
+    if any('Test 3 of 3' in str(o) for o in k.out) or k.restarts > was + 1:
+        bad.append('test list: went on after a restart by someone else')
+    e = k.run('_JKS_CAL_LIST_NEXT OK=1')
+    k.until(lambda: False, 0.3)
+    if e or not any('12. Pressure advance' in str(o) for o in k.out):
+        bad.append('test list: the next test does not open: %s' % e)
+    return bad
+
+
 def parks(k):
     """Parking from everywhere, also from the very top (a delta can hardly move sideways there)."""
     bad, top = [], k.get('toolhead')['axis_maximum'][2]
@@ -635,6 +669,7 @@ def main():
             jobs.append((n, 'slicer, Benchy', lambda k: done.update(sliced=1) or sliced(k, tmp, '3DBenchy_nosupport', 'PLA')))
 
             jobs.append((n, 'first check', first))
+            jobs.append((n, 'test list', listed))
 
             def press(k, seed=a.seed * 100 + i):
                 bad, m = presses(k, seed, a.secs)

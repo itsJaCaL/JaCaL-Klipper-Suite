@@ -2,6 +2,31 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.0 (Macro) and JKS Deck, 2026-12-29
+
+Not run on a real printer yet: everything here has only been tested on the PC, in the real Klipper software and with a demo printer in the browser. Stay with the printer the first time.
+
+**Calibrating**
+
+- **JKS calibrates your probe itself.** Cartographer (new and old plugin), Beacon and Klipper's own eddy current probes (BTT Eddy and others). Before, JKS sent you to the probe maker's guide. Find it under **Calibrate → More printer checks → Calibrate the probe itself**, and in the list after a new bed or probe. It only counts when there is a real result to save.
+- **Test all, or only the tests you tick:** **Calibrate → Pick tests, or run them all**, or `_JKS_CAL_LIST KEYS=pid,level,pa`. Heater tuning and bed leveling run and save by themselves. Every other test stops when it needs you: to clear the bed, measure something or pick a result. The list is kept over a restart, and only goes on by itself when JKS made that restart.
+- **Probe X and Y offset with buttons:** mark the spot under the probe, drive the nozzle over the mark, and JKS works out both numbers. You still put them in printer.cfg yourself.
+- **Warm probe correction** starts from a button (Cartographer and Eddy). It takes 1 to 3 hours.
+- **Eddy probes:** the probe step was missing from the list after a new bed, and three tests left out the probe's offset (heat soak, probe accuracy and finding the middle of the bed). Fixed.
+
+**Popups**
+
+- The JKS menu and the Calibrate menu are short now, with the rest in smaller menus. No more scrolling through 25 buttons.
+
+**JKS Deck**
+
+- **New page: Calibrate.** Tick the tests you want and press Run. It shows what JKS is doing, what is left after you changed a part, and all results per filament. No console needed.
+- **A "Waiting for you" sign** in the top bar on every page, when a list or a result needs you.
+- **Better popups:** big buttons side by side, less text at first with a **Read more**, and the title and the Back button always in sight. Warnings are never folded away.
+- **Clearer names in the side menu:** Bed mesh (was Heightmap), Print files (G-Code Files), Print preview (G-Code Viewer), Past prints (History), Camera (Webcam), Slice a model (Slice), Timelapses (Timelapse), and Config and updates (Machine).
+
+After updating, restart Klipper. JKS Engine did not change. For the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page. The new Deck also works with an older JKS, but then without the test list.
+
 ## JKS Deck, 2026-12-28
 
 - **Choosing a file on a phone:** a phone can drop the connection while its file picker is open. The Deck then rebuilt the page, forgot the file you picked and said nothing. Now it uploads it, on the Slice page, in the file lists and with **Upload & Print**. The upload progress and its cancel button stay too.

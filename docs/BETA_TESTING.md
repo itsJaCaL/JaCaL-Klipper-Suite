@@ -42,7 +42,7 @@ Then:
 1. Add `[include jks/jks_loader.cfg]` near the top of `printer.cfg`.
 2. Make sure `printer.cfg` has `[pause_resume]`, `[exclude_object]` and `[respond]`.
 3. Set up `[save_variables]` in `jks_user/jks_user_config.cfg` (instructions are in the file).
-4. Restart Moonraker, then Klipper. The console should say `JKS 0.6.18-macro ready` (or newer).
+4. Restart Moonraker, then Klipper. The console should say `JKS 0.7.0-macro ready` (or newer).
 5. Set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 6. Type `JKS_SETUP`. It walks you through material, nozzle, plate and park, and gives you the start G-code to paste. After that, `JKS` opens the menu.
 
@@ -70,6 +70,8 @@ Anything you'd normally do. The things I most want real-world reports on:
 - the setup wizard (`JKS_SETUP`)
 - pause, filament change and resume
 - the calibrations in **JKS → Calibrate**, especially 16 and 17
+- new in 0.7.0: **Pick tests, or run them all**. Start with two or three tests and stay with the printer
+- new in 0.7.0: **Calibrate the probe itself**, if you have a Cartographer, Beacon or Eddy. It has not run on a real printer yet, so keep a hand on the power switch
 - the same tests as G-code files, from the `JKS_tests` folder in your G-code files
 - purge modes: `purge_mode: 'line'`, `'flush'` or `'both'`
 - Engine: Spoolman checks, the slicer check, a crash explanation if Klipper ever stops

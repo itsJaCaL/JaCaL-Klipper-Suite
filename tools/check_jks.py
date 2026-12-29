@@ -139,6 +139,8 @@ SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDST
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
 MMU_STATUS MMU_RECOVER MMU_CHECK_GATE MMU_TEST_LOAD MMU_GATE_MAP PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE GET_POSITION SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
+CARTOGRAPHER_SCAN_CALIBRATE CARTOGRAPHER_TOUCH_CALIBRATE CARTOGRAPHER_TEMPERATURE_CALIBRATE BEACON_CALIBRATE BEACON_AUTO_CALIBRATE LDC_CALIBRATE_DRIVE_CURRENT PROBE_EDDY_CURRENT_CALIBRATE
+TEMPERATURE_PROBE_CALIBRATE TEMPERATURE_PROBE_COMPLETE
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 SET_TMC_CURRENT SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
 MMU_CALIBRATE_GATES MMU_CALIBRATE_TOOLHEAD MMU_TEST_CONFIG
@@ -1539,6 +1541,7 @@ def scenario_yumi_ideas(macros, delayed):
     sim.step('_JKS_DETECT')
     # nozzle change
     sim.step('JKS')
+    sim.step('_JKS_MENU_GROUP GROUP=filament')
     sim.require('Change nozzle (hot swap)', 'menu button')
     sim.step('_JKS_NOZZLE_SWAP')
     sim.require('Unload, then heat to 240C', 'PLA swaps at 240')
@@ -1690,7 +1693,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.6.18-macro', 'version in the link')
+    sim.require('jks_version=0.7.0-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1927,7 +1930,9 @@ def scenario_drift(macros, delayed):
     sim, p = run(0.09)
     sim.require('Probe drift: 0.09 mm', 'drift found')
     sim.require('from 25C to 50C', 'says the range')
-    sim.require('CARTOGRAPHER_TEMPERATURE_CALIBRATE', 'says what to do')
+    sim.require('_JKS_CAL_SCANNER_GO DO=warm', 'a button that fixes it')
+    sim.step('_JKS_CAL_SCANNER_GO DO=warm')
+    sim.require('CARTOGRAPHER_TEMPERATURE_CALIBRATE', 'and does it')
     sim.require('X193.00 Y225.00', 'touches with the nozzle in the middle')
     sim.require('X193.00 Y188.00', 'scans the same spot with the coil')
     log = [q for q in sim.log if 'heater_bed' in str(q).lower()]
@@ -1942,7 +1947,7 @@ def scenario_drift(macros, delayed):
         sim.require(want, 'drift %s' % args)
         if 'stop_at' in args and any('heater_bed' in str(q).lower() and 'TARGET=0' in str(q) for q in sim.log):
             err('[drift] switched the bed off under a print')
-    for extra, want in (({'probe_eddy_current btt_eddy': {}}, 'TEMPERATURE_PROBE_CALIBRATE'), ({}, 'needs a Cartographer')):
+    for extra, want in (({'probe_eddy_current btt_eddy': {}}, 'it needs a [temperature_probe] section'), ({}, 'needs a Cartographer')):
         s = {k: v for k, v in base.items() if 'cartographer' not in k}
         s.update(extra)
         p = printer_base(s, (300, 300, 300))
@@ -1953,6 +1958,334 @@ def scenario_drift(macros, delayed):
         sim.step('_JKS_CAL_DRIFT_GO')
         if '_JKS_CAL_DRIFT_TICK' in sim.timers:
             err('[drift] started without a Cartographer')
+
+
+def scenario_scanner(macros, delayed):
+    """JKS calibrates a scanning probe itself: the right command for each make, and only a real result counts."""
+    mesh = {'mesh_min': (20.0, 40.0), 'mesh_max': (280.0, 260.0), 'probe_count': (9, 9)}
+    makes = {
+        'carto': ({'cartographer': {'y_offset': 37.0}}, 'cartographer', 'CARTOGRAPHER_SCAN_CALIBRATE METHOD=manual', {'cartographer scan_model default': {'domain': '1'}},
+                  'CARTOGRAPHER_TOUCH_CALIBRATE', {'cartographer touch_model default': {'threshold': '1500'}}),
+        'old': ({'scanner': {'sensor': 'cartographer', 'mode': 'touch'}}, 'cartographer', 'CARTOGRAPHER_CALIBRATE METHOD=manual', {'scanner model default': {'model_temp': '1'}},
+                'CARTOGRAPHER_THRESHOLD_SCAN', {'scanner': {'scanner_touch_threshold': '1500'}}),
+        'beacon': ({'beacon': {'y_offset': 20.0}}, 'beacon', 'BEACON_CALIBRATE', {'beacon model default': {'model_temp': '1'}},
+                   'BEACON_AUTO_CALIBRATE', {'beacon model default': {'model_temp': '1'}}),
+        'eddy': ({'probe_eddy_current btt_eddy': {'x_offset': -30.0, 'y_offset': 10.0, 'reg_drive_current': 15, 'calibrate': '1:2'}}, 'eddy',
+                 'PROBE_EDDY_CURRENT_CALIBRATE CHIP=BTT_Eddy', {'probe_eddy_current BTT_Eddy': {'calibrate': '1:2'}},
+                 'LDC_CALIBRATE_DRIVE_CURRENT CHIP=BTT_Eddy', {'probe_eddy_current BTT_Eddy': {'reg_drive_current': '15'}}),
+    }
+
+    def fresh(extra, label):
+        s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'heater_bed': {'max_temp': 120}, 'bed_mesh': dict(mesh)}
+        s.update(copy.deepcopy(extra))
+        p = printer_base(s)
+        p['print_stats']['state'] = 'standby'
+        p['probe'] = {'last_z_result': 0.0, 'last_query': False}
+        p['manual_probe'] = {'is_active': False}
+        p['configfile'].update({'save_config_pending': False, 'save_config_pending_items': {}})
+        for k in extra:
+            p['probe_eddy_current BTT_Eddy' if 'eddy' in k else k] = {}
+        sim = Sim(macros, delayed, p, 'Scanner ' + label)
+        sim.step('_JKS_DETECT')
+        return p, sim
+
+    for kind, (extra, probe, paper, saved, second, saved2) in makes.items():
+        p, sim = fresh(extra, kind)
+        if p['gcode_macro _JKS_HW']['probe'] != probe:
+            err('[scanner] %s is seen as %s' % (kind, p['gcode_macro _JKS_HW']['probe']))
+        # after a new bed the step is on the list, and opens the wizard itself
+        sim.step('_JKS_SWAP WHAT=bed')
+        sim.step('_JKS_SWAP_GO WHAT=bed')
+        if 'eddy' not in p['save_variables']['variables']['jks_swap']['todo']:
+            err('[scanner] %s: the probe is not on the list after a new bed' % kind)
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_SWAP_STEP KEY=eddy')
+        sim.require('prompt_begin Calibrate the probe itself', 'opens from the swap list')
+        sim.step('_JKS_CAL_SCANNER_GO DO=paper')
+        sim.require(paper, 'paper command')
+        sim.require('X150.00 Y150.00', 'nozzle over the middle')
+        homed_all = any(q == 'G28' for q in sim.log)
+        if kind in ('carto', 'beacon', 'old') and homed_all:
+            err('[scanner] %s homes Z with the numbers of the old bed' % kind)
+        # paper still open, then no result, then a result
+        for open_, items, want in ((True, {}, 'paper test is still open'), (False, {}, 'No result yet'), (False, {'heater_bed': {'pid_kp': '1'}}, 'No result yet'),
+                                   (False, saved, 'Paper test done' if kind == 'carto' else 'Probe calibrated')):
+            p['manual_probe']['is_active'] = open_
+            p['configfile']['save_config_pending_items'] = items
+            sim.out.clear()
+            sim.step('_JKS_CAL_SCANNER_CHECK DO=paper')
+            sim.require(want, '%s: open %s, to save %s' % (kind, open_, list(items)))
+        do = 'drive' if kind == 'eddy' else 'touch'
+        p['configfile']['save_config_pending_items'] = {}
+        p['extruder'].update(temperature=210.0, target=210.0)
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_CAL_SCANNER_GO DO=' + do)
+        sim.require(second, 'second command')
+        sim.require('No result yet', 'a failed run is not a result')
+        if do == 'touch':
+            hot, at = [i for i, q in enumerate(sim.log) if q.startswith('TEMPERATURE_WAIT')], [i for i, q in enumerate(sim.log) if q.startswith(second)]
+            if not hot or hot[0] > at[0]:
+                err('[scanner] %s touches the bed with a hot nozzle' % kind)
+        else:
+            sim.require('X180.00 Y140.00', 'the sensor over the middle, not the nozzle')
+        p['configfile']['save_config_pending_items'] = saved2
+        sim.step('_JKS_CAL_SCANNER_CHECK DO=' + do)
+        sim.require('Sensor set' if kind == 'eddy' else 'Probe calibrated', 'second result')
+        p['print_stats']['state'] = 'printing'
+        sim.log.clear(); sim.out.clear()
+        sim.step('_JKS_CAL_SCANNER_GO DO=paper')
+        if sim.saw('CALIBRATE') or sim.saw('G28'):
+            err('[scanner] %s started during a print' % kind)
+    # a new eddy probe can't home Z yet
+    p, sim = fresh({'probe_eddy_current btt_eddy': {}}, 'new eddy')
+    sim.step('_JKS_CAL_SCANNER')
+    sim.step('_JKS_CAL_SCANNER_GO DO=paper')
+    sim.require('One line for printer.cfg first', 'says what is missing')
+    if sim.saw('PROBE_EDDY_CURRENT_CALIBRATE'):
+        err('[scanner] started without a way to move Z')
+    p['configfile']['settings']['force_move'] = {'enable_force_move': True}
+    p['toolhead']['homed_axes'] = 'xy'
+    sim.step('_JKS_CAL_SCANNER_GO DO=paper')
+    sim.require('SET_KINEMATIC_POSITION Z=290.00', 'Z can move')
+    # warm eddy
+    p, sim = fresh({'probe_eddy_current btt_eddy': {'calibrate': '1'}, 'temperature_probe btt_eddy': {}}, 'warm eddy')
+    p['probe_eddy_current BTT_Eddy'] = {}
+    sim.step('_JKS_CAL_DRIFT')
+    sim.require('CMD="_JKS_CAL_WARM"', 'start button')
+    sim.step('_JKS_CAL_WARM')
+    sim.require('TEMPERATURE_PROBE_CALIBRATE PROBE=BTT_Eddy TARGET=70 STEP=4', 'warm eddy starts')
+    p['manual_probe']['is_active'] = True
+    sim.log.clear()
+    sim.step('_JKS_CAL_WARM_DO BED=110')
+    if sim.saw('HEATER=heater_bed'):
+        err('[scanner] heats the bed before the first paper test')
+    p['manual_probe']['is_active'] = False
+    sim.step('_JKS_CAL_WARM_DO BED=110')
+    sim.require('SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=110', 'bed on')
+    sim.log.clear()
+    sim.step('_JKS_CAL_WARM_DO STOP=1')
+    if not sim.saw('ABORT') or sim.saw('TEMPERATURE_PROBE_COMPLETE') or not sim.saw('TURN_OFF_HEATERS'):
+        err('[scanner] stop does not throw the result away: %s' % sim.log)
+    p['configfile']['save_config_pending_items'] = {'probe_eddy_current BTT_Eddy': {'drift_calibration': '1'}}
+    sim.step('_JKS_CAL_WARM_DO FINISH=1')
+    sim.require('Warm probe calibrated', 'warm result')
+    # an ordinary probe has nothing to learn
+    p, sim = fresh({'bltouch': {}}, 'bltouch')
+    sim.step('_JKS_CAL_SCANNER')
+    sim.require('nothing to do here', 'other probes')
+    sim.step('_JKS_CAL_MORE_MACHINE')
+    if sim.saw('LABEL="Calibrate the probe itself'):
+        err('[scanner] offered to a BLTouch')
+
+
+def scenario_test_list(macros, delayed):
+    """Test all / test selected: right order, goes on by itself only where that is safe, survives restarts."""
+    s = {'printer': {'kinematics': 'corexy', 'max_velocity': 300.0, 'max_accel': 3000.0}, 'extruder': {'nozzle_diameter': 0.4, 'max_temp': 300, 'x_offset': 0},
+         'save_variables': {}, 'heater_bed': {'max_temp': 110}, 'bltouch': {'x_offset': -40.0, 'y_offset': -10.0}, 'fan': {},
+         'bed_mesh': {'mesh_min': (20.0, 40.0), 'mesh_max': (280.0, 260.0), 'probe_count': (9, 9)}}
+    p = printer_base(s)
+    p['print_stats']['state'] = 'standby'
+    p['probe'] = {'last_z_result': 0.0, 'last_query': False}
+    sv = p['save_variables']['variables']
+    sv.update({'jks_material': 'PETG', 'jks_nozzle': 0.4, 'jks_nozzle_type': 'brass', 'jks_cal_done': ['hardware']})
+    sim = Sim(macros, delayed, p, 'Test list')
+    sim.step('_JKS_DETECT')
+    t = p['gcode_macro _JKS_CAL_TESTS']
+    saves = lambda: sum(l == 'SAVE_CONFIG' for l in sim.log)
+
+    def boot():
+        # what a restart leaves: the saved variables, no popup, no timers
+        p['gcode_macro _JKS_UI'].update(buttons=[], title='')
+        t.update(here=[], pick=[])
+        sim.timers.clear(); sim.out.clear(); sim.log.clear()
+        p['toolhead']['homed_axes'] = ''
+        sim.step('_JKS_CAL_LIST_BACK')
+
+    # every key has a command that exists, and something ticks it
+    text = ''.join(open(os.path.join(dp, f), encoding='utf-8').read() for dp, _, fs in os.walk(os.path.join(ROOT, 'jks')) for f in fs if f.endswith('.cfg'))
+    picks = {'bridge': 'bridge_flow', 'overhang': 'overhang_fan', 'min_layer': 'min_layer_time', 'ironing': 'ironing_flow'}
+    if sorted(t['order']) != sorted(t['tests']):
+        err('[Test list] order and tests differ: %s' % (set(t['order']) ^ set(t['tests'])))
+    for k, (label, cmd, main_) in t['tests'].items():
+        if cmd.split()[0] not in macros:
+            err('[Test list] %s opens %s, which does not exist' % (k, cmd))
+        if not re.search(r'(NAME|KEY)=(%s|%s)\b' % (k, picks.get(k, k)), text) and k not in ('temp', 'overhang', 'pa_smooth'):
+            err('[Test list] nothing ticks %s' % k)
+
+    # these are picked from a table of bands
+    for k in ('temp', 'overhang', 'pa_smooth', 'min_layer', 'retract_speed'):
+        sim.step('_JKS_CAL_PICK KEY=%s VALUE=1 MATERIAL=PETG' % picks.get(k, k))
+        if k not in sv['jks_cal_done']:
+            err('[Test list] picking a result does not tick %s: %s' % (k, sv['jks_cal_done']))
+        sv['jks_cal_done'] = ['hardware']
+
+    # the tick list
+    sim.step('_JKS_CAL_SELECT')
+    if 'hardware' in t['pick'] or 'pid' not in t['pick'] or 'twist' in t['here'] or 'eddy' in t['here']:
+        err('[Test list] ticked at the start: %s of %s' % (t['pick'], t['here']))
+    sim.step('_JKS_CAL_SELECT_SET SET=none')
+    if t['pick'] or sim.out[-1:] and 'Start 0' in ''.join(sim.out[-6:]):
+        err('[Test list] untick all')
+    for k in ('pa', 'level', 'pid', 'twist'):              # twist isn't on this printer
+        sim.step('_JKS_CAL_SELECT_SET TOGGLE=' + k)
+    if t['pick'] != ['pa', 'level', 'pid']:
+        err('[Test list] ticks: %s' % t['pick'])
+    sim.step('_JKS_CAL_SELECT_SHOW MORE=1')
+    sim.require('First layer|_JKS_CAL_SELECT_SET TOGGLE=first_layer MORE=1', 'extra tests')
+    sim.out.clear(); sim.log.clear()
+    sim.step('_JKS_CAL_LIST PICKED=1')
+    if sv['jks_cal_list']['todo'] != ['pid', 'level', 'pa']:
+        err('[Test list] order: %s' % sv['jks_cal_list'])
+    sim.require('Test 1 of 3: Heater tuning', 'asks before the first one')
+    if sim.saw('PID_CALIBRATE') or sim.saw('G28'):
+        err('[Test list] moved or heated before Start')
+    # not without a clear bed
+    sim.step('_JKS_CAL_LIST_NEXT')
+    if any(l.startswith('PID_CALIBRATE') for l in sim.log):
+        err('[Test list] started without being told the bed is clear')
+    sim.log.clear()
+    sim.step('_JKS_CAL_LIST_NEXT OK=1')
+    pids = [l for l in sim.log if l.startswith('PID_CALIBRATE')]
+    if len(pids) != 2 or saves() != 1 or sim.log.index('SAVE_CONFIG') < sim.log.index(pids[1]):
+        err('[Test list] both heaters, then one save: %s, %d saves' % (pids, saves()))
+    if sv['jks_cal_list'].get('resume') != 1 or sv['jks_cal_list']['todo'] != ['level', 'pa'] or 'pid' not in sv['jks_cal_done']:
+        err('[Test list] after PID: %s' % sv['jks_cal_list'])
+    # the restart: leveling runs by itself, saves, restarts again, then it waits
+    boot()
+    if not any(l.startswith('BED_MESH_CALIBRATE') for l in sim.log) or saves() != 1:
+        err('[Test list] leveling did not follow by itself')
+    boot()
+    sim.require('Test 3 of 3: Pressure advance', 'waits for a clear bed before a print')
+    if any(l.startswith('_JKS_CAL_SETUP') for l in sim.log):
+        err('[Test list] printed without asking')
+    # a restart that is not ours does nothing
+    boot()
+    if sim.out or saves():
+        err('[Test list] went on after a restart by someone else: %s' % sim.out)
+    sim.step('JKS_CALIBRATE')
+    sim.require('Carry on with your test list (1 left)|_JKS_CAL_LIST_MENU', 'in the menu')
+    sim.step('_JKS_CAL_LIST_NEXT OK=1')
+    sim.require('prompt_begin 12. Pressure advance', 'opens the test')
+    if '_JKS_CAL_LIST_MENU' in [b[1] for b in p['gcode_macro _JKS_UI']['buttons']]:
+        err('[Test list] offers the next test while one is open')
+    # the pick ticks it, the list is done
+    sim.step('_JKS_CAL_PICK KEY=pa VALUE=0.05 MATERIAL=PETG')
+    if '_JKS_CAL_LIST_TICK' not in sim.timers:
+        err('[Test list] does not go on after a pick')
+    sim.step('_JKS_PROMPT_CLOSE')
+    sim.out.clear()
+    sim.fire('_JKS_CAL_LIST_TICK')
+    sim.require('All 3 tests done', 'says it is finished')
+    if sv['jks_cal_list']:
+        err('[Test list] not cleared: %s' % sv['jks_cal_list'])
+    # an open question isn't wiped: it gets a Next test button
+    sim.step('_JKS_CAL_LIST KEYS=flow,retract,nonsense')
+    sim.step('_JKS_CAL_LIST_NEXT OK=1')
+    sim.out.clear()
+    sim.step('_JKS_CAL_PICK KEY=flow VALUE=1.0 MATERIAL=PETG FINE=flow STEP=0.05')
+    sim.require('Next test (1 left)|_JKS_CAL_LIST_MENU', 'next test beside the fine pass')
+    n = sum('prompt_begin' in o for o in sim.out)
+    sim.fire('_JKS_CAL_LIST_TICK')
+    if sum('prompt_begin' in o for o in sim.out) != n:
+        err('[Test list] wiped the fine pass question')
+    # another test you run in between doesn't count
+    sim.step('_JKS_CAL_LIST_NEXT OK=1')
+    sim.step('_JKS_CAL_MARK NAME=pa')
+    if sv['jks_cal_list']['todo'] != ['retract']:
+        err('[Test list] the wrong test counted: %s' % sv['jks_cal_list'])
+    # a save that failed must not start anything at some later start-up
+    sim.step('_JKS_CAL_LIST KEYS=pid,level')
+    sim.step('_JKS_CAL_LIST_NEXT OK=1')
+    sim.fire('_JKS_CAL_LIST_TICK')
+    if sv.get('jks_cal_list', {}).get('todo') == ['level'] and sv['jks_cal_list'].get('resume') == 1 and sv['jks_cal_list']['now'] == '':
+        err('[Test list] would go on after any restart')
+    # printing: nothing starts, the list stays
+    sim.step('_JKS_CAL_LIST KEYS=pid')
+    p['print_stats']['state'] = 'printing'
+    sim.log.clear()
+    sim.step('_JKS_CAL_LIST_NEXT OK=1')
+    sim.step('_JKS_CAL_LIST ALL=1')
+    if any(l.startswith('PID_CALIBRATE') for l in sim.log) or sv['jks_cal_list']['todo'] != ['pid']:
+        err('[Test list] did something during a print')
+    p['print_stats']['state'] = 'standby'
+    sim.step('_JKS_CAL_LIST ALL=1')
+    want = [k for k in t['order'] if k in t['here'] and t['tests'][k][2]]
+    if sv['jks_cal_list']['todo'] != want or len(want) < 10:
+        err('[Test list] all: %s' % sv['jks_cal_list'])
+    sim.step('_JKS_CAL_LIST_SKIP')
+    if sv['jks_cal_list']['todo'] != want[1:]:
+        err('[Test list] skip')
+    sim.step('_JKS_CAL_LIST_STOP')
+    if sv['jks_cal_list'] or '_JKS_CAL_LIST_TICK' in sim.timers:
+        err('[Test list] stop')
+    # every test opens without an error
+    for k in t['here']:
+        sim.step('_JKS_CAL_LIST KEYS=' + k)
+        sim.step('_JKS_CAL_LIST_NEXT OK=1')
+        p['gcode_macro _JKS_CAL']['running'] = False
+        sv.pop('jks_cal_pending', None)
+    p['configfile']['settings'].pop('save_variables')
+    p['gcode_macro _JKS_HW']['has_save_vars'] = False
+    sim.step('_JKS_CAL_LIST KEYS=pid')
+    sim.require('[save_variables]', 'says what is missing')
+
+
+def scenario_probe_xy(macros, delayed):
+    """Probe X and Y offset with a mark on the bed."""
+    s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'bltouch': {'x_offset': -40.0, 'y_offset': -10.0},
+         'bed_mesh': {'mesh_min': (20.0, 40.0), 'mesh_max': (280.0, 260.0), 'probe_count': (9, 9)}}
+    p = printer_base(s)
+    p['print_stats']['state'] = 'standby'
+    p['probe'] = {'last_z_result': 0.0, 'last_query': False}
+    sim = Sim(macros, delayed, p, 'Probe XY')
+    sim.step('_JKS_DETECT')
+    pos = p['toolhead']['position']
+
+    def go(line):
+        sim.log.clear(); sim.out.clear()
+        sim.step(line)
+        for l in sim.log:
+            if l.startswith('G1 '):
+                for a in l.split()[1:]:
+                    if a[0] in 'XYZ':
+                        pos[a[0].lower()] = round(float(a[1:]) + (pos[a[0].lower()] if 'G91' in sim.log else 0), 3)
+    go('_JKS_CAL_PROBE_XY')
+    if sim.saw('G28'):
+        err('[Probe XY] moves before Start')
+    go('_JKS_CAL_PXY_GO')
+    sim.require('Mark the spot', 'first popup')
+    pos.update(x=190.0, y=160.0, z=5.0)                    # the probe is over 150,150
+    for _ in range(9):
+        go('_JKS_CAL_PXY_MOVE Z=-1')
+    if pos['z'] != 1.0:
+        err('[Probe XY] lowered to %s' % pos['z'])
+    go('_JKS_CAL_PXY_MARKED')
+    sim.require('Nozzle over the mark', 'second popup')
+    for m in ['X=-10'] * 4 + ['X=-1'] * 2 + ['Y=-10', 'Y=-0.2', 'Y=-0.2']:
+        go('_JKS_CAL_PXY_MOVE ' + m)
+    go('_JKS_CAL_PXY_DONE')
+    # the probe was at mark = 190 + offset, so the offset is where the nozzle ended up minus 190
+    sim.require('x_offset: -42.0', 'x')
+    sim.require('y_offset: -10.4', 'y')
+    sim.require('[bltouch]', 'the section to change')
+    if 'probe_xy' not in p['save_variables']['variables']['jks_cal_done']:
+        err('[Probe XY] not ticked')
+    pos.update(x=150.2, y=150.0)
+    go('_JKS_CAL_PXY_DONE')
+    sim.require('nothing to change', 'matches printer.cfg')
+    pos.update(x=299.0)
+    go('_JKS_CAL_PXY_MOVE X=10')
+    if pos['x'] != 300.0:
+        err('[Probe XY] past the end of X: %s' % pos['x'])
+    p['toolhead']['homed_axes'] = ''
+    go('_JKS_CAL_PXY_MOVE X=-10')
+    if any(l.startswith('G1') for l in sim.log):
+        err('[Probe XY] moved with the motors off')
+    p['print_stats']['state'] = 'printing'
+    for c_ in ('_JKS_CAL_PXY_GO', '_JKS_CAL_PXY_MOVE X=10'):
+        go(c_)
+        if any(l.startswith(('G1', 'G28')) for l in sim.log):
+            err('[Probe XY] %s during a print' % c_)
 
 
 def scenario_stl(macros, delayed):
@@ -1979,6 +2312,7 @@ def scenario_stl(macros, delayed):
             err('[stl] test_files/%s.stl is missing' % name)
     sim.out.clear(); sim.log.clear()
     sim.step('JKS')
+    sim.step('_JKS_MENU_GROUP GROUP=files')
     sim.require('Slice a small STL', 'button in the JKS menu')
     sim.step('_JKS_SLICE_GO FILE=JKS_tests/cube_20mm.stl')
     if not sim.saw("'file': 'JKS_tests/cube_20mm.stl'"):
@@ -2717,12 +3051,17 @@ def scenario_cal(macros, delayed):
     sim.require('Calibrate|JKS_CALIBRATE', 'calibrate in the main menu')
     sim.step('JKS_CALIBRATE')
     sim.require('Next step: 1. Hardware check', 'first-time next step')
+    sim.require('Start: 1. Hardware check|_JKS_CAL_HW|primary', 'one press starts it')
+    if sum('prompt_button ' in o or 'prompt_footer_button ' in o for o in sim.out[max(i for i, o in enumerate(sim.out) if 'prompt_begin' in o):]) > 10:
+        err('[Calibrate] the Calibrate popup is long again')
+    sim.step('_JKS_CAL_MENU GROUP=printer')
     sim.require('1. Hardware check - next|_JKS_CAL_HW|primary', 'next step highlighted')
     sim.out.clear()
     sim.step('_JKS_CAL_PA')
     sim.require('Heads up: not done yet - hardware check, PID', 'material test warns about machine steps')
     sim.out.clear()
-    sim.step('JKS_CALIBRATE')
+    sim.step('_JKS_CAL_MENU GROUP=printer')
+    sim.step('_JKS_CAL_MENU GROUP=filament')
     for want in ('1. Hardware check', '4. Level the bed', '6. Axis twist', '9. Skew', '10. Temperature tower (PLA)', '11. Max flow (PLA)', '12. Pressure advance (PLA)', '14. Retraction (PLA)'):
         sim.require(want, 'calibrate menu item')
     order = [next((k for k, o in enumerate(sim.out) if w in o), -1) for w in ('Dry the filament first', '10. Temperature tower', '11. Max flow', '12. Pressure advance', '13. Flow', '14. Retraction', '15. Bridging')]
@@ -2940,8 +3279,9 @@ def scenario_cal(macros, delayed):
         if k not in done:
             err('[Calibrate] %s not ticked as done: %s' % (k, sorted(done)))
     sim.out.clear()
-    sim.step('JKS_CALIBRATE')
+    sim.step('_JKS_CAL_MENU GROUP=filament')
     sim.require('12. Pressure advance (PLA) (done)', 'menu shows done steps')
+    sim.step('JKS_CALIBRATE')
     sim.require('Next step: Dry the filament first (PLA)', 'drying is the first material step')
     sim.step('_JKS_DRY_MARK MATERIAL=PLA')
     sim.require('Next step: 10. Temperature tower (PLA)', 'next step after the done ones')
@@ -3021,7 +3361,7 @@ def scenario_cal(macros, delayed):
     p2['gcode_macro _JKS_SETTINGS']['touch_home_cmd'] = 'CARTOGRAPHER_TOUCH_HOME'
     KNOWN.add('CARTOGRAPHER_TOUCH_HOME')
     sim2.step('_JKS_DETECT')
-    sim2.step('JKS_CALIBRATE')
+    sim2.step('_JKS_CAL_MENU GROUP=printer')
     sim2.require('7. Input shaper', 'shaper offered with an accelerometer')
     sim2.require('Tick steps done before JKS', 'tick machine steps offered')
     sim2.step('_JKS_CAL_MARK_MACHINE')
@@ -3047,6 +3387,7 @@ def scenario_cal(macros, delayed):
     sim2.require('Next step: Dry the filament first (PLA)', 'drying first after the machine steps')
     sim2.step('_JKS_DRY_MARK MATERIAL=PLA')
     sim2.require('Next step: 10. Temperature tower (PLA)', 'material steps next after ticking')
+    sim2.step('_JKS_CAL_MENU GROUP=printer')
     if sim2.saw('Tick steps done before JKS'):
         err('[Calibrate Carto] tick button still shown')
     sim2.step('_JKS_CAL_Z_MENU')
@@ -3107,6 +3448,10 @@ def scenario_cal_more(macros, delayed):
     sim = Sim(macros, delayed, p, 'Cal more')
     sim.step('_JKS_DETECT')
     sim.step('JKS_CALIBRATE')
+    sim.require('More PLA tests|_JKS_CAL_MORE', 'more material tests in the menu')
+    sim.require('More printer checks|_JKS_CAL_MORE_MACHINE', 'more printer checks in the menu')
+    sim.step('_JKS_CAL_MENU GROUP=filament')
+    sim.step('_JKS_CAL_MENU GROUP=printer')
     sim.require('16. More material tests (PLA)|_JKS_CAL_MORE', 'more material tests in the menu')
     sim.require('17. More printer checks|_JKS_CAL_MORE_MACHINE', 'more printer checks in the menu')
     sim.step('_JKS_CAL_MORE')
@@ -3869,7 +4214,7 @@ def scenario_dry(macros, delayed):
     if sim.saw('Is the PETG dry?'):
         err('[Dry] still asks about drying after it was dried')
     sim.out.clear()
-    sim.step('JKS')
+    sim.step('_JKS_MENU_GROUP GROUP=filament')
     sim.require('Dry filament|JKS_DRY BACK=JKS', 'dry button in the menu')
     sim.step('JKS_DRY BACK=JKS')
     sim.require('PETG is already ticked dry', 'says it is ticked')
@@ -4039,6 +4384,7 @@ def scenario_purge(macros, delayed):
     want(30, 'a swap during a print already purged')
     sim.step('_JKS_FILAMENT_CHANGED ASKED=1')
     sim.require('the next print purges 60mm', 'menu button confirms')
+    sim.step('_JKS_MENU_GROUP GROUP=filament')
     sim.require('Next print purges 60mm', 'menu shows it')
     want(60, 'menu button')
     hw = p['gcode_macro _JKS_HW']
@@ -4859,7 +5205,9 @@ def scenario_cal_order(macros, delayed):
     sim = Sim(macros, delayed, p, 'Cal order')
     sim.step('_JKS_DETECT')
     sim.out.clear()
-    sim.step('JKS_CALIBRATE')
+    sim.step('_JKS_CAL_MENU GROUP=printer')
+    sim.out = [o for o in sim.out if 'More printer checks' not in o]      # 17 comes after 16
+    sim.step('_JKS_CAL_MENU GROUP=filament')
     labels = [o.split('prompt_button ', 1)[1].split('|')[0] for o in sim.out if 'prompt_button ' in o and o.split('prompt_button ', 1)[1][:1].isdigit()]
     nums = [int(l.split('.')[0]) for l in labels]
     if nums != sorted(nums) or nums[:15] != list(range(1, 16)):
@@ -5070,8 +5418,10 @@ def scenario_larry(macros, delayed):
     if st['stage'] != 'printing':
         err('[Larry] print start did not complete: %s' % st)
     sim.step('JKS')
-    sim.require('[1] Load filament', 'console menu')
-    sim.step('JKS_PICK N=4')
+    sim.require('] Load filament', 'console menu')
+    sim.step('_JKS_MENU_GROUP GROUP=filament')
+    sim.require('[1] Set loaded material', 'console part menu')
+    sim.step('JKS_PICK N=1')
     sim.require("Can't remember materials yet", 'no save_variables explained')
     sim.step('JKS_PAUSE')
     sim.require("can't pause", 'no pause_resume explained')
@@ -5296,6 +5646,7 @@ def scenario_extras(macros, delayed):
     sim.step('_JKS_DETECT')
     # park picker
     sim.step('JKS')
+    sim.step('_JKS_MENU_GROUP GROUP=bed')
     sim.require('_JKS_PARK_MENU', 'park menu in the main menu')
     sim.step('_JKS_PARK_MENU')
     sim.require('When paused it parks at the back of the bed', 'park menu says where')
@@ -6103,7 +6454,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_mmu_tests, scenario_first_check):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_first_check):
         m, d = build(load())
         try:
             fn(m, d)

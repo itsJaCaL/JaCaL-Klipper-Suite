@@ -26,4 +26,6 @@ back out if nginx doesn't accept it. Then open `http://<printer>:7140`. To take 
     npm ci
     npm run build:jks
 
+The **Calibrate** page runs one test, the ones you tick, or all of them. That needs JKS Macro 0.7.0 or newer on the printer.
+
 `JKS-DECK.md` in that folder says what is different and how to look at it without a printer.

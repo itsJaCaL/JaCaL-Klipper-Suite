@@ -749,10 +749,10 @@ index b31df1f..abaa99d 100644
 +jks-deck.zip
 diff --git a/JKS-DECK.md b/JKS-DECK.md
 new file mode 100644
-index 0000000..08d6869
+index 0000000..fc041c8
 --- /dev/null
 +++ b/JKS-DECK.md
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,80 @@
 +# JKS Deck
 +
 +Mainsail with JKS (JaCaL Klipper Suite) built in. This is a changed copy of
@@ -793,7 +793,8 @@ index 0000000..08d6869
 +  theme there are two more: JKS second color and JKS background.
 +- Name and icons.
 +
-+Everything JKS is in `src/jks`, `src/pages/Jks.vue`, `public/css/themes/jks.css` and `tests/jks`.
++Everything JKS is in `src/jks`, `src/components/jks`, `src/components/mixins/jks.ts`, `src/pages/Jks.vue`,
++`src/pages/Calibrate.vue`, `public/css/themes/jks.css` and `tests/jks`.
 +The other changes are a few lines each, so a new Mainsail version merges easily.
 +
 +## Build and look at it
@@ -806,6 +807,10 @@ index 0000000..08d6869
 +
 +`src/jks/tables.json` holds the step and result names. They come from `engine/jks_page.py` in the JaCaL
 +Klipper Suite: when a step or result is added there, add it here too.
++
++The tests on the Calibrate page need no table: they come from the printer (`_JKS_CAL_TESTS`, JKS Macro 0.7.0).
++`tools/demo_jks.json` holds JKS's real popups for the demo printer and the tests. `SWAP=1` shows the list after a
++change, `OLD_JKS=1` a printer with an older JKS.
 +
 +## Put it on a printer
 +
@@ -1134,10 +1139,10 @@ index a10f40d..a6aa02b 100644
              let path = ''
              if (this.currentRoute === '/files' && isGcode) path = this.currentPathGcodes
 diff --git a/src/components/TheTopbar.vue b/src/components/TheTopbar.vue
-index 61c1e2b..27b5e8b 100644
+index 61c1e2b..8bfbe32 100644
 --- a/src/components/TheTopbar.vue
 +++ b/src/components/TheTopbar.vue
-@@ -10,12 +10,6 @@
+@@ -10,12 +10,7 @@
              <v-toolbar-title class="text-no-wrap ml-0 pl-2 mr-2">{{ printerName }}</v-toolbar-title>
              <printer-selector v-if="countPrinters" />
              <v-spacer />
@@ -1147,10 +1152,11 @@ index 61c1e2b..27b5e8b 100644
 -                :accept="gcodeInputFileAccept.join(', ')"
 -                style="display: none"
 -                @change="uploadAndStart" />
++            <jks-waiting />
              <v-btn
                  v-if="showSaveConfigButton"
                  tile
-@@ -57,29 +51,17 @@
+@@ -57,29 +52,17 @@
              <the-settings-menu />
              <the-top-corner-menu />
          </v-app-bar>
@@ -1183,7 +1189,7 @@ index 61c1e2b..27b5e8b 100644
  import TheTopCornerMenu from '@/components/TheTopCornerMenu.vue'
  import TheSettingsMenu from '@/components/TheSettingsMenu.vue'
  import Panel from '@/components/ui/Panel.vue'
-@@ -87,20 +69,11 @@ import PrinterSelector from '@/components/ui/PrinterSelector.vue'
+@@ -87,24 +70,17 @@ import PrinterSelector from '@/components/ui/PrinterSelector.vue'
  import MainsailLogo from '@/components/ui/MainsailLogo.vue'
  import TheNotificationMenu from '@/components/notifications/TheNotificationMenu.vue'
  import { topbarHeight } from '@/store/variables'
@@ -1192,7 +1198,7 @@ index 61c1e2b..27b5e8b 100644
  import EmergencyStopDialog from '@/components/dialogs/EmergencyStopDialog.vue'
  import InlineSvg from 'vue-inline-svg'
  import ThemeMixin from '@/components/mixins/theme'
- 
+-
 -type uploadSnackbar = {
 -    status: boolean
 -    filename: string
@@ -1201,11 +1207,17 @@ index 61c1e2b..27b5e8b 100644
 -    total: number
 -    cancelTokenSource: CancelTokenSource | null
 -}
--
++import JksWaiting from '@/components/jks/JksWaiting.vue'
+ 
  @Component({
      components: {
          EmergencyStopDialog,
-@@ -117,26 +90,12 @@ export default class TheTopbar extends Mixins(BaseMixin, ThemeMixin) {
+         InlineSvg,
++        JksWaiting,
+         Panel,
+         TheSettingsMenu,
+         TheTopCornerMenu,
+@@ -117,26 +93,12 @@ export default class TheTopbar extends Mixins(BaseMixin, ThemeMixin) {
      mdiAlertOctagonOutline = mdiAlertOctagonOutline
      mdiContentSave = mdiContentSave
      mdiFileUpload = mdiFileUpload
@@ -1232,7 +1244,7 @@ index 61c1e2b..27b5e8b 100644
      get gcodeInputFileAccept() {
          if (this.isIOS) return []
  
-@@ -256,69 +215,15 @@ export default class TheTopbar extends Mixins(BaseMixin, ThemeMixin) {
+@@ -256,69 +218,15 @@ export default class TheTopbar extends Mixins(BaseMixin, ThemeMixin) {
      }
  
      btnUploadAndStart() {
@@ -1309,20 +1321,64 @@ index 61c1e2b..27b5e8b 100644
  }
  </script>
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
-index b47553d..79c0832 100644
+index b47553d..f3e9776 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
 +++ b/src/components/dialogs/MacroPromptButton.vue
-@@ -7,6 +7,7 @@ import { Component, Mixins, Prop } from 'vue-property-decorator'
+@@ -1,5 +1,17 @@
+ <template>
+-    <v-btn :color="vuetifyColor" :style="computedStyle" class="ma-2" @click="sendCommand">{{ text }}</v-btn>
++    <v-btn
++        large
++        :color="vuetifyColor"
++        :style="computedStyle"
++        :loading="pressed"
++        class="jks-prompt-button text-none"
++        :class="{ 'jks-prompt-button--tick': tick.ticked !== null }"
++        @click="sendCommand">
++        <v-icon v-if="tick.ticked !== null" left>
++            {{ tick.ticked ? mdiCheckboxMarked : mdiCheckboxBlankOutline }}
++        </v-icon>
++        <span class="jks-prompt-button__text">{{ tick.label }}</span>
++    </v-btn>
+ </template>
+ 
+ <script lang="ts">
+@@ -7,11 +19,29 @@ import { Component, Mixins, Prop } from 'vue-property-decorator'
  import { TinyColor } from '@ctrl/tinycolor'
  import BaseMixin from '@/components/mixins/base'
  import { ServerStateEventPrompt } from '@/store/server/types'
 +import { slicedFileToView } from '@/jks/model'
++import { tickLabel } from '@/jks/prompt'
++import { mdiCheckboxBlankOutline, mdiCheckboxMarked } from '@mdi/js'
  
  @Component({})
  export default class MacroPromptButton extends Mixins(BaseMixin) {
-@@ -62,6 +63,10 @@ export default class MacroPromptButton extends Mixins(BaseMixin) {
+     @Prop({ type: Object, required: true }) readonly event!: ServerStateEventPrompt
+ 
++    mdiCheckboxBlankOutline = mdiCheckboxBlankOutline
++    mdiCheckboxMarked = mdiCheckboxMarked
++
++    /** Klipper may be busy for a moment: show that the press was seen, and don't take it twice */
++    pressed = false
++    pressedTimer: number | null = null
++
++    get tick() {
++        return tickLabel(this.text)
++    }
++
++    beforeDestroy() {
++        if (this.pressedTimer !== null) window.clearTimeout(this.pressedTimer)
++    }
++
+     get splits() {
+         return this.event.message.split('|')
+     }
+@@ -61,7 +91,36 @@ export default class MacroPromptButton extends Mixins(BaseMixin) {
+     }
  
      sendCommand() {
++        this.pressed = true
++        this.pressedTimer = window.setTimeout(() => (this.pressed = false), 1500)
          this.$store.dispatch('printer/sendGcode', this.command)
 +
 +        // JKS Deck: "Look at it first" goes straight to the G-code viewer
@@ -1331,6 +1387,239 @@ index b47553d..79c0832 100644
      }
  }
  </script>
++
++<style scoped>
++.jks-prompt-button {
++    width: 100%;
++    height: auto !important;
++    min-height: 48px;
++    padding: 8px 14px !important;
++}
++.jks-prompt-button >>> .v-btn__content {
++    flex: 1 1 auto;
++    max-width: 100%;
++    letter-spacing: 0.02em;
++}
++.jks-prompt-button--tick >>> .v-btn__content {
++    justify-content: flex-start;
++    text-align: left;
++}
++.jks-prompt-button__text {
++    min-width: 0;
++    white-space: normal;
++    line-height: 1.25;
++}
++</style>
+diff --git a/src/components/dialogs/MacroPromptButtonGroup.vue b/src/components/dialogs/MacroPromptButtonGroup.vue
+index a2cbf68..32af51e 100644
+--- a/src/components/dialogs/MacroPromptButtonGroup.vue
++++ b/src/components/dialogs/MacroPromptButtonGroup.vue
+@@ -1,12 +1,10 @@
+ <template>
+-    <v-row>
+-        <v-col class="text-center py-0">
+-            <macro-prompt-button
+-                v-for="(button, index) in children"
+-                :key="'prompt_' + groupIndex + '_' + index"
+-                :event="button" />
+-        </v-col>
+-    </v-row>
++    <div class="jks-prompt-buttons my-3" :class="{ 'jks-prompt-buttons--row': row }">
++        <macro-prompt-button
++            v-for="(button, index) in children"
++            :key="'prompt_' + groupIndex + '_' + index"
++            :event="button" />
++    </div>
+ </template>
+ 
+ <script lang="ts">
+@@ -18,5 +16,18 @@ import { ServerStateEventPrompt } from '@/store/server/types'
+ export default class MacroPromptButton extends Mixins(BaseMixin) {
+     @Prop({ type: Array, required: true }) readonly children!: ServerStateEventPrompt[]
+     @Prop({ type: Number, required: true }) readonly groupIndex!: number
++    /** the macro asked for one row */
++    @Prop({ type: Boolean, default: false }) readonly row!: boolean
+ }
+ </script>
++
++<style scoped>
++.jks-prompt-buttons {
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
++    gap: 10px;
++}
++.jks-prompt-buttons--row {
++    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
++}
++</style>
+diff --git a/src/components/dialogs/MacroPromptFooterButton.vue b/src/components/dialogs/MacroPromptFooterButton.vue
+index 6a153ac..90b9780 100644
+--- a/src/components/dialogs/MacroPromptFooterButton.vue
++++ b/src/components/dialogs/MacroPromptFooterButton.vue
+@@ -1,5 +1,5 @@
+ <template>
+-    <v-btn :color="color" text @click="clickButton">
++    <v-btn large :color="color" :text="!color" @click="clickButton">
+         {{ text }}
+     </v-btn>
+ </template>
+diff --git a/src/components/dialogs/MacroPromptText.vue b/src/components/dialogs/MacroPromptText.vue
+index 08d7b6a..fba388b 100644
+--- a/src/components/dialogs/MacroPromptText.vue
++++ b/src/components/dialogs/MacroPromptText.vue
+@@ -1,15 +1,17 @@
+ <template>
+-    <v-row>
+-        <v-col>
+-            <p class="mb-0">{{ text }}</p>
+-        </v-col>
+-    </v-row>
++    <p class="mb-3 text-body-1">
++        {{ open ? text : folded.short }}
++        <a v-if="folded.more" href="#" role="button" class="text-no-wrap" @click.prevent="open = !open">
++            {{ open ? 'Read less' : 'Read more' }}
++        </a>
++    </p>
+ </template>
+ 
+ <script lang="ts">
+ import { Component, Mixins, Prop } from 'vue-property-decorator'
+ import BaseMixin from '@/components/mixins/base'
+ import { ServerStateEventPromptContent } from '@/store/server/types'
++import { foldText } from '@/jks/prompt'
+ 
+ @Component({})
+ export default class MacroPromptText extends Mixins(BaseMixin) {
+@@ -18,5 +20,11 @@ export default class MacroPromptText extends Mixins(BaseMixin) {
+     get text() {
+         return this.event.message
+     }
++
++    open = false
++
++    get folded() {
++        return foldText(this.text)
++    }
+ }
+ </script>
+diff --git a/src/components/dialogs/TheMacroPrompt.vue b/src/components/dialogs/TheMacroPrompt.vue
+index 94a7f18..7adefbd 100644
+--- a/src/components/dialogs/TheMacroPrompt.vue
++++ b/src/components/dialogs/TheMacroPrompt.vue
+@@ -1,34 +1,30 @@
+ <template>
+-    <v-dialog :value="showDialog" width="400" persistent :fullscreen="isMobile">
+-        <panel
+-            :title="headline"
+-            :icon="mdiInformation"
+-            card-class="macro_prompt-dialog"
+-            :margin-bottom="false"
+-            style="overflow: hidden"
+-            :height="isMobile ? 0 : 548">
++    <v-dialog
++        :value="showDialog"
++        :width="wide ? 720 : 480"
++        persistent
++        :fullscreen="isMobile"
++        content-class="jks-prompt">
++        <panel :title="headline" :icon="mdiInformation" card-class="macro_prompt-dialog" :margin-bottom="false">
+             <template #buttons>
+-                <v-btn icon tile @click="closePrompt">
++                <v-btn icon tile aria-label="Close" @click="closePrompt">
+                     <v-icon>{{ mdiCloseThick }}</v-icon>
+                 </v-btn>
+             </template>
+-            <v-card-text>
+-                <template v-for="(event, index) in activePromptContent">
++            <v-card-text class="jks-prompt__body">
++                <template v-for="(event, index) in joinedContent">
+                     <macro-prompt-text v-if="event.type === 'text'" :key="'prompt_' + index" :event="event" />
+                     <macro-prompt-button-group
+                         v-if="event.type === 'button_group'"
+                         :key="'prompt_' + index"
+                         :group-index="index"
++                        :row="event.row === true"
+                         :children="event.children ?? []" />
+-                    <macro-prompt-button-group
+-                        v-if="event.type === 'button'"
+-                        :key="'prompt_' + index"
+-                        :group-index="index"
+-                        :children="[event]" />
+                 </template>
+             </v-card-text>
+-            <v-card-actions v-if="footerButtons.length">
++            <v-card-actions class="jks-prompt__footer">
+                 <v-spacer />
++                <v-btn v-if="!footerButtons.length" large text @click="closePrompt">Close</v-btn>
+                 <macro-prompt-footer-button
+                     v-for="(button, index) in footerButtons"
+                     :key="'prompt_footer_' + index"
+@@ -49,6 +45,7 @@ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButto
+ import MacroPromptText from '@/components/dialogs/MacroPromptText.vue'
+ import MacroPromptButton from '@/components/dialogs/MacroPromptButton.vue'
+ import MacroPromptButtonGroup from '@/components/dialogs/MacroPromptButtonGroup.vue'
++import { joinButtons } from '@/jks/prompt'
+ 
+ @Component({
+     components: { MacroPromptButtonGroup, MacroPromptButton, MacroPromptText, MacroPromptFooterButton, Panel },
+@@ -184,6 +181,15 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+         return output
+     }
+ 
++    /** Buttons that follow each other stand side by side */
++    get joinedContent(): (ServerStateEventPrompt & { row?: boolean })[] {
++        return joinButtons(this.activePromptContent)
++    }
++
++    get wide(): boolean {
++        return this.joinedContent.some((event) => (event.children?.length ?? 0) > 5)
++    }
++
+     get headline() {
+         if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
+ 
+@@ -206,4 +212,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+ }
+ </script>
+ 
+-<style scoped></style>
++<style>
++/* the title and the bottom buttons always stay in sight, only the middle scrolls */
++.jks-prompt .panel,
++.jks-prompt .panel > div:not(.v-toolbar) {
++    display: flex;
++    flex-direction: column;
++    min-height: 0;
++}
++.jks-prompt .panel {
++    max-height: calc(90vh - 24px);
++}
++.jks-prompt.v-dialog--fullscreen .panel {
++    height: 100%;
++    max-height: 100%;
++}
++.jks-prompt .panel > div:not(.v-toolbar) {
++    flex: 1 1 auto;
++}
++.jks-prompt .panel > .v-toolbar {
++    flex: 0 0 auto !important;
++}
++.jks-prompt__body {
++    flex: 1 1 auto;
++    overflow-y: auto;
++    padding-top: 16px !important;
++}
++.jks-prompt__footer {
++    flex: 0 0 auto;
++    flex-wrap: wrap;
++    gap: 8px;
++    padding: 12px 16px !important;
++    border-top: 1px solid rgba(128, 128, 128, 0.3);
++}
++.jks-prompt__footer .v-btn {
++    margin: 0 !important;
++}
++</style>
 diff --git a/src/components/files/FileBrowser.vue b/src/components/files/FileBrowser.vue
 index d13cbba..644b15b 100644
 --- a/src/components/files/FileBrowser.vue
@@ -1441,6 +1730,240 @@ index da5b8a0..7e375d2 100644
          }
  
          if (['cfg', 'conf'].includes(this.fileExtension))
+diff --git a/src/components/jks/JksHistory.vue b/src/components/jks/JksHistory.vue
+new file mode 100644
+index 0000000..b8fdb6e
+--- /dev/null
++++ b/src/components/jks/JksHistory.vue
+@@ -0,0 +1,79 @@
++<template>
++    <panel :icon="mdiHistory" title="History" card-class="jks-history-panel">
++        <v-simple-table v-if="history.length" fixed-header :height="history.length > 12 ? 480 : undefined">
++            <tbody>
++                <tr v-for="(entry, index) in history" :key="index">
++                    <td class="text--secondary">
++                        {{ entry.time ? formatDateTime(entry.time) : 'before Engine kept dates' }}
++                    </td>
++                    <td>{{ entry.material }}</td>
++                    <td>{{ entry.what }}</td>
++                    <td class="text-no-wrap">
++                        {{ entry.old === null ? entry.value : `${entry.old} → ${entry.value}` }}
++                    </td>
++                </tr>
++            </tbody>
++        </v-simple-table>
++        <v-card-text v-else>
++            JKS Engine 0.6.4 or newer writes the history down. It shows here when Engine runs on this printer.
++        </v-card-text>
++    </panel>
++</template>
++
++<script lang="ts">
++import Vue from 'vue'
++import axios from 'axios'
++import { Component, Mixins, Watch } from 'vue-property-decorator'
++import { mdiHistory } from '@mdi/js'
++import JksMixin from '@/components/mixins/jks'
++import Panel from '@/components/ui/Panel.vue'
++import { JksHistoryEntry, parseHistory } from '@/jks/model'
++import { escapePath } from '@/plugins/helpers'
++
++const HISTORY_DIR = 'logs/calibrations'
++/** Engine writes a new result down a moment after Klipper saves it */
++const HISTORY_DELAY = 1500
++
++@Component({ components: { Panel } })
++export default class JksHistory extends Mixins(JksMixin) {
++    mdiHistory = mdiHistory
++
++    history: JksHistoryEntry[] = []
++    historyTimer: number | null = null
++
++    @Watch('saved')
++    savedChanged(): void {
++        if (this.historyTimer !== null) window.clearTimeout(this.historyTimer)
++        this.historyTimer = window.setTimeout(() => this.loadHistory(), HISTORY_DELAY)
++    }
++
++    mounted(): void {
++        this.loadHistory()
++    }
++
++    beforeDestroy(): void {
++        if (this.historyTimer !== null) window.clearTimeout(this.historyTimer)
++    }
++
++    /** Engine's file is in the logs folder, so there is none if Engine runs on another computer */
++    async loadHistory(): Promise<void> {
++        try {
++            const { files } = await Vue.$socket.request('server.files.get_directory', { path: HISTORY_DIR })
++            const newest = files
++                .filter((file) => file.filename.endsWith('.jsonl'))
++                .sort((a, b) => b.modified - a.modified)[0]
++            if (!newest) return
++
++            const path = escapePath(`${HISTORY_DIR}/${newest.filename}`)
++            const { data } = await axios.get<string>(`${this.apiUrl}/server/files/${path}`, {
++                params: { timestamp: newest.modified },
++                responseType: 'text',
++                transformResponse: (text) => text,
++            })
++            this.history = parseHistory(data)
++        } catch {
++            this.history = []
++        }
++    }
++}
++</script>
+diff --git a/src/components/jks/JksResults.vue b/src/components/jks/JksResults.vue
+new file mode 100644
+index 0000000..9e938f7
+--- /dev/null
++++ b/src/components/jks/JksResults.vue
+@@ -0,0 +1,38 @@
++<template>
++    <panel :icon="mdiTableLarge" title="Results per filament" card-class="jks-results-panel">
++        <v-simple-table v-if="model.materials.length">
++            <thead>
++                <tr>
++                    <th></th>
++                    <th v-for="material in model.materials" :key="material.name">
++                        <span :class="material.loaded ? 'success--text' : ''">
++                            {{ material.name }}{{ material.loaded ? ' (loaded)' : '' }}
++                        </span>
++                    </th>
++                </tr>
++            </thead>
++            <tbody>
++                <tr v-for="row in model.keys" :key="row.key">
++                    <th>{{ row.label }}</th>
++                    <td v-for="material in model.materials" :key="material.name" class="text-no-wrap">
++                        {{ material.values[row.key] || '-' }}
++                    </td>
++                </tr>
++            </tbody>
++        </v-simple-table>
++        <v-card-text v-else>No results yet. Each calibration test you finish shows up here.</v-card-text>
++    </panel>
++</template>
++
++<script lang="ts">
++import { Component, Prop, Vue } from 'vue-property-decorator'
++import { mdiTableLarge } from '@mdi/js'
++import Panel from '@/components/ui/Panel.vue'
++import { JksModel } from '@/jks/model'
++
++@Component({ components: { Panel } })
++export default class JksResults extends Vue {
++    @Prop({ type: Object, required: true }) readonly model!: JksModel
++    mdiTableLarge = mdiTableLarge
++}
++</script>
+diff --git a/src/components/jks/JksWaiting.vue b/src/components/jks/JksWaiting.vue
+new file mode 100644
+index 0000000..0661732
+--- /dev/null
++++ b/src/components/jks/JksWaiting.vue
+@@ -0,0 +1,35 @@
++<template>
++    <v-btn
++        v-if="waiting && !onPage"
++        tile
++        text
++        :color="waiting.who === 'you' ? 'warning' : ''"
++        class="jks-waiting button-min-width-auto px-3"
++        :title="title"
++        :aria-label="title"
++        to="/calibrate">
++        <v-icon class="mr-md-2">{{ waiting.who === 'you' ? mdiHandBackRight : mdiProgressClock }}</v-icon>
++        <span class="d-none d-md-inline text-none">{{ waiting.who === 'you' ? 'Waiting for you' : waiting.text }}</span>
++    </v-btn>
++</template>
++
++<script lang="ts">
++import { Component, Mixins } from 'vue-property-decorator'
++import { mdiHandBackRight, mdiProgressClock } from '@mdi/js'
++import JksMixin from '@/components/mixins/jks'
++
++/** In the top bar on every page, so a long run doesn't stand still without you knowing */
++@Component
++export default class JksWaiting extends Mixins(JksMixin) {
++    mdiHandBackRight = mdiHandBackRight
++    mdiProgressClock = mdiProgressClock
++
++    get onPage(): boolean {
++        return this.$route.path === '/calibrate'
++    }
++
++    get title(): string {
++        return this.waiting?.who === 'you' ? `Waiting for you: ${this.waiting.text}` : (this.waiting?.text ?? '')
++    }
++}
++</script>
+diff --git a/src/components/mixins/jks.ts b/src/components/mixins/jks.ts
+new file mode 100644
+index 0000000..1174943
+--- /dev/null
++++ b/src/components/mixins/jks.ts
+@@ -0,0 +1,58 @@
++import { Component, Mixins } from 'vue-property-decorator'
++import BaseMixin from '@/components/mixins/base'
++import { buildModel, JksModel } from '@/jks/model'
++import {
++    buildList,
++    buildSwap,
++    buildTests,
++    JksList,
++    JksSwap,
++    JksTest,
++    JksWaiting,
++    macroOf,
++    waitingFor,
++} from '@/jks/calibrate'
++
++/** What JKS on the printer knows, for the JKS and Calibrate pages and the sign in the top bar */
++@Component
++export default class JksMixin extends Mixins(BaseMixin) {
++    get printerState(): Record<string, unknown> {
++        return this.$store.state.printer as unknown as Record<string, unknown>
++    }
++
++    get saved(): unknown {
++        return (this.printerState.save_variables as { variables?: unknown } | undefined)?.variables
++    }
++
++    get model(): JksModel {
++        return buildModel(this.saved, macroOf(this.printerState, '_JKS_CAL'))
++    }
++
++    get tests(): JksTest[] {
++        return buildTests(this.printerState)
++    }
++
++    get list(): JksList | null {
++        return buildList(this.printerState)
++    }
++
++    get swap(): JksSwap | null {
++        return buildSwap(this.printerState)
++    }
++
++    get waiting(): JksWaiting | null {
++        if (!this.klippyIsConnected || !this.klipperReadyForGui) return null
++
++        return waitingFor(this.printerState, this.model, this.tests)
++    }
++
++    /** Tests start from an idle printer only. JKS checks it too. */
++    get blocked(): boolean {
++        return !this.klippyIsConnected || !this.klipperReadyForGui || this.printerIsPrinting
++    }
++
++    send(command: string): void {
++        this.$store.dispatch('server/addEvent', { message: command, type: 'command' })
++        this.$store.dispatch('printer/sendGcode', command)
++    }
++}
 diff --git a/src/components/mixins/settingsGeneralDatabase.ts b/src/components/mixins/settingsGeneralDatabase.ts
 index f2e6e57..25e2f7b 100644
 --- a/src/components/mixins/settingsGeneralDatabase.ts
@@ -1719,6 +2242,158 @@ index 0000000..8ab087a
 +        { decorations: (p) => p.links }
 +    )
 +    return [plugin, theme]
++}
+diff --git a/src/jks/calibrate.ts b/src/jks/calibrate.ts
+new file mode 100644
+index 0000000..02d6691
+--- /dev/null
++++ b/src/jks/calibrate.ts
+@@ -0,0 +1,146 @@
++/**
++ * The Calibrate page: which tests there are, what is ticked, what JKS is doing and what it waits for.
++ * Everything comes from Klipper: _JKS_CAL_TESTS (JKS Macro 0.7.0 or newer), _JKS_SWAPS and [save_variables].
++ */
++import { JksModel } from './model'
++
++type Dict = Record<string, unknown>
++const asDict = (value: unknown): Dict =>
++    value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Dict) : {}
++const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
++
++export interface JksTest {
++    key: string
++    label: string
++    /** printer: once per printer. filament: for the loaded material. extra: nice to have */
++    group: 'printer' | 'filament' | 'extra'
++    done: boolean
++    /** runs and saves without asking anything */
++    alone: boolean
++    command: string
++}
++
++export interface JksList {
++    total: number
++    /** what is left, the first one is next */
++    todo: string[]
++    /** the test that is open now */
++    now: string
++}
++
++export interface JksSwap {
++    title: string
++    left: { key: string; label: string; command: string }[]
++}
++
++export interface JksWaiting {
++    /** you: JKS can't go on without you. busy: the printer is working. */
++    who: 'you' | 'busy'
++    text: string
++    /** opens the popup again, '' if there is nothing to open */
++    command: string
++    button: string
++}
++
++const FILAMENT = new Set(['temp', 'max_flow', 'pa', 'flow', 'retract', 'bridge'])
++
++/** A macro's variables, whatever case Klipper gave its name */
++export function macroOf(printer: Dict, name: string): Dict {
++    const want = `gcode_macro ${name}`.toLowerCase()
++    return asDict(printer[Object.keys(printer).find((key) => key.toLowerCase() === want) ?? ''])
++}
++
++/** Empty when the JKS on the printer is too old to run a list */
++export function buildTests(printer: Dict): JksTest[] {
++    const macro = macroOf(printer, '_JKS_CAL_TESTS')
++    const tests = asDict(macro.tests)
++    const here = asList(macro.here)
++    const alone = asList(macro.alone)
++    const done = asList(asDict(asDict(printer.save_variables).variables).jks_cal_done)
++
++    return asList(macro.order)
++        .filter((key) => here.includes(key) && Array.isArray(tests[key]))
++        .map((key) => {
++            const [label, command, main] = tests[key] as [string, string, boolean]
++            return {
++                key,
++                label,
++                command,
++                group: !main ? 'extra' : FILAMENT.has(key) ? 'filament' : 'printer',
++                done: done.includes(key),
++                alone: alone.includes(key),
++            } as JksTest
++        })
++}
++
++export function buildList(printer: Dict): JksList | null {
++    const run = asDict(asDict(asDict(printer.save_variables).variables).jks_cal_list)
++    const todo = asList(run.todo)
++    if (!todo.length) return null
++
++    return { todo, total: Math.max(Number(run.total) || 0, todo.length), now: String(run.now || '') }
++}
++
++/** What is left to do after "I changed something" */
++export function buildSwap(printer: Dict): JksSwap | null {
++    const vars = asDict(asDict(printer.save_variables).variables)
++    const swap = asDict(vars.jks_swap)
++    const done = asList(vars.jks_cal_done)
++    const macro = macroOf(printer, '_JKS_SWAPS')
++    const steps = asDict(macro.steps)
++    const left = asList(swap.todo).filter((key) => !done.includes(key))
++    if (!left.length) return null
++
++    const what = asDict(macro.swaps)[String(swap.what ?? '')]
++    return {
++        title: Array.isArray(what) ? String(what[0]) : '',
++        left: left.map((key) => ({
++            key,
++            label: Array.isArray(steps[key]) ? String((steps[key] as unknown[])[0]) : key,
++            command: `_JKS_SWAP_STEP KEY=${key}`,
++        })),
++    }
++}
++
++/** What JKS waits for, or what it is doing. Null when there is nothing going on. */
++export function waitingFor(printer: Dict, model: JksModel, tests: JksTest[]): JksWaiting | null {
++    const list = buildList(printer)
++    const name = (key: string): string => tests.find((test) => test.key === key)?.label ?? key
++    const state = String(asDict(printer.print_stats).state ?? '')
++    const working =
++        ['printing'].includes(state) ||
++        macroOf(printer, '_JKS_CAL').running === true ||
++        asDict(printer.idle_timeout).state === 'Printing'
++
++    // the paper test keeps Klipper busy while it waits for you
++    if (asDict(printer.manual_probe).is_active === true)
++        return {
++            who: 'you',
++            text: 'Paper test: lower the nozzle until the paper drags, then Accept',
++            command: '',
++            button: '',
++        }
++    if (state === 'paused') return null
++    if (working) return list?.now ? { who: 'busy', text: name(list.now), command: '', button: '' } : null
++    if (model.pending)
++        return {
++            who: 'you',
++            text: `Pick the best one of your ${model.pending} test`,
++            command: '_JKS_CAL_RESULT',
++            button: 'Pick result',
++        }
++    if (!list) return null
++
++    return {
++        who: 'you',
++        text: list.now ? `${name(list.now)} is open` : `Next test: ${name(list.todo[0])}`,
++        command: '_JKS_CAL_LIST_MENU',
++        button: 'Carry on',
++    }
++}
++
++/** The command that starts the ticked tests, in JKS's own order. Null when nothing is ticked. */
++export function listCommand(tests: JksTest[], ticked: string[]): string | null {
++    const keys = tests.filter((test) => ticked.includes(test.key)).map((test) => test.key)
++    return keys.length ? `_JKS_CAL_LIST KEYS=${keys.join(',')}` : null
 +}
 diff --git a/src/jks/colors.ts b/src/jks/colors.ts
 new file mode 100644
@@ -2082,6 +2757,64 @@ index 0000000..e6a7239
 +    })
 +    document.body.appendChild(element)
 +    element.click()
++}
+diff --git a/src/jks/prompt.ts b/src/jks/prompt.ts
+new file mode 100644
+index 0000000..b3368a1
+--- /dev/null
++++ b/src/jks/prompt.ts
+@@ -0,0 +1,52 @@
++/** How JKS Deck lays out the popups that macros open: less to read at first, big buttons, no long scrolling. */
++
++/** Never folded away: things you have to know before you press a button */
++const IMPORTANT =
++    /\b(clear|take|remove|empty|hot|heats?|caution|warning|heads up|don'?t|do not|never|not done|first|need|must|bed|homes?|moves?|press|tape|dry|stop|nothing|have|make sure|wait|leave|pick|look|careful|loaded)\b/i
++const LONG = 170
++
++/** The part to show at once, and whether there is more */
++export function foldText(text: string): { short: string; more: boolean } {
++    if (text.length <= LONG) return { short: text, more: false }
++
++    // a dot inside a number or a file name is no end of a sentence
++    const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
++    const short = sentences.filter((sentence, index) => index === 0 || IMPORTANT.test(sentence)).join(' ')
++    // folding a few words away only makes work
++    if (text.length - short.length < 60) return { short: text, more: false }
++
++    return { short, more: true }
++}
++
++/** JKS writes tick boxes as "[x] name" and "[ ] name" */
++export function tickLabel(label: string): { label: string; ticked: boolean | null } {
++    const match = /^\[\s*(x?)\s*\]\s*(.+)$/i.exec(label)
++    if (!match) return { label, ticked: null }
++
++    return { label: match[2], ticked: match[1] !== '' }
++}
++
++interface PromptPart {
++    type: string
++    children?: unknown[]
++}
++
++/** Buttons that follow each other go into one block, so they can stand side by side */
++export function joinButtons<T extends PromptPart>(parts: T[]): (T & { row?: boolean })[] {
++    const out: (T & { row?: boolean })[] = []
++    let open: T | null = null
++    for (const part of parts) {
++        if (part.type !== 'button') {
++            open = null
++            out.push(part.type === 'button_group' ? { ...part, row: true } : part)
++            continue
++        }
++        if (open === null) {
++            open = { ...part, type: 'button_group', children: [] }
++            out.push(open)
++        }
++        open.children!.push(part)
++    }
++
++    return out
 +}
 diff --git a/src/jks/sectionDocs.ts b/src/jks/sectionDocs.ts
 new file mode 100644
@@ -2537,21 +3270,58 @@ index 0000000..726b179
 +    ]
 +}
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 0a6b3da..bc93802 100644
+index 0a6b3da..3801b79 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1114,8 +1114,10 @@
-         "G-Code Viewer": "G-Code Viewer",
-         "Heightmap": "Heightmap",
-         "History": "History",
-+        "JKS": "JKS",
-         "Machine": "Machine",
-         "Printers": "Printers",
-+        "Slice": "Slice",
-         "Timelapse": "Timelapse",
-         "Webcam": "Webcam"
+@@ -372,9 +372,9 @@
+         },
+         "DeleteBedMeshProfile": "Delete Bed Mesh Profile",
+         "DoYouReallyWantToDelete": "Do you really want to delete the profile \"{name}\"?",
+-        "ErrorKlipperNotReady": "Klipper not ready. Heightmap disabled.",
++        "ErrorKlipperNotReady": "Klipper is not ready, so there is no bed mesh to show.",
+         "Flat": "Flat",
+-        "Heightmap": "Heightmap",
++        "Heightmap": "Bed mesh",
+         "InvalidNameAlreadyExists": "Profile name already exists, please choose another profile name.",
+         "InvalidNameAscii": "Name is invalid. Only ascii character are allowed.",
+         "InvalidNameEmpty": "Input must not be empty!",
+@@ -1108,16 +1108,19 @@
+         "TurnDeviceOn": "Turn {device} on"
      },
-@@ -1519,6 +1521,10 @@
+     "Router": {
++        "Calibrate": "Calibrate",
+         "Console": "Console",
+         "Dashboard": "Dashboard",
+-        "G-Code Files": "G-Code Files",
+-        "G-Code Viewer": "G-Code Viewer",
+-        "Heightmap": "Heightmap",
+-        "History": "History",
+-        "Machine": "Machine",
++        "G-Code Files": "Print files",
++        "G-Code Viewer": "Print preview",
++        "Heightmap": "Bed mesh",
++        "History": "Past prints",
++        "JKS": "JKS",
++        "Machine": "Config and updates",
+         "Printers": "Printers",
+-        "Timelapse": "Timelapse",
+-        "Webcam": "Webcam"
++        "Slice": "Slice a model",
++        "Timelapse": "Timelapses",
++        "Webcam": "Camera"
+     },
+     "ScrewsTiltAdjust": {
+         "Accept": "accept",
+@@ -1282,7 +1285,7 @@
+             "ColorSchemes": "Color Schemes",
+             "DefaultOrientation": "Default Orientation",
+             "DefaultOrientationDescription": "Select the default orientation for the bed mesh visualization.",
+-            "Heightmap": "Heightmap",
++            "Heightmap": "Bed mesh",
+             "IsDefault": "(Default)",
+             "Orientations": {
+                 "Front": "Front",
+@@ -1519,6 +1522,10 @@
              "HideSaveConfigButtonForBedMeshDescription": "Hide SAVE_CONFIG, if only bed_mesh changes are pending to be saved in Klipper.",
              "HideUpdateWarnings": "Hide Update Warnings",
              "HideUpdateWarningsDescription": "This option will hide all update warnings in the update manager.",
@@ -2562,12 +3332,316 @@ index 0a6b3da..bc93802 100644
              "LockSliders": "Lock sliders on touchscreen devices",
              "LockSlidersDelay": "Slider lock delay",
              "LockSlidersDelayDescription": "Sliders will lock after a given delay. If set to 0 or left blank, sliders will only lock on page change/reload.",
+diff --git a/src/pages/Calibrate.vue b/src/pages/Calibrate.vue
+new file mode 100644
+index 0000000..596ff8b
+--- /dev/null
++++ b/src/pages/Calibrate.vue
+@@ -0,0 +1,298 @@
++<template>
++    <div class="jks-calibrate">
++        <v-row>
++            <v-col>
++                <panel :icon="statusIcon" title="Now" card-class="jks-now-panel">
++                    <v-card-text class="d-flex flex-wrap align-center jks-now" :class="{ 'jks-now--you': forYou }">
++                        <div class="flex-grow-1">
++                            <div class="text-h6">{{ nowTitle }}</div>
++                            <div class="text--secondary">{{ nowText }}</div>
++                            <v-progress-linear
++                                v-if="list"
++                                :value="(100 * (list.total - list.todo.length)) / list.total"
++                                height="6"
++                                rounded
++                                class="mt-3" />
++                        </div>
++                        <v-btn v-if="nowCommand" large color="primary" :disabled="blocked" @click="send(nowCommand)">
++                            {{ nowButton }}
++                        </v-btn>
++                        <v-btn
++                            v-if="list"
++                            large
++                            outlined
++                            :disabled="blocked || busy"
++                            @click="send('_JKS_CAL_LIST_SKIP')">
++                            Skip this one
++                        </v-btn>
++                        <v-btn v-if="list" large outlined :disabled="busy" @click="send('_JKS_CAL_LIST_STOP')">
++                            Stop the list
++                        </v-btn>
++                    </v-card-text>
++                </panel>
++            </v-col>
++        </v-row>
++        <v-row v-if="swap" class="mt-0">
++            <v-col>
++                <panel :icon="mdiSwapHorizontal" :title="swapTitle" card-class="jks-swap-panel">
++                    <v-card-text class="jks-tests">
++                        <v-btn
++                            v-for="step in swap.left"
++                            :key="step.key"
++                            large
++                            outlined
++                            class="text-none"
++                            :disabled="blocked || busy"
++                            @click="send(step.command)">
++                            {{ step.label }}
++                        </v-btn>
++                    </v-card-text>
++                </panel>
++            </v-col>
++        </v-row>
++        <v-row class="mt-0">
++            <v-col cols="12" lg="7">
++                <panel
++                    v-if="tests.length"
++                    :icon="mdiFormatListChecks"
++                    title="Pick your tests"
++                    card-class="jks-pick-panel">
++                    <v-card-text>
++                        <div v-for="group in groups" :key="group.title" class="mb-4">
++                            <div class="d-flex align-center mb-1">
++                                <span class="text-subtitle-1 flex-grow-1">{{ group.title }}</span>
++                                <v-btn small text @click="tickGroup(group.tests)">
++                                    {{ allTicked(group.tests) ? 'Untick' : 'Tick all' }}
++                                </v-btn>
++                            </div>
++                            <div v-for="test in group.tests" :key="test.key" class="d-flex align-center jks-test">
++                                <v-checkbox
++                                    v-model="ticked"
++                                    :value="test.key"
++                                    :label="test.label"
++                                    hide-details
++                                    class="mt-0 pt-0 flex-grow-1" />
++                                <v-icon v-if="test.done" small color="success" class="mr-2" title="Done">
++                                    {{ mdiCheckCircle }}
++                                </v-icon>
++                                <v-btn
++                                    small
++                                    text
++                                    :disabled="blocked || busy || !!list"
++                                    :aria-label="`${test.done ? 'Again' : 'Start'}: ${test.label}`"
++                                    @click="send(`_JKS_CAL_LIST KEYS=${test.key}`)">
++                                    {{ test.done ? 'Again' : 'Start' }}
++                                </v-btn>
++                            </div>
++                        </div>
++                    </v-card-text>
++                    <v-sheet class="d-flex jks-run">
++                        <v-btn
++                            large
++                            color="primary"
++                            :disabled="blocked || busy || !!list || !command"
++                            @click="send(command)">
++                            {{ runLabel }}
++                        </v-btn>
++                        <v-btn
++                            large
++                            outlined
++                            :disabled="blocked || busy || !!list"
++                            @click="send('_JKS_CAL_LIST ALL=1')">
++                            Run them all
++                        </v-btn>
++                        <v-btn large text :disabled="blocked || busy" @click="send('JKS_DRY')">Dry filament</v-btn>
++                    </v-sheet>
++                </panel>
++                <panel v-else :icon="mdiFormatListChecks" title="Calibration steps" card-class="jks-steps-panel">
++                    <v-card-text>
++                        Update JKS on this printer to version 0.7.0 to run several tests in a row. One at a time works
++                        now:
++                    </v-card-text>
++                    <v-list dense>
++                        <v-list-item v-for="step in model.steps" :key="step.key" :disabled="!step.here">
++                            <v-list-item-icon class="mr-3">
++                                <v-icon :color="step.done ? 'success' : step.next ? 'primary' : ''">
++                                    {{ step.done ? mdiCheckCircle : mdiCircleOutline }}
++                                </v-icon>
++                            </v-list-item-icon>
++                            <v-list-item-content>
++                                <v-list-item-title class="text-wrap">{{ step.label }}</v-list-item-title>
++                                <v-list-item-subtitle v-if="!step.here">
++                                    not set up on this printer
++                                </v-list-item-subtitle>
++                            </v-list-item-content>
++                            <v-list-item-action v-if="step.here" class="my-0">
++                                <v-btn small text :disabled="blocked" @click="send(step.command)">
++                                    {{ step.done ? 'Again' : 'Start' }}
++                                </v-btn>
++                            </v-list-item-action>
++                        </v-list-item>
++                    </v-list>
++                </panel>
++            </v-col>
++            <v-col cols="12" lg="5">
++                <jks-results :model="model" />
++                <jks-history />
++            </v-col>
++        </v-row>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Watch } from 'vue-property-decorator'
++import {
++    mdiCheckCircle,
++    mdiCircleOutline,
++    mdiFormatListChecks,
++    mdiHandBackRight,
++    mdiProgressClock,
++    mdiArrowRightCircleOutline,
++    mdiSwapHorizontal,
++} from '@mdi/js'
++import JksMixin from '@/components/mixins/jks'
++import Panel from '@/components/ui/Panel.vue'
++import JksResults from '@/components/jks/JksResults.vue'
++import JksHistory from '@/components/jks/JksHistory.vue'
++import { JksTest, listCommand } from '@/jks/calibrate'
++
++@Component({ components: { Panel, JksResults, JksHistory } })
++export default class PageCalibrate extends Mixins(JksMixin) {
++    mdiCheckCircle = mdiCheckCircle
++    mdiCircleOutline = mdiCircleOutline
++    mdiFormatListChecks = mdiFormatListChecks
++    mdiSwapHorizontal = mdiSwapHorizontal
++
++    ticked: string[] = []
++    touched = false
++
++    get groups(): { title: string; tests: JksTest[] }[] {
++        const of = (group: string): JksTest[] => this.tests.filter((test) => test.group === group)
++        return [
++            { title: 'Printer', tests: of('printer') },
++            { title: this.model.material, tests: of('filament') },
++            { title: 'Extra', tests: of('extra') },
++        ].filter((group) => group.tests.length)
++    }
++
++    get busy(): boolean {
++        return this.waiting?.who === 'busy'
++    }
++
++    get forYou(): boolean {
++        return this.waiting?.who === 'you'
++    }
++
++    get statusIcon(): string {
++        if (this.forYou) return mdiHandBackRight
++
++        return this.busy ? mdiProgressClock : mdiArrowRightCircleOutline
++    }
++
++    get place(): string {
++        return this.list ? `Test ${this.list.total - this.list.todo.length + 1} of ${this.list.total}` : ''
++    }
++
++    get nextTest(): JksTest | null {
++        return this.tests.find((test) => test.group !== 'extra' && !test.done) ?? null
++    }
++
++    get nowTitle(): string {
++        if (this.waiting) return this.waiting.text
++        if (this.printerIsPrinting) return 'Printing'
++        if (!this.tests.length) return this.model.next?.label ?? 'Everything is done'
++
++        return this.nextTest?.label ?? 'Everything is done'
++    }
++
++    get nowText(): string {
++        if (this.forYou) return [this.place, 'JKS is waiting for you.'].filter(Boolean).join('. ')
++        if (this.busy) return `${this.place}. JKS is working, leave it alone.`
++        if (this.printerIsPrinting) return 'You can calibrate when the print has finished.'
++        if (this.nextTest || this.model.next) return 'This is your next step.'
++
++        return 'Run the filament tests again when you change brand.'
++    }
++
++    get nowCommand(): string {
++        if (this.waiting) return this.waiting.command
++        if (this.printerIsPrinting) return ''
++        if (!this.tests.length) return this.model.next?.command ?? ''
++
++        return this.nextTest ? `_JKS_CAL_LIST KEYS=${this.nextTest.key}` : ''
++    }
++
++    get nowButton(): string {
++        return this.waiting?.button || 'Start'
++    }
++
++    get swapTitle(): string {
++        const what = this.swap?.title ? ` (${this.swap.title})` : ''
++        return `Still to do after your change${what}`
++    }
++
++    get command(): string {
++        return listCommand(this.tests, this.ticked) ?? ''
++    }
++
++    get runLabel(): string {
++        const count = this.tests.filter((test) => this.ticked.includes(test.key)).length
++        return count === 1 ? 'Run 1 test' : `Run ${count} tests`
++    }
++
++    /** Start with everything that isn't done yet, until you tick something yourself */
++    @Watch('tests', { immediate: true })
++    testsChanged(tests: JksTest[]): void {
++        if (this.touched) return
++        this.ticked = tests.filter((test) => test.group !== 'extra' && !test.done).map((test) => test.key)
++    }
++
++    @Watch('ticked')
++    tickedChanged(ticked: string[]): void {
++        const start = this.tests.filter((test) => test.group !== 'extra' && !test.done).map((test) => test.key)
++        if ([...ticked].sort().join() !== start.sort().join()) this.touched = true
++    }
++
++    allTicked(tests: JksTest[]): boolean {
++        return tests.every((test) => this.ticked.includes(test.key))
++    }
++
++    tickGroup(tests: JksTest[]): void {
++        const keys = tests.map((test) => test.key)
++        const others = this.ticked.filter((key) => !keys.includes(key))
++        this.ticked = this.allTicked(tests) ? others : [...others, ...keys]
++    }
++}
++</script>
++
++<style scoped>
++.jks-now,
++.jks-run {
++    gap: 12px;
++}
++.jks-now {
++    border-left: 4px solid transparent;
++}
++.jks-now--you {
++    border-left-color: var(--v-warning-base);
++}
++.jks-run {
++    flex-wrap: wrap;
++    position: sticky;
++    bottom: 0;
++    padding: 12px 16px;
++    border-top: 1px solid rgba(128, 128, 128, 0.3);
++    z-index: 1;
++}
++.jks-run .v-btn {
++    margin: 0 !important;
++}
++.jks-tests {
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
++    gap: 12px;
++}
++.jks-test {
++    min-height: 44px;
++}
++</style>
 diff --git a/src/pages/Jks.vue b/src/pages/Jks.vue
 new file mode 100644
-index 0000000..ccb5a37
+index 0000000..03f3108
 --- /dev/null
 +++ b/src/pages/Jks.vue
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,117 @@
 +<template>
 +    <div>
 +        <v-row>
@@ -2579,7 +3653,7 @@ index 0000000..ccb5a37
 +                            <div class="text--secondary">{{ nextText }}</div>
 +                        </div>
 +                        <v-btn color="primary" :disabled="blocked" @click="send(nextCommand)">{{ nextButton }}</v-btn>
-+                        <v-btn outlined :disabled="blocked" @click="send('JKS_CALIBRATE')">All tests</v-btn>
++                        <v-btn outlined to="/calibrate">All tests and results</v-btn>
 +                        <v-btn outlined :disabled="!klippyIsConnected" @click="send('JKS')">JKS menu</v-btn>
 +                    </v-card-text>
 +                </panel>
@@ -2587,7 +3661,11 @@ index 0000000..ccb5a37
 +        </v-row>
 +        <v-row v-if="macros.length" class="mt-0">
 +            <v-col>
-+                <panel :icon="mdiButtonPointer" title="JKS Macros" card-class="jks-macros-panel" :collapsible="true">
++                <panel
++                    :icon="mdiButtonPointer"
++                    title="Everyday buttons"
++                    card-class="jks-macros-panel"
++                    :collapsible="true">
 +                    <v-card-text class="jks-macros">
 +                        <div v-for="group in macros" :key="group.title">
 +                            <div class="text--secondary mb-2">{{ group.title }}</div>
@@ -2607,43 +3685,9 @@ index 0000000..ccb5a37
 +                </panel>
 +            </v-col>
 +        </v-row>
-+        <v-row class="mt-0">
-+            <v-col cols="12" md="4">
-+                <panel :icon="mdiFormatListChecks" title="Calibration steps" card-class="jks-steps-panel">
-+                    <v-list dense>
-+                        <v-list-item v-for="step in model.steps" :key="step.key" :disabled="!step.here">
-+                            <v-list-item-icon class="mr-3">
-+                                <v-icon :color="step.done ? 'success' : step.next ? 'primary' : ''">
-+                                    {{ step.done ? mdiCheckCircle : mdiCircleOutline }}
-+                                </v-icon>
-+                            </v-list-item-icon>
-+                            <v-list-item-content>
-+                                <v-list-item-title class="text-wrap">
-+                                    {{ step.label }}{{ step.material ? ` (${model.material})` : '' }}
-+                                </v-list-item-title>
-+                                <v-list-item-subtitle v-if="!step.here">
-+                                    not set up on this printer
-+                                </v-list-item-subtitle>
-+                            </v-list-item-content>
-+                            <v-list-item-action v-if="step.here" class="my-0">
-+                                <v-btn
-+                                    small
-+                                    text
-+                                    :color="step.next ? 'primary' : ''"
-+                                    :disabled="blocked"
-+                                    :aria-label="`${step.done ? 'Again' : 'Start'}: ${step.label}`"
-+                                    @click="send(step.command)">
-+                                    {{ step.done ? 'Again' : 'Start' }}
-+                                </v-btn>
-+                            </v-list-item-action>
-+                        </v-list-item>
-+                    </v-list>
-+                </panel>
-+                <panel
-+                    v-if="model.printer.length"
-+                    :icon="mdiPrinter3d"
-+                    title="This printer"
-+                    card-class="jks-printer-panel">
++        <v-row v-if="model.printer.length" class="mt-0">
++            <v-col>
++                <panel :icon="mdiPrinter3d" title="This printer" card-class="jks-printer-panel">
 +                    <v-simple-table dense>
 +                        <tbody>
 +                            <tr v-for="row in model.printer" :key="row.label">
@@ -2654,114 +3698,26 @@ index 0000000..ccb5a37
 +                    </v-simple-table>
 +                </panel>
 +            </v-col>
-+            <v-col cols="12" md="8">
-+                <panel :icon="mdiTableLarge" title="Results per material" card-class="jks-results-panel">
-+                    <v-simple-table v-if="model.materials.length">
-+                        <thead>
-+                            <tr>
-+                                <th></th>
-+                                <th v-for="material in model.materials" :key="material.name">
-+                                    <span :class="material.loaded ? 'success--text' : ''">
-+                                        {{ material.name }}{{ material.loaded ? ' (loaded)' : '' }}
-+                                    </span>
-+                                </th>
-+                            </tr>
-+                        </thead>
-+                        <tbody>
-+                            <tr v-for="row in model.keys" :key="row.key">
-+                                <th>{{ row.label }}</th>
-+                                <td v-for="material in model.materials" :key="material.name" class="text-no-wrap">
-+                                    {{ material.values[row.key] || '-' }}
-+                                </td>
-+                            </tr>
-+                        </tbody>
-+                    </v-simple-table>
-+                    <v-card-text v-else>No results yet. Each calibration test you finish shows up here.</v-card-text>
-+                </panel>
-+                <panel :icon="mdiHistory" title="History" card-class="jks-history-panel">
-+                    <v-simple-table v-if="history.length" fixed-header :height="history.length > 12 ? 480 : undefined">
-+                        <tbody>
-+                            <tr v-for="(entry, index) in history" :key="index">
-+                                <td class="text--secondary text-no-wrap">
-+                                    {{ entry.time ? formatDateTime(entry.time) : 'before Engine kept dates' }}
-+                                </td>
-+                                <td>{{ entry.material }}</td>
-+                                <td>{{ entry.what }}</td>
-+                                <td class="text-no-wrap">
-+                                    {{ entry.old === null ? entry.value : `${entry.old} → ${entry.value}` }}
-+                                </td>
-+                            </tr>
-+                        </tbody>
-+                    </v-simple-table>
-+                    <v-card-text v-else>
-+                        JKS Engine 0.6.4 or newer writes the history down. It shows here when Engine runs on this
-+                        printer.
-+                    </v-card-text>
-+                </panel>
-+            </v-col>
 +        </v-row>
 +    </div>
 +</template>
 +
 +<script lang="ts">
-+import Vue from 'vue'
-+import axios from 'axios'
-+import { Component, Mixins, Watch } from 'vue-property-decorator'
-+import {
-+    mdiArrowRightCircleOutline,
-+    mdiButtonPointer,
-+    mdiCheckCircle,
-+    mdiCircleOutline,
-+    mdiFormatListChecks,
-+    mdiHistory,
-+    mdiPrinter3d,
-+    mdiTableLarge,
-+} from '@mdi/js'
-+import BaseMixin from '@/components/mixins/base'
++import { Component, Mixins } from 'vue-property-decorator'
++import { mdiArrowRightCircleOutline, mdiButtonPointer, mdiPrinter3d } from '@mdi/js'
++import JksMixin from '@/components/mixins/jks'
 +import Panel from '@/components/ui/Panel.vue'
 +import { JksButton, macroGroups } from '@/jks/macros'
-+import { buildModel, JksHistoryEntry, JksModel, parseHistory } from '@/jks/model'
-+import { escapePath } from '@/plugins/helpers'
-+
-+const HISTORY_DIR = 'logs/calibrations'
-+/** Engine writes a new result down a moment after Klipper saves it */
-+const HISTORY_DELAY = 1500
 +
 +@Component({ components: { Panel } })
-+export default class PageJks extends Mixins(BaseMixin) {
++export default class PageJks extends Mixins(JksMixin) {
 +    mdiArrowRightCircleOutline = mdiArrowRightCircleOutline
 +    mdiButtonPointer = mdiButtonPointer
-+    mdiCheckCircle = mdiCheckCircle
-+    mdiCircleOutline = mdiCircleOutline
-+    mdiFormatListChecks = mdiFormatListChecks
-+    mdiHistory = mdiHistory
 +    mdiPrinter3d = mdiPrinter3d
-+    mdiTableLarge = mdiTableLarge
-+
-+    history: JksHistoryEntry[] = []
-+    historyTimer: number | null = null
-+
-+    get printerState(): Record<string, unknown> {
-+        return this.$store.state.printer as unknown as Record<string, unknown>
-+    }
-+
-+    get saved(): unknown {
-+        return (this.printerState.save_variables as { variables?: unknown } | undefined)?.variables
-+    }
-+
-+    get model(): JksModel {
-+        const calMacro = Object.keys(this.printerState).find((name) => name.toLowerCase() === 'gcode_macro _jks_cal')
-+        return buildModel(this.saved, calMacro ? this.printerState[calMacro] : undefined)
-+    }
 +
 +    get macros(): { title: string; buttons: JksButton[] }[] {
 +        const config = this.printerState.configfile as { settings?: unknown } | undefined
 +        return macroGroups(config?.settings, this.printer_state, this.klippyIsConnected && this.klipperReadyForGui)
-+    }
-+
-+    /** Tests start from an idle printer only. JKS checks it too. */
-+    get blocked(): boolean {
-+        return !this.klippyIsConnected || this.printerIsPrinting
 +    }
 +
 +    get nextTitle(): string {
@@ -2786,46 +3742,6 @@ index 0000000..ccb5a37
 +    get nextButton(): string {
 +        if (this.model.pending) return 'Pick result'
 +        return this.model.next ? 'Start' : 'Calibrate'
-+    }
-+
-+    @Watch('saved')
-+    savedChanged(): void {
-+        if (this.historyTimer !== null) window.clearTimeout(this.historyTimer)
-+        this.historyTimer = window.setTimeout(() => this.loadHistory(), HISTORY_DELAY)
-+    }
-+
-+    mounted(): void {
-+        this.loadHistory()
-+    }
-+
-+    beforeDestroy(): void {
-+        if (this.historyTimer !== null) window.clearTimeout(this.historyTimer)
-+    }
-+
-+    send(command: string): void {
-+        this.$store.dispatch('server/addEvent', { message: command, type: 'command' })
-+        this.$store.dispatch('printer/sendGcode', command)
-+    }
-+
-+    /** Engine's file is in the logs folder, so there is none if Engine runs on another computer */
-+    async loadHistory(): Promise<void> {
-+        try {
-+            const { files } = await Vue.$socket.request('server.files.get_directory', { path: HISTORY_DIR })
-+            const newest = files
-+                .filter((file) => file.filename.endsWith('.jsonl'))
-+                .sort((a, b) => b.modified - a.modified)[0]
-+            if (!newest) return
-+
-+            const path = escapePath(`${HISTORY_DIR}/${newest.filename}`)
-+            const { data } = await axios.get<string>(`${this.apiUrl}/server/files/${path}`, {
-+                params: { timestamp: newest.modified },
-+                responseType: 'text',
-+                transformResponse: (text) => text,
-+            })
-+            this.history = parseHistory(data)
-+        } catch {
-+            this.history = []
-+        }
 +    }
 +}
 +</script>
@@ -3470,7 +4386,7 @@ index bb71844..922607a 100644
              {
                  onOpen: () => this.store.dispatch('socket/onOpen'),
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 211e6fa..6856e24 100644
+index 211e6fa..4f83e58 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
 @@ -10,6 +10,8 @@ import { AsyncComponent, Component } from 'vue'
@@ -3482,7 +4398,15 @@ index 211e6fa..6856e24 100644
      mdiMonitorDashboard,
      mdiWebcam,
      mdiConsoleLine,
-@@ -32,6 +34,28 @@ const routes: AppRoute[] = [
+@@ -18,6 +20,7 @@ import {
+     mdiVideo3d,
+     mdiHistory,
+     mdiTimelapse,
++    mdiTuneVertical,
+     mdiWrench,
+ } from '@mdi/js'
+ 
+@@ -32,6 +35,39 @@ const routes: AppRoute[] = [
          showInNavi: true,
          position: 10,
      },
@@ -3492,6 +4416,17 @@ index 211e6fa..6856e24 100644
 +        path: ROUTE_PATHS.jks,
 +        icon: mdiClipboardCheckOutline,
 +        component: () => import('../pages/Jks.vue'),
++        alwaysShow: true,
++        showInNavi: true,
++        klipperComponent: 'gcode_macro _jks_cal',
++        position: 15,
++    },
++    {
++        name: 'calibrate',
++        title: 'Calibrate',
++        path: ROUTE_PATHS.calibrate,
++        icon: mdiTuneVertical,
++        component: () => import('../pages/Calibrate.vue'),
 +        alwaysShow: true,
 +        showInNavi: true,
 +        klipperComponent: 'gcode_macro _jks_cal',
@@ -3512,14 +4447,15 @@ index 211e6fa..6856e24 100644
          name: 'farm',
          title: 'Printers',
 diff --git a/src/routes/paths.ts b/src/routes/paths.ts
-index ea07aa2..4dd4438 100644
+index ea07aa2..c1b45d8 100644
 --- a/src/routes/paths.ts
 +++ b/src/routes/paths.ts
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,9 @@
   */
  export const ROUTE_PATHS = {
      dashboard: '/',
 +    jks: '/jks',
++    calibrate: '/calibrate',
 +    slice: '/slice',
      farm: '/allPrinters',
      webcam: '/cam',
@@ -3851,6 +4787,92 @@ index 842308c..3c982c3 100644
      {
          name: 'klipper',
          displayName: 'Klipper',
+diff --git a/tests/jks/calibrate.spec.ts b/tests/jks/calibrate.spec.ts
+new file mode 100644
+index 0000000..ebd9042
+--- /dev/null
++++ b/tests/jks/calibrate.spec.ts
+@@ -0,0 +1,80 @@
++import { describe, expect, it } from 'vitest'
++import { buildModel } from '@/jks/model'
++import { buildList, buildSwap, buildTests, listCommand, macroOf, waitingFor } from '@/jks/calibrate'
++import demo from '../../tools/demo_jks.json'
++
++type Dict = Record<string, unknown>
++const printer = (vars: Dict = {}, more: Dict = {}): Dict => ({
++    save_variables: { variables: { jks_material: 'PETG', jks_cal_done: ['hardware', 'pid'], ...vars } },
++    'gcode_macro _JKS_CAL': {
++        machine: ['hardware', 'pid', 'level'],
++        names: { pa: 'pressure advance' },
++        running: false,
++    },
++    'gcode_macro _jks_cal_tests': demo.tests,
++    'gcode_macro _JKS_SWAPS': demo.swaps,
++    print_stats: { state: 'standby' },
++    idle_timeout: { state: 'Ready' },
++    ...more,
++})
++const waiting = (state: Dict) =>
++    waitingFor(
++        state,
++        buildModel((state.save_variables as Dict).variables, macroOf(state, '_JKS_CAL')),
++        buildTests(state)
++    )
++
++describe('Calibrate page', () => {
++    it('lists the tests of this printer in the order JKS runs them', () => {
++        const tests = buildTests(printer())
++        expect(tests.map((test) => test.key)).toEqual(demo.tests.order.filter((key) => demo.tests.here.includes(key)))
++        expect(tests.find((test) => test.key === 'pid')).toMatchObject({ group: 'printer', done: true, alone: true })
++        expect(tests.find((test) => test.key === 'pa')).toMatchObject({ group: 'filament', done: false })
++        expect(tests.find((test) => test.key === 'fit')?.group).toBe('extra')
++        expect(tests.some((test) => test.key === 'twist')).toBe(false)
++    })
++
++    it('has no list on an older JKS, or without a printer', () => {
++        expect(buildTests(printer({}, { 'gcode_macro _jks_cal_tests': undefined }))).toEqual([])
++        expect(buildTests({})).toEqual([])
++        expect(buildList({})).toBeNull()
++        expect(buildSwap({})).toBeNull()
++        expect(waiting({ save_variables: {} })).toBeNull()
++    })
++
++    it('starts the ticked tests, whatever order they were ticked in', () => {
++        const tests = buildTests(printer())
++        expect(listCommand(tests, ['pa', 'level', 'pid', 'nonsense'])).toBe('_JKS_CAL_LIST KEYS=pid,level,pa')
++        expect(listCommand(tests, [])).toBeNull()
++    })
++
++    it('says who waits for whom', () => {
++        const list = { jks_cal_list: { todo: ['level', 'pa'], total: 3, now: '' } }
++        const open = { jks_cal_list: { todo: ['level', 'pa'], total: 3, now: 'level' } }
++        expect(waiting(printer())).toBeNull()
++        expect(waiting(printer(list))).toMatchObject({ who: 'you', text: 'Next test: Level the bed' })
++        expect(waiting(printer(open, { idle_timeout: { state: 'Printing' } }))).toMatchObject({ who: 'busy' })
++        expect(waiting(printer(open))).toMatchObject({ who: 'you', command: '_JKS_CAL_LIST_MENU' })
++        expect(waiting(printer({ jks_cal_pending: { test: 'pa' } }))).toMatchObject({
++            who: 'you',
++            command: '_JKS_CAL_RESULT',
++        })
++        // the paper test keeps Klipper busy, and still it is you it waits for
++        const paper = { idle_timeout: { state: 'Printing' }, manual_probe: { is_active: true } }
++        expect(waiting(printer(open, paper))).toMatchObject({ who: 'you', command: '' })
++        // an ordinary print is no calibration
++        expect(waiting(printer({}, { print_stats: { state: 'printing' } }))).toBeNull()
++    })
++
++    it('shows what is left after a swap', () => {
++        const swap = buildSwap(printer({ jks_swap: { what: 'bed', todo: ['pid', 'eddy', 'soak'] } }))
++        expect(swap).toEqual({
++            title: 'Bed',
++            left: [
++                { key: 'eddy', label: 'Calibrate the probe itself', command: '_JKS_SWAP_STEP KEY=eddy' },
++                { key: 'soak', label: 'Heat soak time', command: '_JKS_SWAP_STEP KEY=soak' },
++            ],
++        })
++        expect(buildSwap(printer({ jks_swap: { what: 'bed', todo: ['pid'] } }))).toBeNull()
++    })
++})
 diff --git a/tests/jks/colors.spec.ts b/tests/jks/colors.spec.ts
 new file mode 100644
 index 0000000..5931493
@@ -4094,6 +5116,55 @@ index 0000000..d5f455e
 +        expect(inputs()[0].multiple).toBe(false)
 +        pick(inputs()[0])
 +        expect(picked).not.toHaveBeenCalled()
++    })
++})
+diff --git a/tests/jks/prompt.spec.ts b/tests/jks/prompt.spec.ts
+new file mode 100644
+index 0000000..db042f2
+--- /dev/null
++++ b/tests/jks/prompt.spec.ts
+@@ -0,0 +1,43 @@
++import { describe, expect, it } from 'vitest'
++import { foldText, joinButtons, tickLabel } from '@/jks/prompt'
++import demo from '../../tools/demo_jks.json'
++
++describe('popups', () => {
++    it('leaves short text alone and folds long text', () => {
++        expect(foldText('Clear the bed.')).toEqual({ short: 'Clear the bed.', more: false })
++        const long = `JKS prints 11 arrows from left to right. ${'The value stands in front of each of them. '.repeat(4)}Clear the bed first.`
++        const { short, more } = foldText(long)
++        expect(more).toBe(true)
++        expect(short).toBe('JKS prints 11 arrows from left to right. Clear the bed first.')
++    })
++
++    it('never hides a warning in any JKS popup', () => {
++        const texts = Object.values(demo.popups)
++            .flat()
++            .filter((line) => line.startsWith('action:prompt_text '))
++            .map((line) => line.slice('action:prompt_text '.length))
++        expect(texts.length).toBeGreaterThan(20)
++        for (const text of texts) {
++            const { short } = foldText(text)
++            for (const word of [/heads up/i, /clear the bed/i, /not done yet/i, /nothing under/i, /leave it alone/i])
++                if (word.test(text)) expect(short).toMatch(word)
++        }
++    })
++
++    it('turns [x] into a tick box', () => {
++        expect(tickLabel('[x] Flow (done)')).toEqual({ label: 'Flow (done)', ticked: true })
++        expect(tickLabel('[ ] Flow')).toEqual({ label: 'Flow', ticked: false })
++        expect(tickLabel('Flow [x]')).toEqual({ label: 'Flow [x]', ticked: null })
++    })
++
++    it('puts buttons that follow each other side by side', () => {
++        const parts = ['button', 'button', 'text', 'button', 'button_group'].map((type, id) => ({ type, id }))
++        const joined = joinButtons<{ type: string; id: number; children?: unknown[] }>(parts)
++        expect(joined.map((part) => [part.type, part.children?.length])).toEqual([
++            ['button_group', 2],
++            ['text', undefined],
++            ['button_group', 1],
++            ['button_group', undefined],
++        ])
 +    })
 +})
 diff --git a/tests/jks/sectionDocs.spec.ts b/tests/jks/sectionDocs.spec.ts
@@ -4533,12 +5604,618 @@ index 0000000..484ecf8
 +    echo "nginx did not accept it, so it is taken out again. Mainsail still runs as before."
 +    exit 1
 +fi
+diff --git a/tools/demo_jks.json b/tools/demo_jks.json
+new file mode 100644
+index 0000000..82323c3
+--- /dev/null
++++ b/tools/demo_jks.json
+@@ -0,0 +1,600 @@
++{
++    "tests": {
++        "tests": {
++            "hardware": ["Hardware check", "_JKS_CAL_HW", true],
++            "pid": ["Heater tuning (PID)", "_JKS_CAL_LIST_PID", true],
++            "extruder": ["Extruder (100mm test)", "_JKS_CAL_EXTRUDER", true],
++            "eddy": ["Calibrate the probe itself", "_JKS_CAL_SCANNER", false],
++            "level": ["Level the bed", "_JKS_CAL_LEVEL_MENU", true],
++            "z_offset": ["Z offset", "_JKS_CAL_Z_MENU", true],
++            "twist": ["Axis twist", "_JKS_CAL_DO ACTION=twist", true],
++            "shaper": ["Input shaper", "_JKS_SHAPER", true],
++            "speed": ["Max speed and acceleration", "_JKS_CAL_SPEED", true],
++            "skew": ["Skew", "_JKS_CAL_SKEW", true],
++            "soak": ["Heat soak time", "_JKS_CAL_SOAK", false],
++            "drift": ["Probe drift when warm", "_JKS_CAL_DRIFT", false],
++            "first_layer": ["First layer", "_JKS_CAL_FIRST_LAYER", false],
++            "temp": ["Temperature tower", "_JKS_CAL_TEMP", true],
++            "max_flow": ["Max flow", "_JKS_CAL_MAX_FLOW", true],
++            "pa": ["Pressure advance", "_JKS_CAL_PA", true],
++            "flow": ["Flow", "_JKS_CAL_FLOW", true],
++            "retract": ["Retraction", "_JKS_CAL_RETRACT", true],
++            "bridge": ["Bridging", "_JKS_CAL_BRIDGE", true],
++            "retract_speed": ["Retraction speed", "_JKS_CAL_RETRACT_SPEED", false],
++            "overhang": ["Overhangs and fan", "_JKS_CAL_OVERHANG", false],
++            "overhang_speed": ["Overhang speeds", "_JKS_CAL_OVERHANG_SPEED", false],
++            "min_layer": ["Minimum layer time", "_JKS_CAL_MIN_LAYER", false],
++            "pa_smooth": ["Pressure advance smooth time", "_JKS_CAL_PA_SMOOTH", false],
++            "apa": ["Adaptive pressure advance", "_JKS_CAL_APA", false],
++            "safc": ["Small area flow", "_JKS_CAL_SAFC", false],
++            "scarf": ["Scarf seam", "_JKS_CAL_SCARF", false],
++            "ironing": ["Ironing flow", "_JKS_CAL_IRONING", false],
++            "size": ["Size and elephant foot", "_JKS_CAL_SIZE", false],
++            "holes": ["Hole sizes", "_JKS_CAL_HOLES", false],
++            "dims": ["Size, holes and X-Y compensation", "_JKS_CAL_DIMS", false],
++            "fit": ["Fit tolerance", "_JKS_CAL_FIT", false]
++        },
++        "order": [
++            "hardware",
++            "pid",
++            "extruder",
++            "eddy",
++            "level",
++            "z_offset",
++            "twist",
++            "shaper",
++            "speed",
++            "skew",
++            "soak",
++            "drift",
++            "first_layer",
++            "temp",
++            "max_flow",
++            "pa",
++            "flow",
++            "retract",
++            "bridge",
++            "retract_speed",
++            "overhang",
++            "overhang_speed",
++            "min_layer",
++            "pa_smooth",
++            "apa",
++            "safc",
++            "scarf",
++            "ironing",
++            "size",
++            "holes",
++            "dims",
++            "fit"
++        ],
++        "alone": ["pid", "level"],
++        "here": [
++            "hardware",
++            "pid",
++            "extruder",
++            "eddy",
++            "level",
++            "z_offset",
++            "shaper",
++            "speed",
++            "soak",
++            "drift",
++            "first_layer",
++            "temp",
++            "max_flow",
++            "pa",
++            "flow",
++            "retract",
++            "bridge",
++            "retract_speed",
++            "overhang",
++            "overhang_speed",
++            "min_layer",
++            "pa_smooth",
++            "apa",
++            "safc",
++            "scarf",
++            "ironing",
++            "size",
++            "holes",
++            "dims",
++            "fit"
++        ]
++    },
++    "swaps": {
++        "swaps": {
++            "nozzle": ["Nozzle, same size", ["z_offset"], ["pa", "flow", "max_flow"], ""],
++            "nozzle_type": [
++                "Nozzle, other size or type",
++                ["slicer", "z_offset", "max_flow", "pa", "flow"],
++                ["temp", "retract"],
++                "nozzle_diameter in the extruder section."
++            ],
++            "hotend": [
++                "Hotend",
++                ["pid", "z_offset", "temp", "max_flow", "pa", "retract"],
++                ["probe_xy", "flow"],
++                "sensor_type (the thermistor), max_temp and the heater wattage. A wrong sensor_type can overheat the hotend."
++            ],
++            "extruder": [
++                "Extruder",
++                ["extruder", "pa", "retract"],
++                ["shaper", "max_flow", "flow"],
++                "rotation_distance, gear_ratio and the motor current."
++            ],
++            "probe": [
++                "Probe moved or replaced",
++                ["probe_xy", "eddy", "z_offset", "level", "mesh"],
++                ["twist"],
++                "the probe section, and mesh_min / mesh_max if the offsets changed."
++            ],
++            "bed": [
++                "Bed",
++                ["pid", "eddy", "level", "z_offset", "mesh", "soak", "first_layer"],
++                ["twist"],
++                "the bed sensor_type, max_temp and max_power, the bed size, and the screw positions."
++            ],
++            "surface": ["Build surface only", ["plate_z", "first_layer"], ["eddy", "mesh"], ""],
++            "mmu": [
++                "MMU added or changed",
++                ["mmu", "load"],
++                ["pa", "retract"],
++                "the includes and settings of the MMU itself."
++            ],
++            "toolhead": [
++                "Toolhead, duct or part fan",
++                ["shaper", "overhang", "min_layer"],
++                ["probe_xy", "pid", "z_offset"],
++                "the probe x_offset and y_offset if the nozzle or probe moved."
++            ],
++            "belts": [
++                "Belts, motors or pulleys",
++                ["hardware", "shaper", "speed"],
++                ["sensorless", "skew"],
++                "rotation_distance if the pulley teeth changed, and run_current for new motors."
++            ],
++            "board": [
++                "Mainboard or drivers",
++                ["hardware", "sensorless", "pid"],
++                ["shaper", "speed"],
++                "the mcu serial or canbus_uuid, every pin, and the driver sections."
++            ]
++        },
++        "steps": {
++            "slicer": [
++                "Slicer nozzle size",
++                "_JKS_SET_NOZZLE",
++                "Tell JKS which nozzle is fitted, and pick the printer profile with the same nozzle size in your slicer."
++            ],
++            "probe_xy": ["Probe X and Y offset", "_JKS_CAL_PROBE_XY", ""],
++            "hardware": ["Hardware check", "_JKS_CAL_HW", ""],
++            "pid": ["Heater tuning (PID)", "_JKS_CAL_PID_MENU", ""],
++            "extruder": ["Extruder (100mm test)", "_JKS_CAL_EXTRUDER", ""],
++            "eddy": ["Calibrate the probe itself", "_JKS_CAL_SCANNER", ""],
++            "level": ["Level the bed", "_JKS_CAL_LEVEL_MENU", ""],
++            "sensorless": ["Sensorless homing", "_JKS_CAL_SG", ""],
++            "z_offset": ["Z offset", "_JKS_CAL_Z_MENU", ""],
++            "twist": ["Axis twist", "_JKS_CAL_DO ACTION=twist", ""],
++            "mesh": [
++                "Saved bed mesh",
++                "_JKS_PLATE",
++                "The saved meshes are from before the swap, so JKS probes a new one at each print start instead of loading them. Make a new one from the Build plate menu, or press Done if you let JKS mesh every print."
++            ],
++            "soak": ["Heat soak time", "_JKS_CAL_SOAK", ""],
++            "shaper": ["Input shaper", "", ""],
++            "speed": ["Max speed and acceleration", "_JKS_CAL_SPEED", ""],
++            "skew": ["Skew", "_JKS_CAL_SKEW", ""],
++            "mmu": ["MMU calibration", "", "Run the calibration steps of your MMU, then press Done."],
++            "load": [
++                "Load and unload once",
++                "JKS_LOAD",
++                "Load a filament, unload it, and check it goes in and out cleanly. Then press Done."
++            ],
++            "plate_z": [
++                "Z offset for this plate",
++                "_JKS_PLATE",
++                "Pick the plate in the Build plate menu. Babystep during the first layer test until it looks right and JKS keeps it for this plate. If it is already right, press Done."
++            ],
++            "first_layer": ["First layer test", "_JKS_CAL_FIRST_LAYER", ""],
++            "temp": ["Temperature tower", "_JKS_CAL_TEMP", ""],
++            "max_flow": ["Max flow", "_JKS_CAL_MAX_FLOW", ""],
++            "pa": ["Pressure advance", "_JKS_CAL_PA", ""],
++            "flow": ["Flow", "_JKS_CAL_FLOW", ""],
++            "retract": ["Retraction", "_JKS_CAL_RETRACT", ""],
++            "overhang": ["Overhangs and fan", "_JKS_CAL_OVERHANG", ""],
++            "min_layer": ["Minimum layer time", "_JKS_CAL_MIN_LAYER", ""]
++        }
++    },
++    "popups": {
++        "JKS": [
++            "action:prompt_end",
++            "action:prompt_begin JaCaL Klipper Suite 0.7.0-macro",
++            "action:prompt_text Loaded: PETG - nozzle 0.4 hardened steel",
++            "action:prompt_button Load filament|JKS_LOAD|primary",
++            "action:prompt_button Unload filament|JKS_UNLOAD|primary",
++            "action:prompt_button Calibrate|JKS_CALIBRATE|info",
++            "action:prompt_button I changed something (what to retest)|_JKS_SWAP|info",
++            "action:prompt_button Filament and nozzle|_JKS_MENU_GROUP GROUP=filament",
++            "action:prompt_button Bed and toolhead|_JKS_MENU_GROUP GROUP=bed",
++            "action:prompt_button Settings and setup|_JKS_MENU_GROUP GROUP=setup",
++            "action:prompt_button Help and support|_JKS_MENU_GROUP GROUP=help",
++            "action:prompt_footer_button Close|_JKS_PROMPT_CLOSE",
++            "action:prompt_show"
++        ],
++        "JKS_CALIBRATE": [
++            "action:prompt_end",
++            "action:prompt_begin Calibrate",
++            "action:prompt_text Next step: 12. Pressure advance (PETG).",
++            "action:prompt_button Start: 12. Pressure advance (PETG)|_JKS_CAL_PA|primary",
++            "action:prompt_button Pick tests, or run them all|_JKS_CAL_SELECT|info",
++            "action:prompt_button Printer steps (done)|_JKS_CAL_MENU GROUP=printer",
++            "action:prompt_button PETG steps (4 left)|_JKS_CAL_MENU GROUP=filament",
++            "action:prompt_button More PETG tests|_JKS_CAL_MORE",
++            "action:prompt_button More printer checks|_JKS_CAL_MORE_MACHINE",
++            "action:prompt_footer_button Close|_JKS_PROMPT_CLOSE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_MENU GROUP=printer": [
++            "action:prompt_end",
++            "action:prompt_begin Calibrate the printer",
++            "action:prompt_button 1. Hardware check (done)|_JKS_CAL_HW",
++            "action:prompt_button 2. Heater tuning (PID) (done)|_JKS_CAL_PID_MENU",
++            "action:prompt_button 3. Extruder (100mm test) (done)|_JKS_CAL_EXTRUDER",
++            "action:prompt_button 4. Level the bed (done)|_JKS_CAL_LEVEL_MENU",
++            "action:prompt_button 5. Z offset (done)|_JKS_CAL_Z_MENU",
++            "action:prompt_button 6. Axis twist (not set up)|_JKS_CAL_SKIPPED STEP=twist",
++            "action:prompt_button 7. Input shaper (done)|_JKS_SHAPER",
++            "action:prompt_button 8. Max speed and acceleration (done)|_JKS_CAL_SPEED",
++            "action:prompt_button 9. Skew (not set up)|_JKS_CAL_SKIPPED STEP=skew",
++            "action:prompt_button 17. More printer checks|_JKS_CAL_MORE_MACHINE|info",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_MENU GROUP=filament": [
++            "action:prompt_end",
++            "action:prompt_begin Calibrate PETG",
++            "action:prompt_button Dry the filament first (PETG) (done)|JKS_DRY",
++            "action:prompt_button 10. Temperature tower (PETG) (done)|_JKS_CAL_TEMP",
++            "action:prompt_button 11. Max flow (PETG) (done)|_JKS_CAL_MAX_FLOW",
++            "action:prompt_button 12. Pressure advance (PETG) - next|_JKS_CAL_PA|primary",
++            "action:prompt_button 13. Flow (PETG)|_JKS_CAL_FLOW",
++            "action:prompt_button 14. Retraction (PETG)|_JKS_CAL_RETRACT",
++            "action:prompt_button 15. Bridging (PETG)|_JKS_CAL_BRIDGE",
++            "action:prompt_button 16. More material tests (PETG)|_JKS_CAL_MORE|info",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_MORE": [
++            "action:prompt_end",
++            "action:prompt_begin 16. More material tests (PETG)",
++            "action:prompt_text Extra tests for when the main steps are done. Each one is small and saves its result for PETG, or tells you where it goes in the slicer.",
++            "action:prompt_button First layer (live babystep)|_JKS_CAL_FIRST_LAYER",
++            "action:prompt_button Retraction speed|_JKS_CAL_RETRACT_SPEED",
++            "action:prompt_button Overhangs and fan|_JKS_CAL_OVERHANG",
++            "action:prompt_button Minimum layer time|_JKS_CAL_MIN_LAYER",
++            "action:prompt_button Pressure advance tower|_JKS_CAL_PA_TOWER",
++            "action:prompt_button Pressure advance smooth time|_JKS_CAL_PA_SMOOTH",
++            "action:prompt_button Size and elephant foot|_JKS_CAL_SIZE",
++            "action:prompt_button Hole sizes|_JKS_CAL_HOLES",
++            "action:prompt_button Ironing flow|_JKS_CAL_IRONING",
++            "action:prompt_button Filament diameter|_JKS_CAL_DIAMETER",
++            "action:prompt_button Adaptive pressure advance|_JKS_CAL_APA",
++            "action:prompt_button Small area flow|_JKS_CAL_SAFC",
++            "action:prompt_button Scarf seam|_JKS_CAL_SCARF",
++            "action:prompt_button Overhang speeds|_JKS_CAL_OVERHANG_SPEED",
++            "action:prompt_button Size, holes and X-Y compensation|_JKS_CAL_DIMS",
++            "action:prompt_button Fit tolerance|_JKS_CAL_FIT",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_MORE_MACHINE": [
++            "action:prompt_end",
++            "action:prompt_begin 17. More printer checks",
++            "action:prompt_text Checks and tuning for the printer itself. None of them need filament except the corner speed and nozzle offset prints.",
++            "action:prompt_button Z offset strip|_JKS_CAL_Z_STRIP",
++            "action:prompt_button Corner speed (square corner velocity)|_JKS_CAL_SCV",
++            "action:prompt_button Belts and motor sync|_JKS_BELTS",
++            "action:prompt_button Motor currents|_JKS_CAL_CURRENT",
++            "action:prompt_button Endstop phase|_JKS_CAL_PHASE",
++            "action:prompt_button Heat soak time|_JKS_CAL_SOAK",
++            "action:prompt_button Probe X and Y offset|_JKS_CAL_PROBE_XY",
++            "action:prompt_button Calibrate the probe itself|_JKS_CAL_SCANNER",
++            "action:prompt_button Probe drift when warm|_JKS_CAL_DRIFT",
++            "action:prompt_button Bed flatness report|_JKS_CAL_FLATNESS",
++            "action:prompt_button Fans and heaters check|_JKS_CAL_FANS",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_SELECT": [
++            "action:prompt_end",
++            "action:prompt_begin Pick tests - 4 ticked",
++            "action:prompt_text JKS runs them in this order and stops when it needs you.",
++            "action:prompt_button [ ] Hardware check (done)|_JKS_CAL_SELECT_SET TOGGLE=hardware MORE=0",
++            "action:prompt_button [ ] Heater tuning (PID) (done)|_JKS_CAL_SELECT_SET TOGGLE=pid MORE=0",
++            "action:prompt_button [ ] Extruder (100mm test) (done)|_JKS_CAL_SELECT_SET TOGGLE=extruder MORE=0",
++            "action:prompt_button [ ] Level the bed (done)|_JKS_CAL_SELECT_SET TOGGLE=level MORE=0",
++            "action:prompt_button [ ] Z offset (done)|_JKS_CAL_SELECT_SET TOGGLE=z_offset MORE=0",
++            "action:prompt_button [ ] Input shaper (done)|_JKS_CAL_SELECT_SET TOGGLE=shaper MORE=0",
++            "action:prompt_button [ ] Max speed and acceleration (done)|_JKS_CAL_SELECT_SET TOGGLE=speed MORE=0",
++            "action:prompt_button [ ] Temperature tower (done)|_JKS_CAL_SELECT_SET TOGGLE=temp MORE=0",
++            "action:prompt_button [ ] Max flow (done)|_JKS_CAL_SELECT_SET TOGGLE=max_flow MORE=0",
++            "action:prompt_button [x] Pressure advance|_JKS_CAL_SELECT_SET TOGGLE=pa MORE=0|info",
++            "action:prompt_button [x] Flow|_JKS_CAL_SELECT_SET TOGGLE=flow MORE=0|info",
++            "action:prompt_button [x] Retraction|_JKS_CAL_SELECT_SET TOGGLE=retract MORE=0|info",
++            "action:prompt_button [x] Bridging|_JKS_CAL_SELECT_SET TOGGLE=bridge MORE=0|info",
++            "action:prompt_button Extra tests|_JKS_CAL_SELECT_SHOW MORE=1",
++            "action:prompt_button Untick all|_JKS_CAL_SELECT_SET SET=none",
++            "action:prompt_footer_button Start 4|_JKS_CAL_LIST PICKED=1|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_SELECT_SHOW MORE=1": [
++            "action:prompt_end",
++            "action:prompt_begin Pick tests - 4 ticked",
++            "action:prompt_text JKS runs them in this order and stops when it needs you.",
++            "action:prompt_button [ ] Calibrate the probe itself|_JKS_CAL_SELECT_SET TOGGLE=eddy MORE=1",
++            "action:prompt_button [ ] Heat soak time|_JKS_CAL_SELECT_SET TOGGLE=soak MORE=1",
++            "action:prompt_button [ ] Probe drift when warm|_JKS_CAL_SELECT_SET TOGGLE=drift MORE=1",
++            "action:prompt_button [ ] First layer|_JKS_CAL_SELECT_SET TOGGLE=first_layer MORE=1",
++            "action:prompt_button [ ] Retraction speed|_JKS_CAL_SELECT_SET TOGGLE=retract_speed MORE=1",
++            "action:prompt_button [ ] Overhangs and fan|_JKS_CAL_SELECT_SET TOGGLE=overhang MORE=1",
++            "action:prompt_button [ ] Overhang speeds|_JKS_CAL_SELECT_SET TOGGLE=overhang_speed MORE=1",
++            "action:prompt_button [ ] Minimum layer time|_JKS_CAL_SELECT_SET TOGGLE=min_layer MORE=1",
++            "action:prompt_button [ ] Pressure advance smooth time|_JKS_CAL_SELECT_SET TOGGLE=pa_smooth MORE=1",
++            "action:prompt_button [ ] Adaptive pressure advance|_JKS_CAL_SELECT_SET TOGGLE=apa MORE=1",
++            "action:prompt_button [ ] Small area flow|_JKS_CAL_SELECT_SET TOGGLE=safc MORE=1",
++            "action:prompt_button [ ] Scarf seam|_JKS_CAL_SELECT_SET TOGGLE=scarf MORE=1",
++            "action:prompt_button [ ] Ironing flow|_JKS_CAL_SELECT_SET TOGGLE=ironing MORE=1",
++            "action:prompt_button [ ] Size and elephant foot|_JKS_CAL_SELECT_SET TOGGLE=size MORE=1",
++            "action:prompt_button [ ] Hole sizes|_JKS_CAL_SELECT_SET TOGGLE=holes MORE=1",
++            "action:prompt_button [ ] Size, holes and X-Y compensation|_JKS_CAL_SELECT_SET TOGGLE=dims MORE=1",
++            "action:prompt_button [ ] Fit tolerance|_JKS_CAL_SELECT_SET TOGGLE=fit MORE=1",
++            "action:prompt_button Main tests|_JKS_CAL_SELECT_SHOW MORE=0",
++            "action:prompt_button Untick all|_JKS_CAL_SELECT_SET SET=none",
++            "action:prompt_footer_button Start 4|_JKS_CAL_LIST PICKED=1|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_SWAP": [
++            "action:prompt_end",
++            "action:prompt_begin I changed something",
++            "action:prompt_text What did you change? JKS shows what needs testing again before it starts anything. Changed two things? Do one, then come back and add the other.",
++            "action:prompt_button Nozzle, same size|_JKS_SWAP WHAT=nozzle",
++            "action:prompt_button Nozzle, other size or type|_JKS_SWAP WHAT=nozzle_type",
++            "action:prompt_button Hotend|_JKS_SWAP WHAT=hotend",
++            "action:prompt_button Extruder|_JKS_SWAP WHAT=extruder",
++            "action:prompt_button Probe moved or replaced|_JKS_SWAP WHAT=probe",
++            "action:prompt_button Bed|_JKS_SWAP WHAT=bed",
++            "action:prompt_button Build surface only|_JKS_SWAP WHAT=surface",
++            "action:prompt_button MMU added or changed|_JKS_SWAP WHAT=mmu",
++            "action:prompt_button Toolhead, duct or part fan|_JKS_SWAP WHAT=toolhead",
++            "action:prompt_button Belts, motors or pulleys|_JKS_SWAP WHAT=belts",
++            "action:prompt_button Mainboard or drivers|_JKS_SWAP WHAT=board",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "JKS_DRY": [
++            "action:prompt_end",
++            "action:prompt_begin Dry the filament (PETG)",
++            "action:prompt_text Damp filament pops, strings and comes out thin. The pressure advance, flow and retraction tests would then be tuned for the water, and be wrong once the spool is dry. So dry it first, even a new spool if its bag was open or had no desiccant.",
++            "action:prompt_text PETG: 65C for 6 hours, typical of filament makers' data sheets. If the label on your spool says something else, the label wins.",
++            "action:prompt_text PETG is already ticked dry. Dry it again if the spool sat out in the open for a few days.",
++            "action:prompt_text On the bed: start with the bed empty. JKS homes, lifts the nozzle to 100mm and moves it to the back, then heats the bed to 65C. Then lay the spool flat on the bed and put a cardboard box over it to hold the heat in. JKS turns the bed off after 6 hours and beeps.",
++            "action:prompt_text Some plastic spools go soft and bend above about 60C. A cardboard spool, or the dryer, is safer at 65C.",
++            "action:prompt_button Dry on the bed (6h at 65C)|JKS_DRY GO=1 MATERIAL=PETG TEMP=65 HOURS=6.0|primary",
++            "action:prompt_button Only a little damp (3h)|JKS_DRY GO=1 MATERIAL=PETG TEMP=65 HOURS=3.0",
++            "action:prompt_button I dried it in a dryer - tick it|_JKS_DRY_MARK MATERIAL=PETG BACK=JKS_CALIBRATE",
++            "action:prompt_button New from a sealed bag - tick it|_JKS_DRY_MARK MATERIAL=PETG BACK=JKS_CALIBRATE",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_PROBE_XY": [
++            "action:prompt_end",
++            "action:prompt_begin Probe X and Y offset",
++            "action:prompt_text Put a piece of tape on the middle of the bed and have a pen ready. JKS moves the probe there, you mark the spot under it, and then you drive the nozzle over the same mark with buttons. JKS works out the two numbers.",
++            "action:prompt_button Tape is on, start|_JKS_CAL_PXY_GO|primary",
++            "action:prompt_footer_button Back|_JKS_CAL_MORE_MACHINE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_PXY_SHOW STEP=nozzle": [
++            "action:prompt_end",
++            "action:prompt_begin 2. Nozzle over the mark",
++            "action:prompt_text Move the nozzle until its tip is right over your cross.",
++            "action:prompt_button_group_start",
++            "action:prompt_button Left 10|_JKS_CAL_PXY_MOVE X=-10",
++            "action:prompt_button Left 1|_JKS_CAL_PXY_MOVE X=-1",
++            "action:prompt_button Left 0.2|_JKS_CAL_PXY_MOVE X=-0.2",
++            "action:prompt_button Right 0.2|_JKS_CAL_PXY_MOVE X=0.2",
++            "action:prompt_button Right 1|_JKS_CAL_PXY_MOVE X=1",
++            "action:prompt_button Right 10|_JKS_CAL_PXY_MOVE X=10",
++            "action:prompt_button_group_end",
++            "action:prompt_button_group_start",
++            "action:prompt_button Front 10|_JKS_CAL_PXY_MOVE Y=-10",
++            "action:prompt_button Front 1|_JKS_CAL_PXY_MOVE Y=-1",
++            "action:prompt_button Front 0.2|_JKS_CAL_PXY_MOVE Y=-0.2",
++            "action:prompt_button Back 0.2|_JKS_CAL_PXY_MOVE Y=0.2",
++            "action:prompt_button Back 1|_JKS_CAL_PXY_MOVE Y=1",
++            "action:prompt_button Back 10|_JKS_CAL_PXY_MOVE Y=10",
++            "action:prompt_button_group_end",
++            "action:prompt_button_group_start",
++            "action:prompt_button Down 1 mm|_JKS_CAL_PXY_MOVE Z=-1",
++            "action:prompt_button Up 5 mm|_JKS_CAL_PXY_MOVE Z=5",
++            "action:prompt_button_group_end",
++            "action:prompt_footer_button It is over the mark|_JKS_CAL_PXY_DONE|primary",
++            "action:prompt_footer_button Stop|_JKS_PROMPT_CLOSE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_PA": [
++            "action:prompt_end",
++            "action:prompt_begin 12. Pressure advance",
++            "action:prompt_text JKS prints 11 arrows from left to right, PA 0 to 0.1, each with its value printed in front of it. Pick the arrow with the sharpest tip - no blob on the point, no gap or thin spot just after it. About 1 g and 5 minutes once it is hot.",
++            "action:prompt_button Direct drive (0 to 0.1)|_JKS_CAL_PA GO=1 START=0 STEP=0.01|primary",
++            "action:prompt_button Bowden (0 to 1.0)|_JKS_CAL_PA GO=1 START=0 STEP=0.1",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_FLOW": [
++            "action:prompt_end",
++            "action:prompt_begin 13. Flow",
++            "action:prompt_text JKS prints 5 squares left to right, each with a little more plastic and its flow in % printed in front of it. Pick the one with the smoothest top: no gaps between lines (too little) and no ridges or rough patches (too much). Then do the fine pass around it.",
++            "action:prompt_button Coarse (90% to 110%)|_JKS_CAL_FLOW GO=1 CENTER=1.0 STEP=0.05|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_RETRACT": [
++            "action:prompt_end",
++            "action:prompt_begin 14. Retraction",
++            "action:prompt_text JKS prints two towers joined by a bridge in every band, 7 bands of 10mm each, and travels between them on every layer, so strings show up in the window. How far the filament is pulled back, in mm, is printed on the front of each band, and it goes up from the bottom. Takes about 50 minutes and 13 g with a 0.4mm nozzle. Do the temperature tower first - this test uses the temperature you picked there.",
++            "action:prompt_button Direct drive (0.2 to 1.4mm)|_JKS_CAL_RETRACT GO=1 START=0.2 STEP=0.2|primary",
++            "action:prompt_button Bowden (1 to 7mm)|_JKS_CAL_RETRACT GO=1 START=1 STEP=1",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_BRIDGE": [
++            "action:prompt_end",
++            "action:prompt_begin 15. Bridging (PETG)",
++            "action:prompt_text JKS prints two rails 5mm high and 25mm apart, then 5 bridges across them from left to right, each 12mm wide with its value printed in front of it, then one normal layer over each bridge. About 2 g and 10 minutes once it is hot.",
++            "action:prompt_text Do the flow test first, then the speed test, which uses the flow you picked.",
++            "action:prompt_button Bridge flow (70% to 110%)|_JKS_CAL_BRIDGE GO=1 KIND=flow START=0.7 STEP=0.1|primary",
++            "action:prompt_button Bridge speed (10 to 50 mm/s)|_JKS_CAL_BRIDGE GO=1 KIND=speed START=10 STEP=10",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_TEMP": [
++            "action:prompt_end",
++            "action:prompt_begin 10. Temperature tower (PETG)",
++            "action:prompt_text JKS prints two towers joined by a bridge in every band, 7 bands of 10mm each. The temperature is printed on the front of each band, from 255C at the bottom, 5C cooler each time, to 225C at the top. Takes about an hour and 15 g with a 0.4mm nozzle.",
++            "action:prompt_button Start (255 to 225C)|_JKS_CAL_TEMP GO=1|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_MAX_FLOW": [
++            "action:prompt_end",
++            "action:prompt_begin 11. Max flow (PETG)",
++            "action:prompt_text JKS heats to 240C and pushes PETG through the nozzle in the air, a little faster each step. After each step say if it was fine. Stop when the extruder clicks, skips or grinds, or the plastic comes out thin, foamy or pulsing. Have filament loaded and nothing under the nozzle.",
++            "action:prompt_button Start|_JKS_CAL_MF_START|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_SCANNER": [
++            "action:prompt_end",
++            "action:prompt_begin Calibrate the probe itself",
++            "action:prompt_text Your probe learns how far away the bed is. Clear the bed, clean the nozzle tip, and have the nozzle at least 20 mm up. Do this again after a new bed, or when the probe has moved.",
++            "action:prompt_button 1. Paper test|_JKS_CAL_SCANNER_GO DO=paper|primary",
++            "action:prompt_button 2. Touch (automatic)|_JKS_CAL_SCANNER_GO DO=touch",
++            "action:prompt_footer_button Back|_JKS_CAL_MORE_MACHINE",
++            "action:prompt_show"
++        ],
++        "_JKS_SETTINGS_MENU": [
++            "action:prompt_end",
++            "action:prompt_begin Settings",
++            "action:prompt_text Press a setting to change it. Changes apply straight away and survive restarts. ",
++            "action:prompt_button Bed mesh: adaptive|_JKS_SETTING_NEXT KEY=mesh_mode",
++            "action:prompt_button Purge at print start: line|_JKS_SETTING_NEXT KEY=purge_mode",
++            "action:prompt_button Purge line (mm of filament): 30.0|_JKS_SETTING_NEXT KEY=purge_amount",
++            "action:prompt_button Purge line after a filament change (mm, 0 = normal): 60.0|_JKS_SETTING_NEXT KEY=purge_change_amount",
++            "action:prompt_button Flush amount (mm of filament): 100.0|_JKS_SETTING_NEXT KEY=flush_amount",
++            "action:prompt_button Bed soak (minutes): 0|_JKS_SETTING_NEXT KEY=bed_soak_min",
++            "action:prompt_button Smart soak (wait for steady bed power): off|_JKS_SETTING_NEXT KEY=smart_soak",
++            "action:prompt_button Nozzle heater off when paused for (min, 0 = never): 15|_JKS_SETTING_NEXT KEY=pause_cool_after_min",
++            "action:prompt_button Check material and nozzle before printing: on|_JKS_SETTING_NEXT KEY=material_check",
++            "action:prompt_button Stop CF / GF on soft nozzles: on|_JKS_SETTING_NEXT KEY=abrasive_check",
++            "action:prompt_button Flow guard (limit speed to max flow): off|_JKS_SETTING_NEXT KEY=flow_guard",
++            "action:prompt_button Slow bed cooldown (ABS, ASA...): auto|_JKS_SETTING_NEXT KEY=slow_cooldown",
++            "action:prompt_button Motors off after a print: on|_JKS_SETTING_NEXT KEY=end_motors_off",
++            "action:prompt_button Switch off after every print: off|_JKS_SETTING_NEXT KEY=power_off_after_print",
++            "action:prompt_button Popups: auto|_JKS_SETTING_NEXT KEY=ui_mode",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_LEVEL_MENU": [
++            "action:prompt_end",
++            "action:prompt_begin 4. Level the bed",
++            "action:prompt_text Get the bed (or gantry) square first, then map what is left with a full mesh.",
++            "action:prompt_button Full bed mesh|_JKS_CAL_DO ACTION=mesh|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_HW": [
++            "action:prompt_end",
++            "action:prompt_begin 1. Hardware check",
++            "action:prompt_text Before tuning anything, make sure the switches, probe and motors work. Each check watches for 20 seconds and ticks off every switch you press by hand.",
++            "action:prompt_button New printer? Guided first check|JKS_FIRST_CHECK",
++            "action:prompt_button Check endstops|_JKS_HW_WATCH_START MODE=endstops",
++            "action:prompt_button Check probe|_JKS_HW_WATCH_START MODE=probe",
++            "action:prompt_button Probe accuracy (10 taps)|_JKS_PROBE_ACC",
++            "action:prompt_button Buzz each motor|_JKS_CAL_BUZZ_MENU",
++            "action:prompt_button Check bed mesh settings|_JKS_MESH_CHECK",
++            "action:prompt_button All good|_JKS_CAL_DO ACTION=hw_ok|primary",
++            "action:prompt_footer_button Back|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_MENU_GROUP GROUP=filament": [
++            "action:prompt_end",
++            "action:prompt_begin Filament and nozzle",
++            "action:prompt_button Set loaded material|_JKS_SET_MATERIAL",
++            "action:prompt_button I changed filament by hand (purge more next print)|_JKS_FILAMENT_CHANGED VALUE=1 ASKED=1",
++            "action:prompt_button Dry filament|JKS_DRY BACK=JKS",
++            "action:prompt_button Set nozzle (size, material, style)|_JKS_SET_NOZZLE",
++            "action:prompt_button Change nozzle (hot swap)|_JKS_NOZZLE_SWAP",
++            "action:prompt_button Cold pull (clean nozzle)|JKS_COLD_PULL",
++            "action:prompt_button Nozzle wear|_JKS_NOZZLE_WEAR",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "_JKS_MENU_GROUP GROUP=bed": [
++            "action:prompt_end",
++            "action:prompt_begin Bed and toolhead",
++            "action:prompt_button Build plate (Z offset per plate)|_JKS_PLATE",
++            "action:prompt_button Park toolhead|_JKS_PARK_MENU",
++            "action:prompt_button Exercise axes (break-in)|_JKS_EXERCISE_AXES",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "_JKS_MENU_GROUP GROUP=files": [
++            "action:prompt_end",
++            "action:prompt_begin Files",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "_JKS_MENU_GROUP GROUP=setup": [
++            "action:prompt_end",
++            "action:prompt_begin Settings and setup",
++            "action:prompt_button Settings|_JKS_SETTINGS_MENU",
++            "action:prompt_button Slicer G-code|_JKS_SLICER_ASK FORCE=1|secondary",
++            "action:prompt_button Run the setup again|JKS_SETUP",
++            "action:prompt_button Engine features|_JKS_ENGINE_MENU|info",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "_JKS_MENU_GROUP GROUP=help": [
++            "action:prompt_end",
++            "action:prompt_begin Help and support",
++            "action:prompt_button Help - list the commands|_JKS_MENU_HELP",
++            "action:prompt_button What hardware did JKS find?|_JKS_MENU_STATUS",
++            "action:prompt_button Diagnostics for a support question|_JKS_EXPORT_DIAGNOSTICS",
++            "action:prompt_button Report a bug (ready-filled link)|JKS_BUG_REPORT",
++            "action:prompt_footer_button Back|JKS",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_RESULT": [
++            "action:prompt_end",
++            "action:prompt_begin Pick the sharpest arrow (PETG)",
++            "action:prompt_text Each arrow has its value printed in front of it, read from the right side. Pick the arrow with the sharpest tip: no blob on the point, no gap or thin spot just after it. Then JKS offers a fine pass around it.",
++            "action:prompt_button PA 0 (arrow 1)|_JKS_CAL_PICK KEY=pa VALUE=0 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.01 (arrow 2)|_JKS_CAL_PICK KEY=pa VALUE=0.01 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.02 (arrow 3)|_JKS_CAL_PICK KEY=pa VALUE=0.02 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.03 (arrow 4)|_JKS_CAL_PICK KEY=pa VALUE=0.03 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.04 (arrow 5)|_JKS_CAL_PICK KEY=pa VALUE=0.04 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.05 (arrow 6)|_JKS_CAL_PICK KEY=pa VALUE=0.05 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.06 (arrow 7)|_JKS_CAL_PICK KEY=pa VALUE=0.06 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.07 (arrow 8)|_JKS_CAL_PICK KEY=pa VALUE=0.07 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.08 (arrow 9)|_JKS_CAL_PICK KEY=pa VALUE=0.08 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.09 (arrow 10)|_JKS_CAL_PICK KEY=pa VALUE=0.09 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_button PA 0.1 (arrow 11)|_JKS_CAL_PICK KEY=pa VALUE=0.1 MATERIAL=PETG FINE=pa STEP=0.01",
++            "action:prompt_footer_button None of them - forget this test|_JKS_CAL_FORGET",
++            "action:prompt_show"
++        ]
++    }
++}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..0117905
+index 0000000..8fc3894
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,618 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -4672,6 +6349,13 @@ index 0000000..0117905
 +}
 +macros.forEach((m) => (objects[`gcode_macro ${m}`] = {}))
 +objects['gcode_macro _JKS_HW'] = { engine_features: ['slice_stl'] }
++
++// JKS's own test list and popups, as JKS Macro makes them (tools/demo_jks.json)
++const demo = JSON.parse(fs.readFileSync(new URL('./demo_jks.json', import.meta.url), 'utf8'))
++if (!process.env.OLD_JKS) objects['gcode_macro _JKS_CAL_TESTS'] = demo.tests
++objects['gcode_macro _JKS_SWAPS'] = demo.swaps
++if (process.env.SWAP)
++    objects.save_variables.variables.jks_swap = { what: 'bed', todo: ['eddy', 'soak', 'first_layer', 'pa'] }
 +
 +// STLs, and a folder with files the slicer made: node tools/fake_moonraker.mjs dist 7180 folder
 +for (const name of process.env.NAME
@@ -4867,8 +6551,68 @@ index 0000000..0117905
 +            if (Number(picked[2]) >= 0) sliceIt(Number(picked[2]))
 +        }
 +        if (script === 'JKS_SLICE_STOP') slicer?.kill()
++        testList(script)
 +        return 'ok'
 +    },
++}
++
++const popup = (lines) => {
++    for (const text of lines)
++        for (const ws of clients)
++            ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'notify_gcode_response', params: [`// ${text}`] }))
++}
++const save = (values) => {
++    objects.save_variables = { variables: { ...objects.save_variables.variables, ...values } }
++    tell({ save_variables: objects.save_variables })
++}
++/** Just enough of the test list to click through it. A test "runs" for 4 seconds. */
++const testList = (script) => {
++    const { tests, order, here } = demo.tests
++    const vars = objects.save_variables.variables
++    const list = vars.jks_cal_list ?? {}
++    const menu = () => {
++        const run = objects.save_variables.variables.jks_cal_list
++        popup([
++            'action:prompt_end',
++            `action:prompt_begin Test ${run.total - run.todo.length + 1} of ${run.total}: ${tests[run.todo[0]][0]}`,
++            'action:prompt_text Take the last print off the bed.',
++            'action:prompt_button Start|_JKS_CAL_LIST_NEXT OK=1|primary',
++            'action:prompt_button Skip this one|_JKS_CAL_LIST_SKIP',
++            'action:prompt_button Stop the list|_JKS_CAL_LIST_STOP|error',
++            'action:prompt_footer_button Later|_JKS_PROMPT_CLOSE',
++            'action:prompt_show',
++        ])
++    }
++    const [name] = script.split(' ')
++    if (demo.popups[script]) popup(demo.popups[script])
++    else if (name === '_JKS_PROMPT_CLOSE') popup(['action:prompt_end'])
++    else if (name === '_JKS_CAL_LIST') {
++        const keys = / KEYS=(\S+)/.exec(script)?.[1].split(',')
++        const todo = order.filter((key) => here.includes(key) && (keys ? keys.includes(key) : tests[key][2]))
++        save({ jks_cal_list: { todo, total: todo.length, now: '' } })
++        menu()
++    } else if (name === '_JKS_CAL_LIST_MENU') menu()
++    else if (name === '_JKS_CAL_LIST_STOP') {
++        save({ jks_cal_list: {} })
++        popup(['action:prompt_end'])
++    } else if (name === '_JKS_CAL_LIST_SKIP') {
++        save({ jks_cal_list: list.todo.length > 1 ? { ...list, todo: list.todo.slice(1), now: '' } : {} })
++        if (list.todo.length > 1) menu()
++    } else if (name === '_JKS_CAL_LIST_NEXT') {
++        popup(['action:prompt_end'])
++        const now_ = list.todo[0]
++        save({ jks_cal_list: { ...list, now: now_ } })
++        tell({ idle_timeout: (objects.idle_timeout = { state: 'Printing', printing_time: 1 }) })
++        setTimeout(() => {
++            tell({ idle_timeout: (objects.idle_timeout = { state: 'Ready', printing_time: 0 }) })
++            const todo = list.todo.slice(1)
++            save({
++                jks_cal_done: [...new Set([...vars.jks_cal_done, now_])],
++                jks_cal_list: todo.length ? { ...list, todo, now: '' } : {},
++            })
++            if (todo.length) menu()
++        }, 4000)
++    }
 +}
 +
 +// The real little slicer does the work: JKS_SLICER=path/to/jks_slicer.py, and PYTHON=python

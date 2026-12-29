@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.6.18 and JKS Engine 0.6.13, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.7.0 and JKS Engine 0.6.13, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 **Beta, hardly or never run on a real printer.** Unless it says otherwise, these have only been tested on a PC. Try them on something small, and stay with the printer:
 
@@ -13,6 +13,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 | A sliced file in another filament | `JKS_CHANGE_FILE` |
 | A brim on a sliced file (one real print so far) | `JKS_ADD_BRIM` |
 | First check of a new printer | `JKS_FIRST_CHECK` |
+| Several tests in a row, and calibrating the probe itself (0.7.0) | Calibrate menu, `_JKS_CAL_LIST` |
 | Happy Hare gate, swap, tip and color tests | `JKS_GATE_TEST`, `JKS_SWAP_TEST`, `_JKS_CAL_COLORS` |
 | Copies (one real print, stopped partway), other sizes and 3MF files in the slicer | `JKS_SLICE COPIES= SCALE=` |
 | The printer.cfg maker | `tools/jks_make_cfg.py` |
@@ -44,7 +45,8 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Happy Hare**: JKS works alongside it. An ERCF error gets the same pause popup, with MMU status and recover buttons, and the print stops before heating if a gate holds a different material from what the slicer expects.
 - **Filament**: load, unload with tip shaping, M600 colour change, and a guided cold pull.
 - **Nozzles**: size, material (brass, plated copper, stainless, hardened steel, tungsten carbide, ruby, diamond) and style (standard, CHT, high flow, Volcano). Add your own with `_JKS_ADD_NOZZLE`. A CHT or Volcano purges faster.
-- **Calibration wizards** (`JKS_CALIBRATE`): hardware check (live endstop and probe check, probe accuracy), PID (the nozzle with the part fan on, as when printing), extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper (with an accelerometer, or a printed ringing box you measure with calipers), max speed and acceleration (does the head land back on its mark), skew, then per material: dry the filament first (on the heated bed under a box, with a temperature and time for each material, or tick it dry after a filament dryer), temperature tower, max flow, pressure advance lines, flow squares, retraction towers and bridging (5 bridges at different flows, then speeds, about 1.5 g). **16. More material tests:** first layer (5 patches you babystep live), retraction speed, overhangs and fan, minimum layer time, a pressure advance tower, PA smooth time, adaptive pressure advance (speed x acceleration, as Orca's table), small area flow, scarf seam, overhang speeds, size and elephant foot, hole sizes, size and X-Y compensation from 3 tubes, fit tolerance, ironing flow and filament diameter. **17. More printer checks:** a Z offset strip with a ruler, corner speed (square corner velocity), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX), motor currents and the Happy Hare calibrations in order. After a coarse pick, the PA, flow, retraction, Z strip and the new tests offer a fine pass around it. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. Every print test is also a G-code file you can print like any other (see Calibration notes), and a test ends with its time and filament like a print. With Happy Hare a test loads the gate at the start and unloads it at the end. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
+- **Test all or test selected** (**Calibrate → Pick tests**): tick the tests you want and JKS works through them, over restarts too. It stops only when it needs you: to clear the bed, measure something or pick a result.
+- **Calibration wizards** (`JKS_CALIBRATE`): hardware check (live endstop and probe check, probe accuracy), PID (the nozzle with the part fan on, as when printing), extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper (with an accelerometer, or a printed ringing box you measure with calipers), max speed and acceleration (does the head land back on its mark), skew, then per material: dry the filament first (on the heated bed under a box, with a temperature and time for each material, or tick it dry after a filament dryer), temperature tower, max flow, pressure advance lines, flow squares, retraction towers and bridging (5 bridges at different flows, then speeds, about 1.5 g). **16. More material tests:** first layer (5 patches you babystep live), retraction speed, overhangs and fan, minimum layer time, a pressure advance tower, PA smooth time, adaptive pressure advance (speed x acceleration, as Orca's table), small area flow, scarf seam, overhang speeds, size and elephant foot, hole sizes, size and X-Y compensation from 3 tubes, fit tolerance, ironing flow and filament diameter. **17. More printer checks:** calibrating the probe itself (Cartographer, Beacon, Eddy), the probe's X and Y offset, a Z offset strip with a ruler, corner speed (square corner velocity), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX), motor currents and the Happy Hare calibrations in order. After a coarse pick, the PA, flow, retraction, Z strip and the new tests offer a fine pass around it. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. Every print test is also a G-code file you can print like any other (see Calibration notes), and a test ends with its time and filament like a print. With Happy Hare a test loads the gate at the start and unloads it at the end. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
 - **Diagnostics**: `_JKS_EXPORT_DIAGNOSTICS` prints everything JKS found and how it is set up, ready to paste into a support question. With JKS Engine it also saves a file you can download.
 - **Extras**: the air filter runs during and after ABS/ASA prints, status LEDs and beeper work if fitted, and the printer can power off once it has cooled.
 - **Settings popup**: the common settings can be flipped from the menu (Settings), no config editing. Saved across restarts.
@@ -154,7 +156,7 @@ python3 tools/jks_fluidd.py --color 00aaff --accent ffb000 --background 101418
 | JKS Engine | 0.3 MB | about 30 MB |
 | Slicing a cube / a Benchy | the G-code: 0.2 / 3 MB | about 15 / 50 MB more, only while it slices |
 
-Klipper and Moonraker have to run already. Engine needs Python 3.7 or newer and no extra packages. Any Pi 3 or newer should be fine. The memory was measured on a PC, and a pad or a Pi Zero 2 (512 MB) should have room, but nobody has timed slicing on one yet. The macros work without Engine.
+Klipper and Moonraker have to run already. Engine needs Python 3.7 or newer and no extra packages. Any Pi 3 or newer should be fine. The memory was measured on a PC. On a Sonic Pad (2 GB) two small brackets took about 20 seconds each, going by the file times. A Pi Zero 2 (512 MB) should have room, but nobody has timed slicing on one yet, and nobody has timed a bigger part. The macros work without Engine.
 
 ## Print a small STL or 3MF without a slicer
 
@@ -217,7 +219,7 @@ JKS Orca Sync is an OrcaSlicer plugin that puts your calibration results into yo
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.6.18-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.7.0-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -302,6 +304,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `_JKS_NOZZLE_WEAR` | Filament and hours on each nozzle. `RESET=1` when you fit a new one |
 | `_JKS_ADD_NOZZLE` | Your own nozzle: `NAME=bimetal_copper KIND=material SAFE=1` or `NAME=cht_volcano KIND=style FLOW=2.6` |
 | `JKS_CALIBRATE` | Calibration wizards (also in the `JKS` menu) |
+| `_JKS_CAL_LIST` | Run several tests one after the other, `KEYS=pid,level,pa` or `ALL=1`. `_JKS_CAL_SELECT` ticks them in a popup |
 | `JKS_FIRST_CHECK` | A new printer or new wiring: checks every part one at a time before the first home. It remembers what was good (`NEW=1` starts over) |
 | `JKS_CHANGE_FILE` | Makes a copy of a sliced file for another filament (`FILE=part.gcode MATERIAL=ABS`, `TOOL=2` with a filament changer) |
 | `JKS_ADD_BRIM` | Makes a copy of a sliced file with a brim around the parts (`FILE=part.gcode WIDTH=8`) |

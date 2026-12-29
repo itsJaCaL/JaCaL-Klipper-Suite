@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_jks as K                                   # noqa: E402
 
 START = ('JKS', 'JKS_CALIBRATE', 'JKS_DRY', 'JKS_FIND_SIZE', 'JKS_SPEED_TEST', 'JKS_LOAD', 'JKS_UNLOAD', 'JKS_SLICE', 'JKS_CHANGE_FILE', 'JKS_ADD_BRIM', 'JKS_SETUP',
-         'JKS_HELP', 'JKS_COLD_PULL', '_JKS_CAL_MORE_MACHINE', 'JKS_SPEED', 'JKS_PICK', 'JKS_PAUSE', 'JKS_RESUME', '_JKS_STATUS')
+         'JKS_HELP', 'JKS_COLD_PULL', '_JKS_CAL_MORE_MACHINE', 'JKS_SPEED', 'JKS_PICK', 'JKS_PAUSE', 'JKS_RESUME', '_JKS_STATUS', '_JKS_CAL_SELECT', '_JKS_CAL_LIST ALL=1', '_JKS_CAL_LIST_MENU', '_JKS_CAL_SCANNER', '_JKS_CAL_PROBE_XY', '_JKS_CAL_LIST_BACK')
 MOVES = re.compile(r'(G28|PROBE|BED_MESH_CALIBRATE|SHAPER_CALIBRATE|CARTOGRAPHER_\w+|PID_CALIBRATE|QUAD_GANTRY_LEVEL|Z_TILT_ADJUST|STEPPER_BUZZ)\b')
 MINE = ('test', 'vals', 'geo', 'temp', 'material', 'x0', 'y0', 'h', 'w', 'steps')      # what a running test draws from
 # Answers, not faults: JKS says what is missing or in the way
@@ -56,7 +56,7 @@ def printer(r):
         p.pop('pause_resume')
     if some(0.85):
         s['save_variables'] = {}
-    probe = r.choice([None, 'bltouch', 'probe', 'cartographer', 'beacon', 'scanner', 'probe_eddy_current btt'])
+    probe = r.choice([None, 'bltouch', 'probe', 'cartographer', 'beacon', 'scanner', 'probe_eddy_current btt'])   # in the settings, like Klipper, names are lower case
     if probe:
         s[probe] = r.choice([{}, {'x_offset': -20.0, 'y_offset': 30.0, 'z_offset': 1.2}])
         p['probe'] = {'last_z_result': 0.0, 'last_query': False}
@@ -65,6 +65,14 @@ def printer(r):
             s['cartographer touch_model default'] = {}
         p['cartographer'] = {'scan': {'last_z_result': r.choice([None, 0.1])}, 'touch': {'last_z_result': r.choice([None, 0.1])},
                              'mcu': {'last_sample': r.choice([{}, {'temperature': 30.0}])}}
+    if probe and probe.startswith('probe_eddy'):
+        p['probe_eddy_current BTT'] = {}
+        if some(0.5):
+            s['temperature_probe btt'] = {}
+        if some(0.5):
+            s['force_move'] = {'enable_force_move': True}
+    p['manual_probe'] = {'is_active': False}
+    p['configfile'].update({'save_config_pending': False, 'save_config_pending_items': {}})
     if some(0.7) and not delta:
         s['bed_mesh'] = {'mesh_min': (20.0, 20.0), 'mesh_max': (size[0] - 20.0, size[1] - 20.0), 'probe_count': (5, 5)}
     else:
