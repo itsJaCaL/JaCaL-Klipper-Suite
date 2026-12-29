@@ -1693,7 +1693,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.0-macro', 'version in the link')
+    sim.require('jks_version=0.7.1-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -1993,6 +1993,16 @@ def scenario_scanner(macros, delayed):
         p, sim = fresh(extra, kind)
         if p['gcode_macro _JKS_HW']['probe'] != probe:
             err('[scanner] %s is seen as %s' % (kind, p['gcode_macro _JKS_HW']['probe']))
+        # the eddy warm-up typed on its own homes, heats and moves nothing on another probe
+        if kind != 'eddy':
+            for before in ('', '_JKS_CAL_SCANNER'):
+                if before:
+                    sim.step(before)
+                sim.out.clear(); sim.log.clear()
+                sim.step('_JKS_CAL_WARM')
+                if any(sim.saw(q) for q in ('G28', 'G1 ', 'SET_HEATER', 'TEMPERATURE_')):
+                    err('[scanner] %s: _JKS_CAL_WARM moves or heats' % kind)
+                sim.require('only for an eddy probe', '%s: says why' % kind)
         # after a new bed the step is on the list, and opens the wizard itself
         sim.step('_JKS_SWAP WHAT=bed')
         sim.step('_JKS_SWAP_GO WHAT=bed')

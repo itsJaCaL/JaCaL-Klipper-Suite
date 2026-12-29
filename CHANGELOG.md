@@ -2,6 +2,12 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.1 (Macro)
+
+- **Fixed:** `_JKS_CAL_WARM`, typed in the console, homed the printer and heated the nozzle on printers without an eddy probe. It is only for Klipper's own eddy probes, and now says so and does nothing on any other printer. No button led to it there.
+
+After updating, restart Klipper. JKS Engine and JKS Deck did not change.
+
 ## 0.7.0 (Macro) and JKS Deck, 2026-12-29
 
 Not run on a real printer yet: everything here has only been tested on the PC, in the real Klipper software and with a demo printer in the browser. Stay with the printer the first time.
