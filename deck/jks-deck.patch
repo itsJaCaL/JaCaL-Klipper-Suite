@@ -3888,10 +3888,10 @@ index fef98b0..30f9953 100644
          const style = document.getElementById('theme-css')
 diff --git a/src/assets/styles/looks/base.css b/src/assets/styles/looks/base.css
 new file mode 100644
-index 0000000..ce6f172
+index 0000000..9c0f8e3
 --- /dev/null
 +++ b/src/assets/styles/looks/base.css
-@@ -0,0 +1,697 @@
+@@ -0,0 +1,816 @@
 +/* What every look has in common: where things are, not how they look.
 +   The emergency stop sits at the top right on every page, and popups open under the top bar so they never cover it. */
 +.jks-look {
@@ -4069,20 +4069,19 @@ index 0000000..ce6f172
 +    display: block;
 +    width: 100%;
 +}
-+/* the picture fills its box, whatever height the layout leaves for it */
++/* The box has the shape of the picture (DeckCamera measures it), so nothing is cut off and there are no empty bars.
++   --cam-high is the most height a layout has for it: then the box gets less wide, never less high alone. */
 +.jks-look .deck-box--camera {
-+    display: flex;
-+    flex-direction: column;
-+}
-+.jks-look .deck-box--camera > div {
-+    flex: 1 1 auto;
-+    min-height: 0;
++    flex: none;
++    align-self: center;
++    justify-self: center;
++    width: 100%;
++    max-width: calc(var(--cam-high, 72dvh) * var(--cam-ratio, 99));
 +}
 +.jks-look .deck-camera {
 +    position: relative;
 +    overflow: hidden;
 +    aspect-ratio: var(--cam-ratio);
-+    max-height: calc(100dvh - 155px);
 +    container-type: size;
 +}
 +.jks-look .deck-camera .webcamBackground {
@@ -4096,7 +4095,7 @@ index 0000000..ce6f172
 +}
 +.jks-look .deck-camera :is(img, video, iframe) {
 +    height: 100%;
-+    object-fit: cover;
++    object-fit: contain;
 +}
 +.jks-look .deck-camera--turned :is(img, video, iframe) {
 +    position: absolute;
@@ -4123,15 +4122,79 @@ index 0000000..ce6f172
 +    font-size: 13px;
 +    line-height: 1;
 +}
-+.jks-look .deck-move__side span {
-+    display: block;
++.jks-look .deck-move__side p > span {
++    display: inline-block;
++    margin-right: 10px;
 +    font-variant-numeric: tabular-nums;
 +}
 +.jks-look .deck-move__steps {
 +    display: flex;
++    flex-wrap: wrap;
 +    align-items: center;
 +    gap: 4px;
 +    margin: 4px 0;
++}
++.jks-look .deck-move__extra {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 5px;
++}
++.jks-look .deck-move__extra button {
++    flex: 1 1 auto;
++}
++.jks-look .deck-move__extra .deck-choose {
++    flex: none;
++}
++.jks-look .deck-macros {
++    display: grid;
++    grid-template-columns: repeat(auto-fill, minmax(7em, 1fr));
++    gap: 6px;
++    margin-top: 6px;
++}
++.jks-moves .deck-box .is-busy {
++    animation: deck-turn 1.2s linear infinite;
++}
++.jks-look .deck-spool {
++    display: flex;
++    justify-content: space-between;
++    gap: 10px;
++    margin-top: 4px;
++}
++.jks-look .deck-spool b {
++    white-space: nowrap;
++}
++/* the newest print files: as many as fit, the rest scrolls */
++.jks-look .deck-box .deck-files {
++    display: grid;
++    grid-template-columns: minmax(0, 1fr);
++    align-content: start;
++    gap: 5px;
++    overflow: hidden auto;
++    max-height: 190px;
++    margin: 9px 0 0;
++    padding: 0;
++    list-style: none;
++    scrollbar-width: thin;
++}
++.jks-look .deck-box .deck-files button {
++    justify-content: space-between;
++    width: 100%;
++    text-align: left;
++}
++.jks-look .deck-files span {
++    overflow: hidden;
++    min-width: 0;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++}
++.jks-look .deck-box .deck-files__all {
++    width: 100%;
++    margin-top: 5px;
++}
++@keyframes deck-turn {
++    to {
++        transform: rotate(360deg);
++    }
 +}
 +.jks-look .deck-log {
 +    overflow-y: auto;
@@ -4294,6 +4357,64 @@ index 0000000..ce6f172
 +}
 +.jks-look .deck-part button {
 +    min-height: 44px;
++}
++/* pick the buttons of a box */
++.jks-look .deck-pick {
++    color: var(--t-on-page);
++}
++.jks-look .deck-pick h2 {
++    padding-right: 48px;
++    font-family: var(--t-title-font);
++    font-size: calc(19px * var(--t-title-size));
++    line-height: 1.15;
++}
++.jks-look .deck-pick p {
++    margin: 0;
++}
++.jks-look .deck-pick ul {
++    overflow-y: auto;
++    max-height: 46dvh;
++    margin: 0;
++    padding: 0;
++    list-style: none;
++}
++.jks-look .deck-pick label {
++    display: grid;
++    grid-template-columns: auto 1fr;
++    align-items: center;
++    gap: 0 12px;
++    min-height: 46px;
++    padding: 4px;
++    cursor: pointer;
++}
++.jks-look .deck-pick label:hover {
++    background: var(--t-panel);
++    color: var(--t-text);
++}
++.jks-look .deck-pick label input {
++    grid-row: 1 / 3;
++    width: 22px;
++    height: 22px;
++    accent-color: var(--t-main);
++}
++.jks-look .deck-pick small {
++    font-size: 13px;
++    overflow-wrap: anywhere;
++}
++.jks-look .deck-pick [type='search'] {
++    min-height: 44px;
++    padding: 0 10px;
++    border: 2px solid var(--t-line);
++    border-radius: var(--t-corner-small);
++    background: var(--t-field);
++    color: var(--t-on-field);
++    font-size: 16px;
++}
++.jks-look .deck-pick .deck-main {
++    border-radius: var(--t-corner-small);
++    background: var(--t-main);
++    color: var(--t-on-main);
++    font-weight: 600;
 +}
 +.jks-look .deck-map h3 {
 +    font-size: 16px;
@@ -4493,11 +4614,9 @@ index 0000000..ce6f172
 +    .deck-board .deck-box--filament,
 +    .deck-board .deck-box--camera,
 +    .deck-board .deck-box--move,
++    .deck-board .deck-box--macros,
 +    .deck-board .deck-box--console {
 +        grid-column: span 2;
-+    }
-+    .deck-board .deck-box--camera {
-+        max-height: none;
 +    }
 +    .jks-look .deck-board .deck-box button {
 +        min-height: 44px;
@@ -4591,10 +4710,10 @@ index 0000000..ce6f172
 +}
 diff --git a/src/assets/styles/looks/boxes.css b/src/assets/styles/looks/boxes.css
 new file mode 100644
-index 0000000..14b100d
+index 0000000..5d24693
 --- /dev/null
 +++ b/src/assets/styles/looks/boxes.css
-@@ -0,0 +1,746 @@
+@@ -0,0 +1,782 @@
 +/* The boxes, drawn by the choices of a theme file (src/jks/themeFile.ts). Colors, fonts and sizes are the --t- values
 +   that themeVars makes, a choice is a class: t-<choice>-<value>. There are no rules for one theme by its name. */
 +.jks-look {
@@ -4667,7 +4786,7 @@ index 0000000..14b100d
 +    border-radius: var(--t-corner);
 +    background: var(--t-panel);
 +    color: var(--t-text);
-+    font-size: calc(15px * var(--t-size));
++    font-size: calc(var(--deck-text, 15px) * var(--t-size));
 +    line-height: 1.3;
 +}
 +.t-tall-font .deck-box {
@@ -4701,13 +4820,13 @@ index 0000000..14b100d
 +
 +.jks-look .deck-box__title {
 +    color: var(--t-title);
-+    font-size: calc(18px * var(--t-title-size));
++    font-size: calc(var(--deck-text, 15px) * 1.2 * var(--t-title-size));
 +    font-weight: 700;
 +    line-height: 1.15;
 +}
 +.t-titles-light .deck-box__title {
 +    padding-left: 10px;
-+    font-size: calc(16px * var(--t-title-size));
++    font-size: calc(var(--deck-text, 15px) * 1.07 * var(--t-title-size));
 +    font-weight: 600;
 +}
 +.t-titles-light .deck-box::before {
@@ -4741,22 +4860,22 @@ index 0000000..14b100d
 +    border: 2px solid var(--t-on-caption);
 +    background: var(--t-caption);
 +    color: var(--t-on-caption);
-+    font-size: calc(16px * var(--t-title-size));
++    font-size: calc(var(--deck-text, 15px) * 1.07 * var(--t-title-size));
 +    line-height: 1.05;
 +    transform: rotate(-2deg);
 +}
 +.jks-look .deck-value {
-+    font-size: 40px;
++    font-size: calc(var(--deck-text, 15px) * 2.67);
 +    font-weight: 600;
 +    line-height: 1.03;
 +    font-variant-numeric: tabular-nums;
 +}
 +.jks-look .deck-value small {
-+    font-size: 20px;
++    font-size: 0.5em;
 +}
 +.jks-look .deck-big {
 +    margin: 4px 0;
-+    font-size: calc(19px * var(--t-size));
++    font-size: calc(var(--deck-text, 15px) * 1.27 * var(--t-size));
 +    font-weight: 600;
 +    line-height: 1.12;
 +    overflow-wrap: anywhere;
@@ -4784,7 +4903,7 @@ index 0000000..14b100d
 +    border-radius: var(--t-corner-small);
 +    background: var(--t-button);
 +    color: var(--t-on-button);
-+    font-size: calc(15px * var(--t-size));
++    font-size: calc(var(--deck-text, 15px) * var(--t-size));
 +    font-weight: 600;
 +}
 +.jks-look .deck-box button .v-icon {
@@ -4798,7 +4917,7 @@ index 0000000..14b100d
 +    color: var(--t-on-main);
 +}
 +.t-numbers-title .deck-box button.deck-main {
-+    font-size: calc(15px * var(--t-title-size));
++    font-size: calc(var(--deck-text, 15px) * var(--t-title-size));
 +}
 +.jks-look :is(.deck-box, .deck-layer, .look-headline, .deck-part__in) button:disabled {
 +    background: var(--t-off);
@@ -4976,19 +5095,20 @@ index 0000000..14b100d
 +
 +/* move */
 +.jks-look .deck-box--move {
++    container: deck-move / inline-size;
 +    display: grid;
 +    grid-template-columns: auto minmax(0, 1fr);
-+    grid-template-rows: auto 1fr;
++    grid-template-rows: auto auto 1fr auto;
 +    gap: 2px 14px;
 +}
 +.jks-look .deck-box--move .deck-box__title {
 +    grid-area: 1 / 2;
 +}
 +.jks-look .deck-move__pad {
-+    grid-area: 1 / 1 / 3;
++    grid-area: 1 / 1 / 4;
 +    align-self: start;
-+    grid-template-columns: repeat(3, 44px);
-+    grid-auto-rows: 44px;
++    grid-template-columns: repeat(3, var(--deck-key, 44px));
++    grid-auto-rows: var(--deck-key, 44px);
 +}
 +.jks-look .deck-move__side {
 +    grid-area: 2 / 2;
@@ -5015,6 +5135,41 @@ index 0000000..14b100d
 +    background: var(--t-main);
 +    color: var(--t-on-main);
 +}
++/* the buttons you pick yourself: in the main color as long as a levelling still has to be done */
++.jks-look .deck-move__extra {
++    grid-area: 4 / 1 / 5 / 3;
++    margin-top: 4px;
++}
++/* enough room: beside the arrows instead of under them */
++@container deck-move (min-width: 24em) {
++    .jks-look:not(.t-pad-cross) .deck-move__extra {
++        grid-area: 3 / 2;
++        align-content: start;
++    }
++}
++.jks-look .deck-box :is(.deck-move__extra, .deck-macros) button {
++    min-width: 0;
++    padding: 2px 7px;
++    line-height: 1.1;
++}
++.jks-look .deck-box :is(.deck-move__extra, .deck-macros) .is-todo:not(:disabled) {
++    background: var(--t-main);
++    color: var(--t-on-main);
++}
++.jks-look .deck-box button.deck-choose {
++    border: 2px dashed currentcolor;
++    background: transparent;
++    color: var(--t-text);
++}
++.jks-look .deck-box .deck-files button .v-icon {
++    color: var(--t-main);
++}
++.jks-look .deck-box .deck-files__all {
++    background: transparent;
++    color: var(--t-text);
++    text-decoration: underline;
++}
++
 +/* the four ways as one cross, Z beside it */
 +.jks-look.t-pad-cross .deck-move__pad {
 +    grid-template-areas: '. back . zup' 'left home right .' '. front . zdown';
@@ -6048,10 +6203,10 @@ index 0000000..7ccc4b7
 +}
 diff --git a/src/assets/styles/looks/layouts.css b/src/assets/styles/looks/layouts.css
 new file mode 100644
-index 0000000..c270af6
+index 0000000..fbc3f3d
 --- /dev/null
 +++ b/src/assets/styles/looks/layouts.css
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,381 @@
 +/* Where the groups of boxes (src/jks/layouts.ts) stand on a wide screen. Smaller screens have one order for every
 +   theme, see base.css: with the middle free, so an opened folding phone keeps its fold clear. */
 +@media (min-width: 1100px) {
@@ -6078,24 +6233,58 @@ index 0000000..c270af6
 +    .t-shape-notched .deck-side {
 +        gap: 8px;
 +    }
-+    .jks-look .deck-box--camera {
-+        flex: 0 1 auto;
-+        min-height: 100px;
-+        max-height: 24dvh;
++    /* text and buttons grow with the screen */
++    .jks-look .deck-board {
++        --deck-text: clamp(15px, min(1.17vw, 1.74dvh), 21px);
++        --deck-key: clamp(40px, min(3.1vw, 4.6dvh), 60px);
++        --cam-high: 33dvh;
++    }
++    .jks-look .deck-board :is(.deck-step, .deck-buttons, .deck-macros, .deck-files, .deck-move__extra) button {
++        min-height: clamp(32px, min(2.6vw, 3.6dvh), 48px);
 +    }
 +
++    /* more boxes on top of each other: smaller letters, and fewer files before the list scrolls */
++    .jks-look :is(.deck-board--page, .deck-board--strip, .deck-board--tower) {
++        --deck-text: clamp(15px, min(1vw, 1.4dvh), 18px);
++        --deck-key: clamp(36px, min(2.4vw, 3.7dvh), 50px);
++        --cam-high: 25dvh;
++        margin-bottom: 0;
++    }
++    .jks-look :is(.deck-board--page, .deck-board--strip, .deck-board--tower) .deck-files {
++        max-height: max(74px, 11dvh);
++    }
++    /* Exactly as high as the screen: what grows is the list of files, the console and the drawing, not the gaps */
 +    .deck-board--board {
-+        grid-template-columns: minmax(230px, 300px) minmax(0, 1fr) minmax(300px, 370px);
-+        grid-template-rows: minmax(0, 1fr) auto;
-+        gap: 14px 90px;
++        grid-template-columns: minmax(270px, 23fr) minmax(0, 37fr) minmax(470px, 40fr);
++        grid-template-rows: minmax(200px, 1fr) auto auto;
++        gap: 14px 44px;
 +        min-height: var(--deck-free);
++        margin-bottom: 0;
 +    }
 +    .t-titles-caption .deck-board--board {
 +        row-gap: 26px;
 +        padding-top: 12px;
 +    }
++    .deck-board--board .deck-side {
++        z-index: 1;
++        justify-content: flex-start;
++    }
 +    .deck-board--board .deck-side--left {
-+        grid-area: 1 / 1;
++        grid-area: 1 / 1 / 3 / 2;
++    }
++    .jks-look .deck-board--board .deck-box--job {
++        display: flex;
++        flex: 1 1 auto;
++        flex-direction: column;
++    }
++    .jks-look .deck-board--board .deck-files {
++        flex: 1 1 74px;
++        height: 0;
++        min-height: 74px;
++        max-height: none;
++    }
++    .jks-look .deck-board--board .deck-files__all {
++        flex: none;
 +    }
 +    .deck-board--board > .deck-scene {
 +        grid-area: 1 / 2;
@@ -6103,23 +6292,51 @@ index 0000000..c270af6
 +        width: 100%;
 +        height: 100%;
 +        min-height: 0;
-+        max-height: calc(100dvh - 220px);
++        contain: size;
++    }
++    .deck-board--board .deck-side--under {
++        grid-area: 2 / 2;
 +    }
 +    .deck-board--board .deck-side--right {
-+        grid-area: 1 / 3;
++        display: grid;
++        grid-area: 1 / 3 / 3 / 4;
++        grid-template-columns: minmax(0, 1fr);
++        grid-template-rows: auto auto auto minmax(110px, 1fr);
 +    }
-+    /* it takes the room that is left, so the board fits on the screen */
-+    .jks-look .deck-board--board .deck-box--camera {
-+        flex: 1 1 100px;
++    .jks-look .deck-board--board .deck-box--console {
++        display: flex;
++        flex-direction: column;
++        min-height: 110px;
 +        contain: size;
 +    }
 +    .jks-look .deck-board--board .deck-log {
++        flex: 1;
 +        height: auto;
-+        min-height: 40px;
-+        max-height: 88px;
++        min-height: 0;
++    }
++    /* a picture that stands: beside the boxes instead of between them */
++    .deck-board--board.has-tall-camera .deck-side--right {
++        grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
++        grid-template-rows: auto auto minmax(110px, 1fr);
++    }
++    .deck-board--board.has-tall-camera .deck-box--filament {
++        grid-area: 1 / 1;
++    }
++    .deck-board--board.has-tall-camera .deck-box--move {
++        grid-area: 2 / 1;
++    }
++    .jks-look .deck-board--board.has-tall-camera .deck-box--camera {
++        --cam-wide: calc(min(47vh, 40vw * 0.55) * var(--cam-ratio));
++        grid-area: 1 / 2 / 3 / 3;
++        align-self: start;
++        width: min(var(--cam-wide), 15vw);
++        max-width: none;
++    }
++    .deck-board--board.has-tall-camera .deck-box--console {
++        grid-column: 1 / 3;
 +    }
 +    .deck-board--board .deck-side--below {
-+        grid-area: 2 / 1 / 3 / 4;
++        grid-area: 3 / 1 / 4 / 4;
 +    }
 +    .jks-look .deck-side--below .deck-box--jks {
 +        display: flex;
@@ -6172,9 +6389,8 @@ index 0000000..c270af6
 +    .deck-side--side .deck-box--filament {
 +        flex: 1;
 +    }
-+    .jks-look .deck-side--side .deck-box--camera {
-+        flex: 2 1 auto;
-+        max-height: 38dvh;
++    .jks-look .deck-board--page {
++        --cam-high: 24dvh;
 +    }
 +    .deck-side--job {
 +        grid-area: job;
@@ -6229,23 +6445,68 @@ index 0000000..c270af6
 +        grid-column: 1 / -1;
 +    }
 +    .jks-look .deck-side--middle .deck-box--camera {
-+        max-height: 33dvh;
-+        margin: 0 10px 10px 0;
++        margin-bottom: 10px;
 +    }
 +}
-+/* a lower screen */
-+@media (min-width: 1100px) and (max-height: 1000px) {
-+    .jks-look .deck-board--board .deck-side:not(.deck-side--below) .deck-box:not(.deck-box--camera) {
-+        padding-block: 8px;
++/* a wide screen: Move and the console beside each other */
++@media (min-width: 1100px) and (min-aspect-ratio: 4 / 3) {
++    .jks-look .deck-board--board {
++        --cam-high: 29dvh;
 +    }
-+    .jks-look .deck-board--board :is(.deck-step, .deck-buttons) button {
-+        min-height: 32px;
++    .deck-board--board:not(.has-tall-camera) .deck-side--right {
++        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
++        grid-template-rows: auto auto minmax(0, 1fr);
++    }
++    .deck-board--board:not(.has-tall-camera) .deck-side--right > :is(.deck-box--filament, .deck-box--camera) {
++        grid-column: 1 / 3;
++    }
++}
++/* a lower screen: nozzle and bed beside each other */
++@media (min-width: 1100px) and (max-height: 1000px) {
++    .jks-look .deck-board--board {
++        --cam-high: 23dvh;
++    }
++    .jks-look .deck-board--board .deck-box:not(.deck-box--camera) {
++        padding-block: 8px;
 +    }
 +    .jks-look.t-titles-caption .deck-board--board .deck-box:not(.deck-box--camera) {
 +        padding-top: 13px;
 +    }
 +    .t-titles-caption .deck-board--board .deck-side {
 +        gap: 20px;
++    }
++    .deck-board--board .deck-side--left {
++        display: grid;
++        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++        grid-template-rows: auto auto minmax(0, 1fr);
++    }
++    .deck-board--board .deck-side--left > :is(.deck-box--fan, .deck-box--job) {
++        grid-column: 1 / 3;
++    }
++    .deck-board--board .deck-side--left > .deck-box--fan {
++        grid-row: 2;
++    }
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) {
++        padding-inline: 9px;
++    }
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) .deck-step {
++        gap: 2px;
++    }
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) .deck-step button {
++        flex: none;
++        min-width: 32px;
++        padding: 0;
++    }
++    /* no room for the word "set". The field has a name of its own for a screen reader. */
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) .deck-step label {
++        min-width: 0;
++    }
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) .deck-step label span {
++        display: none;
++    }
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) .deck-step input {
++        width: 100%;
++        font-size: calc(15px * var(--t-size));
 +    }
 +}
 +/* nozzle and bed beside each other */
@@ -6874,6 +7135,36 @@ index 61c1e2b..a7dbc3b 100644
  }
  </script>
  
+diff --git a/src/components/TheUploadSnackbar.vue b/src/components/TheUploadSnackbar.vue
+index 53d2de3..9893950 100644
+--- a/src/components/TheUploadSnackbar.vue
++++ b/src/components/TheUploadSnackbar.vue
+@@ -52,12 +52,25 @@ export default class TheUploadSnackbar extends Mixins(BaseMixin) {
+         return Math.round(this.$store.state.files.upload.percent ?? 0)
+     }
+ 
++    beforeDestroy() {
++        window.removeEventListener('beforeunload', this.warnBeforeLeaving)
++    }
++
++    /** JKS Deck: a refresh in the middle of an upload throws the file away, so the browser asks first */
++    warnBeforeLeaving(event: BeforeUnloadEvent) {
++        event.preventDefault()
++        event.returnValue = ''
++    }
++
+     cancelUpload() {
+         this.$store.dispatch('files/cancelUpload')
+     }
+ 
+     @Watch('show')
+     showChanged(newVal: boolean) {
++        if (newVal) window.addEventListener('beforeunload', this.warnBeforeLeaving)
++        else window.removeEventListener('beforeunload', this.warnBeforeLeaving)
++
+         const body = document.getElementsByTagName('body')[0]
+ 
+         if (newVal) body.classList.add('fullscreenUpload--active')
 diff --git a/src/components/deck/DeckBedMap.vue b/src/components/deck/DeckBedMap.vue
 new file mode 100644
 index 0000000..4d97024
@@ -7085,14 +7376,14 @@ index 0000000..137f599
 +</script>
 diff --git a/src/components/deck/DeckCamera.vue b/src/components/deck/DeckCamera.vue
 new file mode 100644
-index 0000000..1211d94
+index 0000000..d09455f
 --- /dev/null
 +++ b/src/components/deck/DeckCamera.vue
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,101 @@
 +<template>
-+    <deck-box v-if="webcam" name="camera" title="Camera" :heading="false">
-+        <div :class="classes" :style="frame">
-+            <webcam-wrapper :webcam="webcam" page="dashboard" :show-fps="false" />
++    <deck-box v-if="webcam" name="camera" title="Camera" :heading="false" :style="shape">
++        <div ref="frame" :class="classes">
++            <webcam-wrapper :key="webcam.name" :webcam="webcam" page="dashboard" :show-fps="false" />
 +        </div>
 +        <button v-if="webcams.length > 1" type="button" class="deck-camera__next" @click="next">
 +            {{ webcam.name }}, next camera
@@ -7101,14 +7392,21 @@ index 0000000..1211d94
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins } from 'vue-property-decorator'
++import { Component, Mixins, Watch } from 'vue-property-decorator'
 +import BaseMixin from '@/components/mixins/base'
 +import DeckBox from '@/components/deck/DeckBox.vue'
 +import WebcamWrapper from '@/components/webcams/WebcamWrapper.vue'
++import { cameraRatio } from '@/jks/deck'
 +import { GuiWebcamStateWebcam } from '@/store/gui/webcams/types'
 +
 +@Component({ components: { DeckBox, WebcamWrapper } })
 +export default class DeckCamera extends Mixins(BaseMixin) {
++    /** Width by height of the picture that came in, before it is turned. Null until the first one. */
++    measured: number | null = null
++
++    /** These events don't bubble, so they are caught on the way down */
++    readonly EVENTS = ['load', 'loadedmetadata', 'resize']
++
 +    get webcams(): GuiWebcamStateWebcam[] {
 +        return this.$store.getters['gui/webcams/getWebcams']
 +    }
@@ -7119,26 +7417,61 @@ index 0000000..1211d94
 +        return this.webcams.find((webcam) => webcam.name === picked) ?? this.webcams[0] ?? null
 +    }
 +
-+    get turned(): boolean {
-+        return [90, 270].includes(this.webcam?.rotation ?? 0)
++    get isGrid(): boolean {
++        return this.webcam?.service === 'grid'
 +    }
 +
-+    /** The picture fills the box and loses its edges. Not for a grid, or with a crosshair: that would point beside the nozzle. */
++    /** The box takes the shape of the picture, so all of it shows: nothing cut off, no empty bars */
++    get ratio(): number {
++        return cameraRatio(this.measured, this.webcam?.aspect_ratio, this.webcam?.rotation)
++    }
++
 +    get classes(): string[] {
-+        if (this.webcam?.service === 'grid' || this.webcam?.extra_data?.nozzleCrosshair) return []
++        if (this.isGrid) return []
++        const turned = [90, 270].includes(this.webcam?.rotation ?? 0)
 +
-+        return this.turned ? ['deck-camera', 'deck-camera--turned'] : ['deck-camera']
++        return turned ? ['deck-camera', 'deck-camera--turned'] : ['deck-camera']
 +    }
 +
-+    get frame(): Record<string, string> {
-+        const { aspect_ratio, flip_horizontal, flip_vertical, rotation } = this.webcam ?? {}
-+        const ratio = /^\d+:\d+$/.test(aspect_ratio ?? '') ? aspect_ratio!.replace(':', ' / ') : '16 / 9'
++    get shape(): Record<string, string> {
++        if (this.isGrid) return {}
++        const { flip_horizontal, flip_vertical, rotation } = this.webcam ?? {}
 +
 +        return {
-+            // a camera on its side is very tall: it gets a square
-+            '--cam-ratio': this.turned ? '1 / 1' : ratio,
++            '--cam-ratio': String(this.ratio),
 +            '--cam-turn': `scale(${flip_horizontal ? -1 : 1}, ${flip_vertical ? -1 : 1}) rotate(${rotation ?? 0}deg)`,
 +        }
++    }
++
++    mounted() {
++        this.EVENTS.forEach((name) => this.$el.addEventListener?.(name, this.measure, true))
++    }
++
++    beforeDestroy() {
++        this.EVENTS.forEach((name) => this.$el.removeEventListener?.(name, this.measure, true))
++    }
++
++    measure(event: Event): void {
++        const picture = event.target
++        const [width, height] =
++            picture instanceof HTMLImageElement
++                ? [picture.naturalWidth, picture.naturalHeight]
++                : picture instanceof HTMLVideoElement
++                  ? [picture.videoWidth, picture.videoHeight]
++                  : [0, 0]
++        if (width > 0 && height > 0) this.measured = width / height
++    }
++
++    @Watch('webcam.name')
++    otherCamera(): void {
++        this.measured = null
++    }
++
++    /** The board makes another place for a picture that stands */
++    @Watch('ratio', { immediate: true })
++    @Watch('webcam.name')
++    tell(): void {
++        this.$emit('tall', !!this.webcam && !this.isGrid && this.ratio < 0.9)
 +    }
 +
 +    next(): void {
@@ -7297,16 +7630,25 @@ index 0000000..0eb730a
 +</script>
 diff --git a/src/components/deck/DeckFilament.vue b/src/components/deck/DeckFilament.vue
 new file mode 100644
-index 0000000..b2ecc13
+index 0000000..225e5c2
 --- /dev/null
 +++ b/src/components/deck/DeckFilament.vue
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,122 @@
 +<template>
 +    <deck-box name="filament" :title="gates.length ? `Filament, ${gates.length} gates` : 'Filament'">
 +        <p>
 +            <i class="deck-dot" :class="{ 'deck-dot--empty': !color }" :style="{ background: color ?? 'none' }" />
 +            {{ text }}
 +        </p>
++        <template v-if="spool">
++            <p class="deck-spool">
++                <span>Spool {{ spool.id }}</span>
++                <b v-if="left">{{ left.grams }} g left</b>
++            </p>
++            <div v-if="left && left.percent !== null" class="deck-bar deck-spool__bar" aria-hidden="true">
++                <i :style="{ width: `${left.percent}%` }" />
++            </div>
++        </template>
 +        <deck-gates v-if="withGates" :picked="picked" @pick="$emit('pick', $event)" />
 +        <p v-if="fault" class="deck-fault" role="alert">{{ fault }}</p>
 +        <div class="deck-buttons">
@@ -7323,7 +7665,15 @@ index 0000000..b2ecc13
 +                    {{ button.label }}
 +                </button>
 +            </template>
++            <button v-if="canPickSpool" type="button" @click="choosing = true">
++                {{ spool ? 'Change spool' : 'Pick a spool' }}
++            </button>
 +        </div>
++        <spoolman-change-spool-dialog
++            v-if="canPickSpool"
++            v-model="choosing"
++            :set-active-spool="!shown"
++            @select-spool="setGateSpool" />
 +    </deck-box>
 +</template>
 +
@@ -7333,14 +7683,19 @@ index 0000000..b2ecc13
 +import DeckLifeMixin from '@/components/mixins/deckLife'
 +import DeckGates from '@/components/deck/DeckGates.vue'
 +import DeckBox from '@/components/deck/DeckBox.vue'
++import SpoolmanChangeSpoolDialog from '@/components/dialogs/SpoolmanChangeSpoolDialog.vue'
++import { gateSpoolCommand, spoolLeft } from '@/jks/deck'
 +import { JksButton } from '@/jks/macros'
++import type { SpoolmanSpool } from '@/types/spoolman'
 +
-+@Component({ components: { DeckBox, DeckGates } })
++@Component({ components: { DeckBox, DeckGates, SpoolmanChangeSpoolDialog } })
 +export default class DeckFilament extends Mixins(DeckLifeMixin) {
 +    /** The gate you clicked in the drawing, or null for the one in use */
 +    @Prop({ type: Number, default: null }) readonly picked!: number | null
 +
 +    @Prop({ type: Boolean, default: false }) readonly withGates!: boolean
++
++    choosing = false
 +
 +    get fault(): string {
 +        return this.faults.filament ?? ''
@@ -7363,13 +7718,36 @@ index 0000000..b2ecc13
 +        }
 +        if (this.gates.length) return 'No gate picked'
 +
++        if (this.spool) return this.spool.filament.name || this.spool.filament.material || 'A spool without a name'
++
 +        return `${this.model.material} is set`
 +    }
 +
++    get spool(): SpoolmanSpool | null {
++        return this.spoolOf(this.shown ? this.shown.gate : null)
++    }
++
++    get left(): { grams: number; percent: number | null } | null {
++        return this.spool ? spoolLeft(this.spool) : null
++    }
++
++    /** Happy Hare can leave the gates to Spoolman, or not use it at all. Then a pick here would be undone or refused. */
++    get canPickSpool(): boolean {
++        if (!this.$store.state.server.spoolman?.connected || this.printing) return false
++        if (this.shown) return this.klipperReadyForGui && !['pull', 'off'].includes(this.mmuSpoolmanSupport)
++
++        return !this.gates.length
++    }
++
++    /** With a spool the material is known, so its button makes room for the spool */
 +    get buttons(): JksButton[] {
-+        return ['JKS_LOAD', 'JKS_UNLOAD', '_JKS_SET_MATERIAL']
++        return ['JKS_LOAD', 'JKS_UNLOAD', ...(this.spool && this.canPickSpool ? [] : ['_JKS_SET_MATERIAL'])]
 +            .map((command) => this.jksButton(command))
 +            .filter((button): button is JksButton => button !== null)
++    }
++
++    setGateSpool(spool: SpoolmanSpool): void {
++        if (this.shown) this.send(gateSpoolCommand(this.shown.gate, spool))
 +    }
 +
 +    change(): void {
@@ -7420,7 +7798,7 @@ index 0000000..6b361f1
 +</script>
 diff --git a/src/components/deck/DeckHeater.vue b/src/components/deck/DeckHeater.vue
 new file mode 100644
-index 0000000..c97aeec
+index 0000000..39b11da
 --- /dev/null
 +++ b/src/components/deck/DeckHeater.vue
 @@ -0,0 +1,82 @@
@@ -7440,7 +7818,7 @@ index 0000000..c97aeec
 +                −
 +            </button>
 +            <label>
-+                set
++                <span>set</span>
 +                <input
 +                    type="number"
 +                    inputmode="numeric"
@@ -7593,10 +7971,10 @@ index 0000000..bf4116c
 +</script>
 diff --git a/src/components/deck/DeckJob.vue b/src/components/deck/DeckJob.vue
 new file mode 100644
-index 0000000..bc6b063
+index 0000000..10f14a3
 --- /dev/null
 +++ b/src/components/deck/DeckJob.vue
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,188 @@
 +<template>
 +    <deck-box name="job" :title="printing ? jobName : 'Print'">
 +        <template v-if="printing">
@@ -7609,9 +7987,9 @@ index 0000000..bc6b063
 +            </div>
 +            <p v-if="details">{{ details }}</p>
 +            <div class="deck-buttons">
-+                <button v-if="paused" type="button" class="deck-main" @click="resume">Resume</button>
-+                <button v-else type="button" class="deck-main" @click="pause">Pause</button>
-+                <button type="button" @click="cancel">Cancel</button>
++                <button v-if="paused" type="button" class="deck-main" @click="settled($event, resume)">Resume</button>
++                <button v-else type="button" class="deck-main" @click="settled($event, pause)">Pause</button>
++                <button type="button" @click="settled($event, cancel)">Cancel</button>
 +                <button v-if="tune" type="button" :disabled="!tune.enabled" @click="send(tune.command)">Tune</button>
 +            </div>
 +        </template>
@@ -7622,12 +8000,33 @@ index 0000000..bc6b063
 +                    type="button"
 +                    class="deck-main"
 +                    :disabled="!canUploadAndPrint || loadings.includes('btnUploadAndStart')"
-+                    @click="btnUploadAndStart">
++                    @click="settled($event, btnUploadAndStart)">
 +                    Upload &amp; print
 +                </button>
-+                <button v-if="hasSlicer" type="button" @click="$router.push('/slice')">Slice an STL</button>
-+                <button v-if="canReprint" type="button" @click="reprint">Print again</button>
++                <button
++                    v-if="hasSlicer"
++                    type="button"
++                    @click="settled($event, () => $router.push('/slice').catch(() => {}))">
++                    Slice an STL
++                </button>
++                <button v-if="reprint" type="button" @click="ask(reprint)">Print again</button>
 +            </div>
++            <ul v-if="files.length" class="deck-files" aria-label="Newest print files">
++                <li v-for="entry in files" :key="entry.full_filename">
++                    <button type="button" :aria-label="`Print ${nameOf(entry)}`" @click="ask(entry)">
++                        <span>{{ nameOf(entry) }}</span>
++                        <v-icon small>{{ mdiPlay }}</v-icon>
++                    </button>
++                </li>
++            </ul>
++            <button
++                v-if="files.length"
++                type="button"
++                class="deck-files__all"
++                @click="$router.push('/files').catch(() => {})">
++                All print files
++            </button>
++            <start-print-dialog v-if="file" v-model="askPrint" :file="file" current-path="" />
 +        </template>
 +        <p v-for="line in messages" :key="line" class="deck-note deck-job__message">{{ line }}</p>
 +        <confirmation-dialog
@@ -7642,19 +8041,56 @@ index 0000000..bc6b063
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins } from 'vue-property-decorator'
-+import { mdiStopCircleOutline } from '@mdi/js'
++import { Component, Mixins, Watch } from 'vue-property-decorator'
++import { mdiPlay, mdiStopCircleOutline } from '@mdi/js'
 +import DeckMixin from '@/components/mixins/deck'
 +import UploadPrintMixin from '@/components/mixins/uploadPrint'
 +import DeckBox from '@/components/deck/DeckBox.vue'
 +import ConfirmationDialog from '@/components/dialogs/ConfirmationDialog.vue'
++import StartPrintDialog from '@/components/dialogs/StartPrintDialog.vue'
 +import { JksButton } from '@/jks/macros'
++import { Settle } from '@/jks/settle'
++import { FileStateGcodefile } from '@/store/files/types'
 +
-+@Component({ components: { ConfirmationDialog, DeckBox } })
++@Component({ components: { ConfirmationDialog, DeckBox, StartPrintDialog } })
 +export default class DeckJob extends Mixins(DeckMixin, UploadPrintMixin) {
++    mdiPlay = mdiPlay
 +    mdiStopCircleOutline = mdiStopCircleOutline
 +
 +    askCancel = false
++    askPrint = false
++    file: FileStateGcodefile | null = null
++
++    private settle = new Settle()
++    private asked = false
++
++    /** The buttons swap places: Resume comes where Pause was */
++    @Watch('printing')
++    @Watch('paused')
++    swapped(): void {
++        this.settle.start()
++    }
++
++    settled(event: MouseEvent, run: () => void): void {
++        if (!this.settle.early(event)) run()
++    }
++
++    /** The newest first. The box shows as many as fit, the rest scrolls. */
++    get files(): FileStateGcodefile[] {
++        const files: FileStateGcodefile[] = this.$store.getters['files/allGcodeFiles']
++
++        return [...files].sort((a, b) => b.modified.getTime() - a.modified.getTime()).slice(0, 12)
++    }
++
++    nameOf(file: FileStateGcodefile): string {
++        return (file.full_filename.split('/').pop() ?? '').replace(/\.(gcode|gco|g|nc|ufp)$/i, '')
++    }
++
++    /** Never starts by itself: the same question as on the page with the files */
++    ask(file: FileStateGcodefile): void {
++        this.file = file
++        this.$nextTick(() => (this.askPrint = true))
++    }
 +
 +    get details(): string {
 +        const layers = this.layers > 0 ? `Layer ${this.layer} of ${this.layers}.` : ''
@@ -7685,8 +8121,12 @@ index 0000000..bc6b063
 +        return this.jksButton('JKS_SLICE') !== null
 +    }
 +
-+    get canReprint(): boolean {
-+        return !!this.fileName && ['complete', 'cancelled', 'error'].includes(this.printer_state)
++    /** The last print, when its file is still there. It asks first, like every print from here. */
++    get reprint(): FileStateGcodefile | null {
++        if (!['complete', 'cancelled', 'error'].includes(this.printer_state)) return null
++        const files: FileStateGcodefile[] = this.$store.getters['files/allGcodeFiles']
++
++        return files.find((file) => file.full_filename === this.fileName) ?? null
 +    }
 +
 +    pause(): void {
@@ -7711,18 +8151,14 @@ index 0000000..bc6b063
 +
 +    async request(what: 'pause' | 'resume' | 'cancel'): Promise<void> {
 +        this.askCancel = false
++        if (this.asked) return
++        this.asked = true
 +        try {
 +            await this.$socket.request(`printer.print.${what}`)
 +        } catch (e) {
 +            window.console.error(`[Deck] The printer did not take "${what}"`, e)
-+        }
-+    }
-+
-+    async reprint(): Promise<void> {
-+        try {
-+            await this.$socket.request('printer.print.start', { filename: this.fileName })
-+        } catch (e) {
-+            window.console.error('[Deck] Could not start the print again', e)
++        } finally {
++            this.asked = false
 +        }
 +    }
 +}
@@ -7791,12 +8227,113 @@ index 0000000..228d451
 +    }
 +}
 +</script>
+diff --git a/src/components/deck/DeckMacros.vue b/src/components/deck/DeckMacros.vue
+new file mode 100644
+index 0000000..f55401d
+--- /dev/null
++++ b/src/components/deck/DeckMacros.vue
+@@ -0,0 +1,95 @@
++<template>
++    <deck-box name="macros" title="Macros">
++        <div class="deck-macros">
++            <button
++                v-for="button in buttons"
++                :key="button.command"
++                type="button"
++                :class="{ 'is-todo': button.state === 'todo' }"
++                :aria-label="button.say"
++                :aria-busy="String(button.state === 'busy')"
++                :disabled="button.off"
++                @click="press(button)">
++                <v-icon v-if="button.icon" small :class="{ 'is-busy': button.state === 'busy' }">
++                    {{ button.icon }}
++                </v-icon>
++                <span>{{ button.label }}</span>
++            </button>
++            <button type="button" class="deck-choose" aria-label="Choose the macros" @click="choosing = true">
++                {{ buttons.length < most ? '+ Add' : 'Change' }}
++            </button>
++        </div>
++        <deck-pick
++            v-model="choosing"
++            :title="`Pick up to ${most} macros`"
++            :choices="choices"
++            :picks="picks"
++            :most="most"
++            @picked="savePicks('deckMacros', $event)" />
++        <confirmation-dialog
++            v-model="asking"
++            title="A print is running"
++            :text="`Run ${asked ? asked.label : ''} now? It can move the head or change the heat, and spoil the print.`"
++            action-button-text="Run it"
++            @action="asked && run(asked)" />
++    </deck-box>
++</template>
++
++<script lang="ts">
++import { Component, Mixins } from 'vue-property-decorator'
++import DeckMixin from '@/components/mixins/deck'
++import DeckLevelMixin, { DeckButton } from '@/components/mixins/deckLevel'
++import DeckBox from '@/components/deck/DeckBox.vue'
++import DeckPick from '@/components/deck/DeckPick.vue'
++import ConfirmationDialog from '@/components/dialogs/ConfirmationDialog.vue'
++import { DeckChoice, FIRST_MACROS, macroChoices, MOST_MACROS, picked } from '@/jks/deckMacros'
++
++/** The macros you use most, one press away. Each printer has its own pick. */
++@Component({ components: { ConfirmationDialog, DeckBox, DeckPick } })
++export default class DeckMacros extends Mixins(DeckMixin, DeckLevelMixin) {
++    readonly most = MOST_MACROS
++
++    choosing = false
++    asking = false
++    asked: DeckChoice | null = null
++
++    get macroNames(): string[] {
++        return this.macros.map(({ name }: { name: string }) => name)
++    }
++
++    get choices(): DeckChoice[] {
++        return macroChoices(this.levels, this.jksButtons, this.macroNames)
++    }
++
++    get shown(): DeckChoice[] {
++        return picked(this.$store.state.gui.uiSettings.deckMacros ?? FIRST_MACROS, this.choices, MOST_MACROS)
++    }
++
++    get picks(): string[] {
++        return this.shown.map(({ command }) => command)
++    }
++
++    get buttons(): DeckButton[] {
++        return this.shown.map((choice) => this.deckButton(choice, !this.canRun(choice)))
++    }
++
++    canRun({ command, kind }: DeckChoice): boolean {
++        if (kind === 'level') return this.canLevel
++        if (kind === 'jks') return this.jksButton(command)?.enabled ?? false
++
++        return this.klipperReadyForGui
++    }
++
++    /** Nobody but the user knows what an own macro does, so in a print the Deck asks first */
++    press(choice: DeckChoice): void {
++        if (choice.kind !== 'own' || !this.printerIsPrinting) return this.run(choice)
++        this.asked = choice
++        this.asking = true
++    }
++
++    run({ command, kind }: DeckChoice): void {
++        if (kind === 'level') this.runLevel(command)
++        else this.doSend(command)
++    }
++}
++</script>
 diff --git a/src/components/deck/DeckMove.vue b/src/components/deck/DeckMove.vue
 new file mode 100644
-index 0000000..d50b008
+index 0000000..2f7dfd2
 --- /dev/null
 +++ b/src/components/deck/DeckMove.vue
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,148 @@
 +<template>
 +    <deck-box name="move" title="Move">
 +        <div class="deck-move__pad">
@@ -7815,20 +8352,18 @@ index 0000000..d50b008
 +                type="button"
 +                style="grid-area: home"
 +                aria-label="Home all axes"
-+                :disabled="printerIsPrinting || loadings.includes('homeAll')"
++                :disabled="!canHome"
 +                @click="doHome">
 +                <v-icon small>{{ mdiHome }}</v-icon>
 +            </button>
 +        </div>
 +        <div class="deck-move__side">
 +            <p>
-+                <template v-for="(axis, index) in ['X', 'Y', 'Z']">
-+                    <span :key="axis">{{ axis }} {{ position(index, axis) }}</span>
-+                </template>
++                <span v-for="(axis, index) in ['X', 'Y', 'Z']" :key="axis">{{ axis }} {{ position(index, axis) }}</span>
 +            </p>
-+            <div class="deck-move__steps" role="group" aria-label="How far one press moves">
++            <div class="deck-move__steps" role="group" aria-label="How far one press moves, in mm">
 +                <button
-+                    v-for="size in [1, 10, 50]"
++                    v-for="size in [0.1, 1, 10, 50]"
 +                    :key="size"
 +                    type="button"
 +                    :aria-pressed="String(size === step)"
@@ -7839,21 +8374,51 @@ index 0000000..d50b008
 +            </div>
 +            <p v-if="note" class="deck-note">{{ note }}</p>
 +        </div>
++        <div class="deck-move__extra">
++            <button
++                v-for="button in buttons"
++                :key="button.command"
++                type="button"
++                :class="{ 'is-todo': button.state === 'todo' }"
++                :aria-label="button.say"
++                :aria-busy="String(button.state === 'busy')"
++                :disabled="button.off"
++                @click="run(button)">
++                <v-icon v-if="button.icon" small :class="{ 'is-busy': button.state === 'busy' }">
++                    {{ button.icon }}
++                </v-icon>
++                <span>{{ button.label }}</span>
++            </button>
++            <button type="button" class="deck-choose" aria-label="Choose the buttons of Move" @click="choosing = true">
++                <v-icon small>{{ mdiPencil }}</v-icon>
++            </button>
++        </div>
++        <deck-pick
++            v-model="choosing"
++            title="Pick the buttons for Move"
++            :choices="choices"
++            :picks="picks"
++            :most="choices.length"
++            @picked="savePicks('deckMove', $event)" />
 +    </deck-box>
 +</template>
 +
 +<script lang="ts">
 +import { Component, Mixins } from 'vue-property-decorator'
-+import { mdiArrowDownBold, mdiArrowLeftBold, mdiArrowRightBold, mdiArrowUpBold, mdiHome } from '@mdi/js'
-+import BaseMixin from '@/components/mixins/base'
-+import ControlMixin from '@/components/mixins/control'
++import { mdiArrowDownBold, mdiArrowLeftBold, mdiArrowRightBold, mdiArrowUpBold, mdiHome, mdiPencil } from '@mdi/js'
++import DeckLevelMixin, { DeckButton } from '@/components/mixins/deckLevel'
 +import DeckBox from '@/components/deck/DeckBox.vue'
++import DeckPick from '@/components/deck/DeckPick.vue'
++import { DeckChoice, FIRST_MOVES, moveChoices, picked } from '@/jks/deckMacros'
 +
 +type Axis = 'X' | 'Y' | 'Z'
 +
-+@Component({ components: { DeckBox } })
-+export default class DeckMove extends Mixins(BaseMixin, ControlMixin) {
++@Component({ components: { DeckBox, DeckPick } })
++export default class DeckMove extends Mixins(DeckLevelMixin) {
 +    mdiHome = mdiHome
++    mdiPencil = mdiPencil
++
++    choosing = false
 +
 +    step = 10
 +
@@ -7869,7 +8434,39 @@ index 0000000..d50b008
 +    get note(): string {
 +        if (this.printerIsPrinting) return 'You can move the axes after the print.'
 +
-+        return ['x', 'y', 'z'].every((axis) => this.homedAxes.includes(axis)) ? '' : 'Home the printer first.'
++        return this.allHomed ? '' : 'Home the printer first.'
++    }
++
++    get choices(): DeckChoice[] {
++        return moveChoices(this.levels)
++    }
++
++    get shown(): DeckChoice[] {
++        return picked(this.$store.state.gui.uiSettings.deckMove ?? FIRST_MOVES, this.choices, this.choices.length)
++    }
++
++    get picks(): string[] {
++        return this.shown.map(({ command }) => command)
++    }
++
++    get buttons(): DeckButton[] {
++        return this.shown.map((choice) => this.deckButton(choice, !this.canRun(choice)))
++    }
++
++    canRun({ command, kind }: DeckChoice): boolean {
++        if (kind === 'level') return this.canLevel
++        // Z alone needs to know where the head is: most probes home Z at one place over the bed
++        if (command === 'G28 Z') return this.canHome && ['x', 'y'].every((axis) => this.homedAxes.includes(axis))
++
++        return this.canHome
++    }
++
++    run({ command, kind }: DeckChoice): void {
++        if (kind === 'level') this.runLevel(command)
++        else if (command === 'G28 X') this.doHomeX()
++        else if (command === 'G28 Y') this.doHomeY()
++        else if (command === 'G28 Z') this.doHomeZ()
++        else this.doSend(command)
 +    }
 +
 +    position(index: number, axis: string): string {
@@ -8021,6 +8618,74 @@ index 0000000..3f6f744
 +    mdiCloseThick = mdiCloseThick
 +}
 +</script>
+diff --git a/src/components/deck/DeckPick.vue b/src/components/deck/DeckPick.vue
+new file mode 100644
+index 0000000..b5ad758
+--- /dev/null
++++ b/src/components/deck/DeckPick.vue
+@@ -0,0 +1,62 @@
++<template>
++    <v-dialog v-model="open" max-width="460" content-class="deck-part">
++        <div v-if="open" class="deck-part__in deck-pick">
++            <button type="button" class="deck-part__close" aria-label="Close" @click="open = false">
++                <v-icon>{{ mdiCloseThick }}</v-icon>
++            </button>
++            <h2>{{ title }}</h2>
++            <p aria-live="polite">{{ picks.length }} picked. They stand in the order you pick them.</p>
++            <input v-if="choices.length > 12" v-model="search" type="search" aria-label="Search" placeholder="Search" />
++            <ul>
++                <li v-for="choice in found" :key="choice.command">
++                    <label>
++                        <input
++                            type="checkbox"
++                            :checked="picks.includes(choice.command)"
++                            :disabled="!picks.includes(choice.command) && picks.length >= most"
++                            @change="toggle(choice.command)" />
++                        <span>{{ choice.label }}</span>
++                        <small>{{ choice.command }}</small>
++                    </label>
++                </li>
++            </ul>
++            <button type="button" class="deck-main" @click="open = false">Done</button>
++        </div>
++    </v-dialog>
++</template>
++
++<script lang="ts">
++import { Component, Prop, VModel, Vue } from 'vue-property-decorator'
++import { mdiCloseThick } from '@mdi/js'
++import { DeckChoice } from '@/jks/deckMacros'
++
++/** Where you pick the buttons of a box */
++@Component
++export default class DeckPick extends Vue {
++    mdiCloseThick = mdiCloseThick
++
++    @VModel({ type: Boolean }) open!: boolean
++    @Prop({ required: true }) readonly title!: string
++    @Prop({ required: true }) readonly choices!: DeckChoice[]
++    /** The commands that are in the box now */
++    @Prop({ required: true }) readonly picks!: string[]
++    @Prop({ required: true }) readonly most!: number
++
++    search = ''
++
++    get found(): DeckChoice[] {
++        const words = this.search.toLowerCase().split(/\s+/).filter(Boolean)
++
++        return this.choices.filter(({ command, label }) =>
++            words.every((word) => `${command} ${label}`.toLowerCase().includes(word))
++        )
++    }
++
++    toggle(command: string): void {
++        const picks = this.picks.includes(command)
++            ? this.picks.filter((entry) => entry !== command)
++            : [...this.picks, command].slice(0, this.most)
++        this.$emit('picked', picks)
++    }
++}
++</script>
 diff --git a/src/components/deck/DeckStatus.vue b/src/components/deck/DeckStatus.vue
 new file mode 100644
 index 0000000..3c1d9c1
@@ -8111,10 +8776,10 @@ index 0000000..a675374
 +</script>
 diff --git a/src/components/deck/index.ts b/src/components/deck/index.ts
 new file mode 100644
-index 0000000..767e791
+index 0000000..7cb0127
 --- /dev/null
 +++ b/src/components/deck/index.ts
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,28 @@
 +import DeckBubble from '@/components/deck/DeckBubble.vue'
 +import DeckCamera from '@/components/deck/DeckCamera.vue'
 +import DeckConsole from '@/components/deck/DeckConsole.vue'
@@ -8124,6 +8789,7 @@ index 0000000..767e791
 +import DeckJks from '@/components/deck/DeckJks.vue'
 +import DeckJob from '@/components/deck/DeckJob.vue'
 +import DeckLayer from '@/components/deck/DeckLayer.vue'
++import DeckMacros from '@/components/deck/DeckMacros.vue'
 +import DeckMove from '@/components/deck/DeckMove.vue'
 +import DeckPart from '@/components/deck/DeckPart.vue'
 +
@@ -8138,9 +8804,45 @@ index 0000000..767e791
 +    DeckJks,
 +    DeckJob,
 +    DeckLayer,
++    DeckMacros,
 +    DeckMove,
 +    DeckPart,
 +}
+diff --git a/src/components/dialogs/ConfirmationDialog.vue b/src/components/dialogs/ConfirmationDialog.vue
+index f262f17..00f6c03 100644
+--- a/src/components/dialogs/ConfirmationDialog.vue
++++ b/src/components/dialogs/ConfirmationDialog.vue
+@@ -18,9 +18,10 @@
+ <script lang="ts">
+ import Component from 'vue-class-component'
+ import Panel from '@/components/ui/Panel.vue'
+-import { Mixins, Prop, VModel } from 'vue-property-decorator'
++import { Mixins, Prop, VModel, Watch } from 'vue-property-decorator'
+ import BaseMixin from '@/components/mixins/base'
+ import { mdiAlert, mdiCloseThick } from '@mdi/js'
++import { Settle } from '@/jks/settle'
+ 
+ @Component({
+     components: { Panel },
+@@ -45,7 +46,17 @@ export default class ConfirmationDialog extends Mixins(BaseMixin) {
+         return this.cancelButtonText || this.$t('Buttons.Cancel').toString()
+     }
+ 
+-    action() {
++    private settle = new Settle()
++
++    @Watch('showDialog', { immediate: true })
++    onShowDialogChanged(show: boolean) {
++        if (show) this.settle.start()
++    }
++
++    /** Presses from before the question was there are no answer to it, and one answer is enough */
++    action(event?: MouseEvent) {
++        if (!this.showDialog || this.settle.early(event)) return
++
+         this.$emit('action')
+         this.showDialog = false
+     }
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
 index b47553d..f3e9776 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
@@ -8323,27 +9025,94 @@ index 08d7b6a..fba388b 100644
 +    }
  }
  </script>
+diff --git a/src/components/dialogs/StartPrintDialog.vue b/src/components/dialogs/StartPrintDialog.vue
+index 8e6cfc3..d8a7a5b 100644
+--- a/src/components/dialogs/StartPrintDialog.vue
++++ b/src/components/dialogs/StartPrintDialog.vue
+@@ -2,8 +2,10 @@
+     <v-dialog
+         v-model="showDialog"
+         :max-width="400"
++        persistent
++        no-click-animation
+         content-class="overflow-x-hidden"
+-        @click:outside="closeDialog"
++        @click:outside="clickOutside"
+         @keydown.esc="closeDialog">
+         <v-card>
+             <start-print-dialog-thumbnail :file="file" :current-path="currentPath" />
+@@ -40,7 +42,7 @@
+                     color="primary"
+                     text
+                     :disabled="printerIsPrinting || !klipperReadyForGui"
+-                    @click="startPrint(file.filename)">
++                    @click="startPrint(file.filename, $event)">
+                     {{ $t('Dialogs.StartPrint.Print') }}
+                 </v-btn>
+             </v-card-actions>
+@@ -56,6 +58,7 @@ import SettingsRow from '@/components/settings/SettingsRow.vue'
+ import { mdiAutoFix, mdiPrinter3d } from '@mdi/js'
+ import { SpoolmanSpool } from '@/types/spoolman'
+ import AfcMixin from '@/components/mixins/afc'
++import { Settle } from '@/jks/settle'
+ 
+ @Component({
+     components: { SettingsRow },
+@@ -103,7 +106,12 @@ export default class StartPrintDialog extends Mixins(BaseMixin, AfcMixin) {
+         return this.$t('Dialogs.StartPrint.DoYouWantToStartFilename', { filename: this.file?.filename ?? 'unknown' })
+     }
+ 
+-    async startPrint(filename = '') {
++    private settle = new Settle()
++
++    async startPrint(filename = '', event?: MouseEvent) {
++        // JKS Deck: a press from before the question was there, or a second one while it closes, starts nothing
++        if (!this.showDialog || this.settle.early(event)) return
++
+         if (!filename.includes('/')) {
+             filename = `${this.currentPath}/${filename}`
+         }
+@@ -122,12 +130,18 @@ export default class StartPrintDialog extends Mixins(BaseMixin, AfcMixin) {
+         }
+     }
+ 
++    /** The rest of a row of presses must not close the question again before anybody has read it */
++    clickOutside(event?: MouseEvent) {
++        if (!this.settle.early(event)) this.closeDialog()
++    }
++
+     closeDialog() {
+         this.showDialog = false
+     }
+ 
+-    @Watch('showDialog')
++    @Watch('showDialog', { immediate: true })
+     onShowDialogChanged(newVal: boolean) {
++        if (newVal) this.settle.start()
+         if (!newVal || !this.file || this.file.hasMetadata) return
+ 
+         this.$store.dispatch('files/fetchMetadata', this.file.full_filename)
 diff --git a/src/components/dialogs/TheMacroPrompt.vue b/src/components/dialogs/TheMacroPrompt.vue
-index 94a7f18..7adefbd 100644
+index 94a7f18..0ac81a3 100644
 --- a/src/components/dialogs/TheMacroPrompt.vue
 +++ b/src/components/dialogs/TheMacroPrompt.vue
-@@ -1,34 +1,30 @@
+@@ -1,34 +1,35 @@
  <template>
 -    <v-dialog :value="showDialog" width="400" persistent :fullscreen="isMobile">
--        <panel
--            :title="headline"
--            :icon="mdiInformation"
--            card-class="macro_prompt-dialog"
--            :margin-bottom="false"
--            style="overflow: hidden"
--            :height="isMobile ? 0 : 548">
 +    <v-dialog
 +        :value="showDialog"
 +        :width="wide ? 720 : 480"
 +        persistent
 +        :fullscreen="isMobile"
 +        content-class="jks-prompt">
-+        <panel :title="headline" :icon="mdiInformation" card-class="macro_prompt-dialog" :margin-bottom="false">
+         <panel
+             :title="headline"
+             :icon="mdiInformation"
+             card-class="macro_prompt-dialog"
+             :margin-bottom="false"
+-            style="overflow: hidden"
+-            :height="isMobile ? 0 : 548">
++            @click.native.capture="tooEarly">
              <template #buttons>
 -                <v-btn icon tile @click="closePrompt">
 +                <v-btn icon tile aria-label="Close" @click="closePrompt">
@@ -8375,15 +9144,46 @@ index 94a7f18..7adefbd 100644
                  <macro-prompt-footer-button
                      v-for="(button, index) in footerButtons"
                      :key="'prompt_footer_' + index"
-@@ -49,6 +45,7 @@ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButto
+@@ -39,7 +40,7 @@
+ </template>
+ 
+ <script lang="ts">
+-import { Component, Mixins } from 'vue-property-decorator'
++import { Component, Mixins, Watch } from 'vue-property-decorator'
+ import BaseMixin from '@/components/mixins/base'
+ import Panel from '@/components/ui/Panel.vue'
+ 
+@@ -49,6 +50,8 @@ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButto
  import MacroPromptText from '@/components/dialogs/MacroPromptText.vue'
  import MacroPromptButton from '@/components/dialogs/MacroPromptButton.vue'
  import MacroPromptButtonGroup from '@/components/dialogs/MacroPromptButtonGroup.vue'
 +import { joinButtons } from '@/jks/prompt'
++import { Settle } from '@/jks/settle'
  
  @Component({
      components: { MacroPromptButtonGroup, MacroPromptButton, MacroPromptText, MacroPromptFooterButton, Panel },
-@@ -184,6 +181,15 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+@@ -63,6 +66,20 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+     // regex that extracts the type and message, omitting the wrapping double quotes of the message (if any)
+     private promptMessageExp = /^\/\/ action:prompt_(?<type>[^\s]+) *(?<msg>.*)$/
+ 
++    private settle = new Settle()
++
++    /** Another popup: presses that were meant for the one before it (or for the page) don't count as its answer */
++    @Watch('headline')
++    otherPopup() {
++        this.settle.start()
++    }
++
++    tooEarly(event: Event) {
++        if (!this.settle.early(event)) return
++        event.stopPropagation()
++        event.preventDefault()
++    }
++
+     get events() {
+         return this.$store.state.server.events
+     }
+@@ -184,6 +201,15 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
          return output
      }
  
@@ -8399,7 +9199,7 @@ index 94a7f18..7adefbd 100644
      get headline() {
          if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
  
-@@ -206,4 +212,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+@@ -206,4 +232,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
  }
  </script>
  
@@ -8906,12 +9706,12 @@ index 0000000..0661732
 +</script>
 diff --git a/src/components/looks/LookBoard.vue b/src/components/looks/LookBoard.vue
 new file mode 100644
-index 0000000..c2bfe51
+index 0000000..89ec796
 --- /dev/null
 +++ b/src/components/looks/LookBoard.vue
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,196 @@
 +<template>
-+    <div ref="board" class="deck-board" :class="`deck-board--${skin.layout}`">
++    <div ref="board" class="deck-board" :class="[`deck-board--${skin.layout}`, { 'has-tall-camera': tallCamera }]">
 +        <svg v-if="skin.wires !== 'none'" class="circuit-wires" aria-hidden="true">
 +            <template v-for="wire in wires">
 +                <path :key="`${wire.name}-wire`" :d="wire.path" :class="{ 'is-fault': faults[wire.name] }" />
@@ -8953,7 +9753,8 @@ index 0000000..c2bfe51
 +                :key="name"
 +                v-bind="propsOf(name)"
 +                @pick="pick"
-+                @changed="picked = null" />
++                @changed="picked = null"
++                @tall="tallCamera = $event" />
 +        </div>
 +        <deck-part :part="part" :picked="picked" @close="part = null" />
 +    </div>
@@ -8986,11 +9787,14 @@ index 0000000..c2bfe51
 +        filament: 'deck-filament',
 +        camera: 'deck-camera',
 +        move: 'deck-move',
++        macros: 'deck-macros',
 +        console: 'deck-console',
 +        jks: 'deck-jks',
 +    }
 +
 +    wires: CircuitWire[] = []
++    /** a camera on its side gives a picture that stands: it goes beside the other boxes */
++    tallCamera = false
 +    observer: ResizeObserver | null = null
 +    frame = 0
 +
@@ -10044,22 +10848,36 @@ index 0000000..994bd7c
 +    }
 +}
 +</script>
+diff --git a/src/components/mixins/control.ts b/src/components/mixins/control.ts
+index ae9b580..7d45b75 100644
+--- a/src/components/mixins/control.ts
++++ b/src/components/mixins/control.ts
+@@ -172,6 +172,8 @@ export default class ControlMixin extends Vue {
+      * so their loading state is stored globally instead of in the component, which sends the G-Code.
+      */
+     async sendWithSharedLoading(gcode: string, loading: string) {
++        if (this.loadings.includes(loading)) return
++
+         await this.$store.dispatch('socket/addLoading', { name: loading })
+         await this.$store.dispatch('printer/sendGcode', gcode)
+         await this.$store.dispatch('socket/removeLoading', { name: loading })
 diff --git a/src/components/mixins/deck.ts b/src/components/mixins/deck.ts
 new file mode 100644
-index 0000000..06a8599
+index 0000000..1b3041c
 --- /dev/null
 +++ b/src/components/mixins/deck.ts
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,190 @@
 +import { Component, Mixins } from 'vue-property-decorator'
 +import JksMixin from '@/components/mixins/jks'
 +import MmuMixin from '@/components/mixins/mmu'
 +import { JksButton, macroGroups } from '@/jks/macros'
-+import { alongAxis, printedPart, shortTime } from '@/jks/deck'
++import { alongAxis, printedPart, shortTime, spoolColor } from '@/jks/deck'
 +import { guessPrinter, guessUnit, kindOr, PRINTER_KINDS, PrinterKind, unitChoices, UnitKind } from '@/jks/machine'
 +import { JksTheme, lookOf } from '@/jks/looks'
 +import { escapePath } from '@/plugins/helpers'
 +import { thumbnailBigMin } from '@/store/variables'
 +import type { GcodeThumbnail } from '@/types/moonraker/FileManagerRPC'
++import type { SpoolmanSpool } from '@/types/spoolman'
 +
 +export interface DeckGate {
 +    gate: number
@@ -10189,9 +11007,19 @@ index 0000000..06a8599
 +        return this.gates.find((gate) => gate.active) ?? null
 +    }
 +
-+    /** The color that is printing now: from the filament unit, else from the file when it has only one */
++    /** Spoolman's spool in a gate, or without a filament unit the spool that is set. Null when nobody filled one in. */
++    spoolOf(gate: number | null): SpoolmanSpool | null {
++        if (gate === null) return this.gates.length ? null : (this.$store.state.server.spoolman?.active_spool ?? null)
++        const id = this.getMmuGateFilament(gate).spoolId
++
++        return id > 0 ? this.$store.getters['server/spoolman/getSpool'](id) : null
++    }
++
++    /** The color that is loaded: from the filament unit, else the spool that is set, else a file with only one */
 +    get filamentColor(): string | null {
 +        if (this.activeGate) return this.activeGate.color
++        const spool = this.spoolOf(null)
++        if (spool) return spoolColor(spool)
 +        const colors: string[] = this.$store.state.printer.current_file?.filament_colors ?? []
 +
 +        return this.printing && colors.length === 1 && /^#[a-f\d]{6}/i.test(colors[0]) ? colors[0].slice(0, 7) : null
@@ -10279,6 +11107,87 @@ index 0000000..7890750
 +    @Watch('fileName')
 +    otherFile(): void {
 +        this.closeLayer()
++    }
++}
+diff --git a/src/components/mixins/deckLevel.ts b/src/components/mixins/deckLevel.ts
+new file mode 100644
+index 0000000..a17b039
+--- /dev/null
++++ b/src/components/mixins/deckLevel.ts
+@@ -0,0 +1,75 @@
++import { Component, Mixins } from 'vue-property-decorator'
++import { mdiAlert, mdiCheck, mdiLoading } from '@mdi/js'
++import BaseMixin from '@/components/mixins/base'
++import ControlMixin from '@/components/mixins/control'
++import { LevelState, levelState } from '@/jks/deck'
++import { DeckChoice, LEVEL_COMMANDS } from '@/jks/deckMacros'
++
++export interface DeckButton extends DeckChoice {
++    /** Busy as long as the printer has not answered. Done and todo only for levelling that Klipper reports. */
++    state: LevelState | null
++    say: string
++    icon: string
++    off: boolean
++}
++
++const LEVEL: Record<LevelState, { text: string; icon: string }> = {
++    busy: { text: ', busy', icon: mdiLoading },
++    done: { text: ', done', icon: mdiCheck },
++    todo: { text: ', not done yet', icon: mdiAlert },
++    unknown: { text: '', icon: '' },
++}
++
++/** Homing and levelling for the boxes with buttons you pick yourself: Move and Macros */
++@Component
++export default class DeckLevelMixin extends Mixins(BaseMixin, ControlMixin) {
++    get levels(): string[] {
++        return [
++            ...(this.existsZtilt ? ['Z_TILT_ADJUST'] : []),
++            ...(this.existsQGL ? ['QUAD_GANTRY_LEVEL'] : []),
++            ...('bed_mesh' in (this.$store.state.printer.configfile?.settings ?? {}) ? ['BED_MESH_CALIBRATE'] : []),
++        ]
++    }
++
++    get allHomed(): boolean {
++        return ['x', 'y', 'z'].every((axis) => this.homedAxes.includes(axis))
++    }
++
++    /** Not in a print, also not a paused one, and not while the printer homes or levels */
++    get canHome(): boolean {
++        const moving = ['homeAll', 'homeX', 'homeY', 'homeXY', 'homeZ', 'zTilt', 'qgl', 'bedMeshCalibrate']
++
++        return (
++            this.klipperReadyForGui && !this.printerIsPrinting && !moving.some((name) => this.loadings.includes(name))
++        )
++    }
++
++    /** Levelling probes the bed, so not before every axis is homed */
++    get canLevel(): boolean {
++        return this.canHome && this.allHomed
++    }
++
++    deckButton(choice: DeckChoice, off: boolean): DeckButton {
++        const busy = this.loadings.includes(`gcode:${choice.command}`)
++        const state = busy ? 'busy' : this.stateOf(choice)
++        const { text, icon } = LEVEL[state ?? 'unknown']
++
++        return { ...choice, state, icon, say: choice.label + text, off: off || busy }
++    }
++
++    stateOf({ command, kind }: DeckChoice): LevelState | null {
++        if (kind !== 'level') return null
++        const { loading, status } = LEVEL_COMMANDS[command]
++        const report = status.map((name) => this.$store.state.printer[name]).find((entry) => entry)
++
++        return levelState(report?.applied, this.loadings.includes(loading))
++    }
++
++    runLevel(command: string): void {
++        this.sendWithSharedLoading(command, LEVEL_COMMANDS[command].loading)
++    }
++
++    savePicks(setting: 'deckMacros' | 'deckMove', value: string[]): void {
++        this.$store.dispatch('gui/saveSetting', { name: `uiSettings.${setting}`, value })
 +    }
 +}
 diff --git a/src/components/mixins/deckLife.ts b/src/components/mixins/deckLife.ts
@@ -10444,10 +11353,10 @@ index 0000000..ba3f444
 +}
 diff --git a/src/components/mixins/jks.ts b/src/components/mixins/jks.ts
 new file mode 100644
-index 0000000..1174943
+index 0000000..125260d
 --- /dev/null
 +++ b/src/components/mixins/jks.ts
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,57 @@
 +import { Component, Mixins } from 'vue-property-decorator'
 +import BaseMixin from '@/components/mixins/base'
 +import { buildModel, JksModel } from '@/jks/model'
@@ -10502,7 +11411,6 @@ index 0000000..1174943
 +    }
 +
 +    send(command: string): void {
-+        this.$store.dispatch('server/addEvent', { message: command, type: 'command' })
 +        this.$store.dispatch('printer/sendGcode', command)
 +    }
 +}
@@ -11487,11 +12395,12 @@ index 0000000..0eb84fa
 +}
 diff --git a/src/jks/deck.ts b/src/jks/deck.ts
 new file mode 100644
-index 0000000..e24fef3
+index 0000000..b0a4f4c
 --- /dev/null
 +++ b/src/jks/deck.ts
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,103 @@
 +/** Small sums for the boards. They only use what the printer or the G-code file says. */
++import type { SpoolmanSpool } from '@/types/spoolman'
 +
 +export const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value))
 +
@@ -11541,6 +12450,148 @@ index 0000000..e24fef3
 +    if (!Number.isFinite(target)) return null
 +
 +    return `SET_HEATER_TEMPERATURE HEATER=${heater} TARGET=${Math.round(clamp(target, 0, max))}`
++}
++
++export type LevelState = 'busy' | 'done' | 'todo' | 'unknown'
++
++/** Klipper forgets the levelling when the Z motors go off, then `applied` is false. Some printers don't say it at all. */
++export function levelState(applied: unknown, busy: boolean): LevelState {
++    if (busy) return 'busy'
++    if (typeof applied !== 'boolean') return 'unknown'
++
++    return applied ? 'done' : 'todo'
++}
++
++/** The shape of a camera picture as you see it, width by height. The picture itself knows best, then the setting. */
++export function cameraRatio(measured: number | null, setting?: string | null, rotation?: number | null): number {
++    const [width, height] = (/^(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)$/.exec(setting ?? '') ?? [])
++        .slice(1)
++        .map(Number)
++    const flat = measured ?? (width > 0 && height > 0 ? width / height : 16 / 9)
++    const ratio = [90, 270].includes(rotation ?? 0) ? 1 / flat : flat
++
++    return Math.round(clamp(ratio, 0.3, 4) * 1000) / 1000
++}
++
++/** The color of a spool, the first one when it has more. Null when Spoolman has none. */
++export function spoolColor({ filament }: SpoolmanSpool): string | null {
++    const color = filament.color_hex || filament.multi_color_hexes?.split(',')[0] || ''
++
++    return /^#?[a-f\d]{6}/i.test(color) ? `#${color.replace('#', '').slice(0, 6)}` : null
++}
++
++/** What is left on a spool, in grams and as a part of a full one. Null when Spoolman doesn't know the weight. */
++export function spoolLeft(spool: SpoolmanSpool): { grams: number; percent: number | null } | null {
++    const left = spool.remaining_weight
++    if (typeof left !== 'number') return null
++    const full = spool.initial_weight ?? spool.filament.weight ?? 0
++
++    return {
++        grams: Math.max(0, Math.round(left)),
++        percent: full > 0 ? Math.round(clamp(left / full, 0, 1) * 100) : null,
++    }
++}
++
++/** Tells Happy Hare which spool is in a gate, the same way as its own gate map does */
++export function gateSpoolCommand(gate: number, spool: SpoolmanSpool): string {
++    const text = (value?: string) => (value ?? '').replace(/["\n\r;#]/g, '').trim()
++    const { name, material, settings_extruder_temp } = spool.filament
++
++    return [
++        `MMU_GATE_MAP GATE=${gate} SPOOLID=${spool.id} NAME="${text(name)}" MATERIAL="${text(material)}"`,
++        `COLOR="${spoolColor(spool)?.slice(1) ?? ''}" TEMP=${settings_extruder_temp ?? -1} QUIET=1`,
++    ].join(' ')
++}
+diff --git a/src/jks/deckMacros.ts b/src/jks/deckMacros.ts
+new file mode 100644
+index 0000000..6890dda
+--- /dev/null
++++ b/src/jks/deckMacros.ts
+@@ -0,0 +1,85 @@
++/**
++ * The buttons you pick yourself on the board, in the boxes Macros and Move: what a printer has to choose from, and what
++ * is there until you choose. A pick is saved as its command, so it stays right when the printer gets more macros.
++ */
++import type { JksButton } from '@/jks/macros'
++
++export const MOST_MACROS = 10
++
++/**
++ * level: probes the bed, so only with every axis homed and no print. move: homing and motors off. jks: JKS says when it
++ * can be used. own: a macro of the user.
++ */
++export type ChoiceKind = 'level' | 'move' | 'jks' | 'own'
++
++export interface DeckChoice {
++    command: string
++    label: string
++    kind: ChoiceKind
++}
++
++/** Commands of Klipper that level or measure the bed, with the name of their loading state */
++export const LEVEL_COMMANDS: Record<string, { label: string; loading: string; status: string[] }> = {
++    Z_TILT_ADJUST: { label: 'Z tilt', loading: 'zTilt', status: ['z_tilt', 'z_tilt_ng'] },
++    QUAD_GANTRY_LEVEL: { label: 'Gantry level', loading: 'qgl', status: ['quad_gantry_level'] },
++    BED_MESH_CALIBRATE: { label: 'Bed mesh', loading: 'bedMeshCalibrate', status: [] },
++}
++
++export const FIRST_MACROS = ['BED_MESH_CALIBRATE', '_JKS_PARK_MENU', 'JKS_COLD_PULL', 'JKS_DRY', '_JKS_PLATE']
++export const FIRST_MOVES = ['Z_TILT_ADJUST', 'QUAD_GANTRY_LEVEL', 'G28 X', 'G28 Y', 'G28 Z', 'M84']
++
++const MOVES: [command: string, label: string][] = [
++    ['G28 X', 'Home X'],
++    ['G28 Y', 'Home Y'],
++    ['G28 Z', 'Home Z'],
++    ['M84', 'Motors off'],
++]
++
++const levelChoices = (levels: string[]): DeckChoice[] =>
++    Object.keys(LEVEL_COMMANDS)
++        .filter((command) => levels.includes(command))
++        .map((command) => ({ command, label: LEVEL_COMMANDS[command].label, kind: 'level' }))
++
++/** Everything this printer can have in the Move box, next to the arrows */
++export const moveChoices = (levels: string[]): DeckChoice[] => [
++    ...levelChoices(levels),
++    ...MOVES.map(([command, label]) => ({ command, label, kind: 'move' as const })),
++]
++
++/** Klipper's own names in the macros of a printer: the board has a better button for these, or they are for slicers */
++const HIDDEN = /^(PAUSE|RESUME|CANCEL_PRINT|M\d+|G\d+|SET_PRINT_STATS_INFO|JKS(_.*)?)$/
++
++/** CLEAN_NOZZLE -> "Clean nozzle", LOAD_PLA -> "Load PLA" */
++export function macroLabel(name: string): string {
++    const keep = /^(PLA|PETG|PCTG|ABS|ASA|TPU|PA|PC|PID|MMU|LED|LEDS|QGL|USB|XY|X|Y|Z|T\d+)$/
++    const words = name
++        .split('_')
++        .filter(Boolean)
++        .map((word) => (keep.test(word.toUpperCase()) ? word.toUpperCase() : word.toLowerCase()))
++    if (!words.length) return name
++    words[0] = words[0].charAt(0).toUpperCase() + words[0].slice(1)
++
++    return words.join(' ')
++}
++
++/** Everything this printer can have in the box: levelling first, then JKS, then its own macros by name */
++export function macroChoices(levels: string[], jks: JksButton[], macros: string[]): DeckChoice[] {
++    const own = macros
++        .filter((name) => !name.startsWith('_') && !HIDDEN.test(name.toUpperCase()))
++        .filter((name) => !(name.toUpperCase() in LEVEL_COMMANDS))
++        .sort((a, b) => a.localeCompare(b))
++
++    return [
++        ...levelChoices(levels),
++        ...jks.map(({ command, label }) => ({ command, label, kind: 'jks' as const })),
++        ...own.map((command) => ({ command, label: macroLabel(command), kind: 'own' as const })),
++    ]
++}
++
++/** The buttons to show, in the order they were picked. What this printer doesn't have is left out. */
++export function picked(picks: unknown, choices: DeckChoice[], most: number): DeckChoice[] {
++    return [...new Set(Array.isArray(picks) ? picks : [])]
++        .map((command) => choices.find((choice) => choice.command === command))
++        .filter((choice): choice is DeckChoice => choice !== undefined)
++        .slice(0, most)
 +}
 diff --git a/src/jks/ink.ts b/src/jks/ink.ts
 new file mode 100644
@@ -11606,10 +12657,10 @@ index 0000000..a890856
 +        : readable('#ffffff', on, 4.5)
 diff --git a/src/jks/layouts.ts b/src/jks/layouts.ts
 new file mode 100644
-index 0000000..5deb2ed
+index 0000000..f315e5f
 --- /dev/null
 +++ b/src/jks/layouts.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,37 @@
 +import type { BoxName, JksTheme } from '@/jks/themeFile'
 +
 +/**
@@ -11618,13 +12669,18 @@ index 0000000..5deb2ed
 + */
 +export const LAYOUTS: Record<JksTheme['layout'], Record<string, BoxName[]>> = {
 +    /** the drawing in the middle, boxes at both sides */
-+    board: { left: ['nozzle', 'fan', 'job', 'bed'], right: ['filament', 'camera', 'move', 'console'], below: ['jks'] },
++    board: {
++        left: ['nozzle', 'fan', 'bed', 'job'],
++        right: ['filament', 'camera', 'move', 'console'],
++        under: ['macros'],
++        below: ['jks'],
++    },
 +    /** a page of panels */
 +    page: {
 +        heat: ['nozzle', 'bed', 'fan'],
 +        side: ['filament', 'camera'],
 +        job: ['job'],
-+        jks: ['jks'],
++        jks: ['jks', 'macros'],
 +        move: ['move'],
 +        console: ['console'],
 +    },
@@ -11632,12 +12688,15 @@ index 0000000..5deb2ed
 +    strip: {
 +        one: ['job', 'fan'],
 +        two: ['nozzle', 'bed'],
-+        three: ['filament', 'console'],
++        three: ['filament', 'macros', 'console'],
 +        four: ['jks'],
 +        five: ['camera', 'move'],
 +    },
 +    /** the drawing big at the left */
-+    tower: { middle: ['camera', 'job', 'nozzle', 'bed', 'fan'], right: ['filament', 'jks', 'move', 'console'] },
++    tower: {
++        middle: ['camera', 'job', 'nozzle', 'bed', 'fan'],
++        right: ['filament', 'jks', 'move', 'macros', 'console'],
++    },
 +}
 diff --git a/src/jks/life.ts b/src/jks/life.ts
 new file mode 100644
@@ -12583,6 +13642,40 @@ index 0000000..55921e5
 +    if (typeof ui === 'object' && ui !== null) for (const key of look) delete (ui as Record<string, unknown>)[key]
 +    return copy
 +}
+diff --git a/src/jks/settle.ts b/src/jks/settle.ts
+new file mode 100644
+index 0000000..500f651
+--- /dev/null
++++ b/src/jks/settle.ts
+@@ -0,0 +1,28 @@
++/**
++ * For people who press ten times when the computer lags. The browser keeps those presses and hands them out later, when
++ * something else may stand under the mouse: Resume where Pause was, or Yes of a question nobody has read yet.
++ * An event knows when it was really pressed, so a press from before the change, or right after it, can be left out.
++ * Presses that follow each other without a pause are one row: the whole row is left out, but never for longer than MOST_MS.
++ */
++export const SETTLE_MS = 500
++export const MOST_MS = 3000
++
++export class Settle {
++    private changed = -Infinity
++    private last = -Infinity
++
++    /** Something else stands here now */
++    start(now = performance.now()): void {
++        this.changed = now
++        this.last = now
++    }
++
++    /** Was this press meant for what stood here before? */
++    early(event?: { timeStamp: number } | null): boolean {
++        if (!event) return false
++        const early = event.timeStamp < this.last + SETTLE_MS && event.timeStamp < this.changed + MOST_MS
++        if (early) this.last = Math.max(this.last, event.timeStamp)
++
++        return early
++    }
++}
 diff --git a/src/jks/slice.ts b/src/jks/slice.ts
 new file mode 100644
 index 0000000..1e9401c
@@ -12976,7 +14069,7 @@ index 0000000..726b179
 +}
 diff --git a/src/jks/themeFile.ts b/src/jks/themeFile.ts
 new file mode 100644
-index 0000000..d8f4726
+index 0000000..e76df74
 --- /dev/null
 +++ b/src/jks/themeFile.ts
 @@ -0,0 +1,339 @@
@@ -13045,7 +14138,7 @@ index 0000000..d8f4726
 +    },
 +}
 +
-+export const BOXES = ['nozzle', 'bed', 'fan', 'job', 'filament', 'camera', 'move', 'console', 'jks'] as const
++export const BOXES = ['nozzle', 'bed', 'fan', 'job', 'filament', 'camera', 'move', 'macros', 'console', 'jks'] as const
 +export type BoxName = (typeof BOXES)[number]
 +
 +/** The colors a file may give. Only the first six are needed, the others are made from those. */
@@ -13552,10 +14645,10 @@ index 0000000..8d64805
 +}
 diff --git a/src/jks/themes/README.md b/src/jks/themes/README.md
 new file mode 100644
-index 0000000..a2b7134
+index 0000000..ee5b145
 --- /dev/null
 +++ b/src/jks/themes/README.md
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +# A theme for JKS Deck is one file
 +
 +Copy a file in this folder, give it another `id` and `name`, change what you like, build. The theme is then in Settings,
@@ -13618,7 +14711,8 @@ index 0000000..a2b7134
 +- The six that make a theme: `page`, `panel`, `text`, `line`, `accent`, `main` (the button to press).
 +- When you want more say: `title`, `caption`, `wire`, `button`, `field`, `top`, `tab`, `bar`, `heat`, `bed`, `shade`,
 +  `scene`. Left out, they are made from the six.
-+- `boxes` gives a box a color of its own: `nozzle`, `bed`, `fan`, `job`, `filament`, `camera`, `move`, `console`, `jks`.
++- `boxes` gives a box a color of its own: `nozzle`, `bed`, `fan`, `job`, `filament`, `camera`, `move`, `macros`,
++  `console`, `jks`.
 +
 +Text that would be hard to read on its background is made lighter or darker by the Deck. The color of `panel` decides
 +whether the pages get dark or light text.
@@ -14396,10 +15490,10 @@ index 0000000..03f3108
 +</style>
 diff --git a/src/pages/Slice.vue b/src/pages/Slice.vue
 new file mode 100644
-index 0000000..18f11b5
+index 0000000..ba01994
 --- /dev/null
 +++ b/src/pages/Slice.vue
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,500 @@
 +<template>
 +    <div>
 +        <v-row>
@@ -14853,7 +15947,6 @@ index 0000000..18f11b5
 +    }
 +
 +    send(command: string): void {
-+        this.$store.dispatch('server/addEvent', { message: command, type: 'command' })
 +        this.$store.dispatch('printer/sendGcode', command)
 +    }
 +}
@@ -14988,18 +16081,47 @@ index 2d31ce4..59a64e2 100644
  })
  
 diff --git a/src/plugins/vuetify.ts b/src/plugins/vuetify.ts
-index 9368371..d45dcf0 100644
+index 9368371..55ae1cb 100644
 --- a/src/plugins/vuetify.ts
 +++ b/src/plugins/vuetify.ts
-@@ -1,6 +1,7 @@
+@@ -1,15 +1,45 @@
  import Vue from 'vue'
  import Vuetify from 'vuetify'
  import { Touch, Ripple } from 'vuetify/lib/directives'
++import { VDialog } from 'vuetify/lib/components'
 +import { defaultPrimaryColor } from '@/store/variables'
  
  Vue.use(Vuetify, {
      directives: { Touch, Ripple },
-@@ -10,6 +11,8 @@ export default new Vuetify({
+ })
+ 
++/**
++ * JKS Deck: two dialogs that open in the same moment both pull the focus back to themselves, for ever, and the page
++ * hangs. One of them at a time may do it.
++ */
++type Focus = { methods?: { onFocusin?(this: Vue, event: Event): void } }
++type Dialog = { options: Focus; extendOptions: Focus } | undefined
++let busy = false
++const oneAtATime = ({ methods }: Focus) => {
++    const keepFocus = methods?.onFocusin
++    if (!methods || !keepFocus) return
++    methods.onFocusin = function (event) {
++        if (busy) return
++        busy = true
++        try {
++            keepFocus.call(this, event)
++        } finally {
++            busy = false
++        }
++    }
++}
++// the one that is registered for the whole app, and the one that is imported by name. Vue makes the options again from
++// the extendOptions when a mixin is added later, so both need it.
++new Set([Vue.component('VDialog'), VDialog] as unknown as Dialog[]).forEach((dialog) => {
++    if (dialog) [dialog.options, dialog.extendOptions].forEach(oneAtATime)
++})
++
+ export default new Vuetify({
      theme: {
          dark: true,
          options: { customProperties: true },
@@ -15108,11 +16230,47 @@ index ea07aa2..6d84f7b 100644
      farm: '/allPrinters',
      webcam: '/cam',
      console: '/console',
+diff --git a/src/store/files/actions.ts b/src/store/files/actions.ts
+index 5547db0..b2c3c66 100644
+--- a/src/store/files/actions.ts
++++ b/src/store/files/actions.ts
+@@ -28,6 +28,7 @@ import {
+     UploadQueue,
+     abortUploadQueue,
+     createUploadFormData,
++    isSameUpload,
+     runUploadQueue,
+     uploadQueue,
+ } from '@/store/files/helpers'
+@@ -448,7 +449,9 @@ export const actions: ActionTree<FileState, RootState> = {
+         try {
+             const running = uploadQueue.current
+             if (running) {
+-                running.items.push(...payload.files)
++                // JKS Deck: the same file again, from somebody who pressed twice, waits for the one that is on its way
++                const isNew = (entry: FileUploadItem) => !running.items.some((item) => isSameUpload(item, entry))
++                running.items.push(...payload.files.filter(isNew))
+                 commit('setUpload', { maxNumber: running.items.length })
+                 await running.done
+                 return
 diff --git a/src/store/files/helpers.ts b/src/store/files/helpers.ts
-index 8457ca2..be0be8e 100644
+index 8457ca2..d58b385 100644
 --- a/src/store/files/helpers.ts
 +++ b/src/store/files/helpers.ts
-@@ -278,11 +278,12 @@ export const abortUploadQueue = (): void => {
+@@ -274,15 +274,25 @@ export const abortUploadQueue = (): void => {
+     uploadQueue.current = null
+ }
+ 
++/** The same file on its way to the same place, for the same purpose */
++export const isSameUpload = (a: FileUploadItem, b: FileUploadItem): boolean =>
++    a.root === b.root &&
++    a.path === b.path &&
++    !!a.print === !!b.print &&
++    a.file.name === b.file.name &&
++    a.file.size === b.file.size &&
++    a.file.lastModified === b.file.lastModified
++
+ /** Name of the loading state while files are uploaded into a root */
  export const getUploadLoadingName = (root: string): string => `upload_${root}`
  
  /** Form data of the HTTP upload endpoint. @param path directory relative to the root */
@@ -15126,7 +16284,7 @@ index 8457ca2..be0be8e 100644
  
      return formData
  }
-@@ -294,7 +295,7 @@ export const uploadFile = async (
+@@ -294,7 +304,7 @@ export const uploadFile = async (
      signal: AbortSignal,
      onProgress: (progress: Partial<FileStateUpload>) => void
  ): Promise<string | null> => {
@@ -15135,7 +16293,7 @@ index 8457ca2..be0be8e 100644
  
      try {
          const response = await axios.post<FileUploadResponse>(`${apiUrl}/server/files/upload`, formData, {
-@@ -327,7 +328,10 @@ export const runUploadQueue = async (queue: UploadQueue, apiUrl: string, commit:
+@@ -327,7 +337,10 @@ export const runUploadQueue = async (queue: UploadQueue, apiUrl: string, commit:
                  commit('setUpload', progress)
              )
  
@@ -15334,7 +16492,7 @@ index 9d10f7d..f7b6e4e 100644
          // return defaultTheme, if theme doesnt exists
          if (themes.findIndex((tmp: Theme) => tmp.name === theme) === -1) return defaultTheme
 diff --git a/src/store/gui/index.ts b/src/store/gui/index.ts
-index 97431dd..c88913f 100644
+index 97431dd..d375344 100644
 --- a/src/store/gui/index.ts
 +++ b/src/store/gui/index.ts
 @@ -1,3 +1,4 @@
@@ -15342,7 +16500,7 @@ index 97431dd..c88913f 100644
  import { GuiState } from '@/store/gui/types'
  import { RootState } from '@/store/types'
  import { Module } from 'vuex'
-@@ -164,6 +165,10 @@ export const getDefaultState = (): GuiState => {
+@@ -164,6 +165,12 @@ export const getDefaultState = (): GuiState => {
              theme: defaultTheme,
              logo: defaultLogoColor,
              primary: defaultPrimaryColor,
@@ -15350,6 +16508,8 @@ index 97431dd..c88913f 100644
 +            jksBackground: defaultJksBackground,
 +            jksPrinter: '',
 +            jksUnit: '',
++            deckMacros: null,
++            deckMove: null,
              displayCancelPrint: false,
              lockSlidersOnTouchDevices: true,
              lockSlidersDelay: 1.5,
@@ -15375,10 +16535,10 @@ index 77a31bb..f68123c 100644
              value,
          })
 diff --git a/src/store/gui/types.ts b/src/store/gui/types.ts
-index fa8fb57..956295e 100644
+index fa8fb57..38354c2 100644
 --- a/src/store/gui/types.ts
 +++ b/src/store/gui/types.ts
-@@ -106,6 +106,10 @@ export interface GuiState {
+@@ -106,6 +106,13 @@ export interface GuiState {
          theme: string
          logo: string
          primary: string
@@ -15386,9 +16546,59 @@ index fa8fb57..956295e 100644
 +        jksBackground: string
 +        jksPrinter: string
 +        jksUnit: string
++        /** The buttons in the boxes Macros and Move of the board. Null until the user picks. */
++        deckMacros: string[] | null
++        deckMove: string[] | null
          displayCancelPrint: boolean
          lockSlidersOnTouchDevices: boolean
          lockSlidersDelay: number
+diff --git a/src/store/printer/actions.ts b/src/store/printer/actions.ts
+index 8c35352..34ac3a3 100644
+--- a/src/store/printer/actions.ts
++++ b/src/store/printer/actions.ts
+@@ -27,6 +27,9 @@ function invalidateInit(): void {
+     pendingInit = null
+ }
+ 
++/** Steps you press a few times in a row on purpose: a move of the head or a small step of the Z offset */
++const REPEATABLE_COMMAND = /(^|\n)\s*(G0|G1|_CLIENT_LINEAR_MOVE|SET_GCODE_OFFSET)\b/i
++
+ export const actions: ActionTree<PrinterState, RootState> = {
+     invalidateInit,
+ 
+@@ -147,11 +150,21 @@ export const actions: ActionTree<PrinterState, RootState> = {
+         commit('setEndstops', endstops)
+     },
+ 
+-    async sendGcode({ dispatch }, script: string): Promise<void> {
++    /**
++     * JKS Deck: the same command waits for its answer before it is sent again. So a hundred presses while the computer
++     * or the printer lags don't become a hundred moves. Its entry in the loadings also lets a button show it is busy.
++     */
++    async sendGcode({ commit, dispatch, rootState }, script: string): Promise<void> {
++        const loading = `gcode:${script}`
++        const waiting = rootState.socket?.loadings?.filter((name) => name === loading).length ?? 0
++        const isStop = script.toLowerCase().trim() === EMERGENCY_STOP_COMMAND
++        if (!isStop && waiting >= (REPEATABLE_COMMAND.test(script) ? 3 : 1)) return
++
++        commit('socket/addLoading', { name: loading }, { root: true })
+         await dispatch('server/addEvent', { message: script, type: 'command' }, { root: true })
+ 
+         try {
+-            if (script.toLowerCase().trim() === EMERGENCY_STOP_COMMAND) {
++            if (isStop) {
+                 await Vue.$socket.request('printer.emergency_stop')
+                 return
+             }
+@@ -159,6 +172,8 @@ export const actions: ActionTree<PrinterState, RootState> = {
+             await Vue.$socket.request('printer.gcode.script', { script })
+         } catch (e) {
+             logError('Failed to send the G-Code', script, e)
++        } finally {
++            commit('socket/removeLoading', { name: loading }, { root: true })
+         }
+     },
+ 
 diff --git a/src/store/server/actions.ts b/src/store/server/actions.ts
 index 58ad066..c3ab9a0 100644
 --- a/src/store/server/actions.ts
@@ -15461,6 +16671,197 @@ index 842308c..3c982c3 100644
      {
          name: 'klipper',
          displayName: 'Klipper',
+diff --git a/tests/components/deck/DeckMove.spec.ts b/tests/components/deck/DeckMove.spec.ts
+new file mode 100644
+index 0000000..43c296c
+--- /dev/null
++++ b/tests/components/deck/DeckMove.spec.ts
+@@ -0,0 +1,185 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import Vue from 'vue'
++import Vuex, { Store } from 'vuex'
++import DeckMove from '@/components/deck/DeckMove.vue'
++import { levelState } from '@/jks/deck'
++
++vi.mock('@/plugins/i18n', () => ({ default: {} }))
++vi.mock('@/plugins/router', () => ({ default: {} }))
++Vue.use(Vuex)
++
++interface Setup {
++    has?: ('z_tilt' | 'z_tilt_ng' | 'quad_gantry_level')[]
++    applied?: boolean
++    homed?: string
++    state?: string
++    loadings?: string[]
++    picks?: string[]
++    ready?: boolean
++}
++
++const sent = vi.fn()
++let open: Vue[] = []
++
++const mount = ({
++    has = ['z_tilt'],
++    applied,
++    homed = 'xyz',
++    state = 'standby',
++    loadings = [],
++    ready = true,
++    picks,
++}: Setup) => {
++    const printer: Record<string, unknown> = {
++        toolhead: { homed_axes: homed },
++        print_stats: { state },
++        ...Object.fromEntries(has.map((name) => [name, { applied }])),
++    }
++    const socket = { loadings: [...loadings], isConnected: true }
++    const store = new Store({
++        state: { gui: { control: {}, uiSettings: { deckMove: picks ?? null } } },
++        modules: {
++            server: { namespaced: true, state: { klippy_connected: true, klippy_state: ready ? 'ready' : 'shutdown' } },
++            socket: {
++                namespaced: true,
++                state: socket,
++                mutations: {
++                    add: (s, name) => s.loadings.push(name),
++                    remove: (s, name) => (s.loadings = s.loadings.filter((entry: string) => entry !== name)),
++                },
++                actions: {
++                    addLoading: ({ commit }, { name }) => commit('add', name),
++                    removeLoading: ({ commit }, { name }) => commit('remove', name),
++                },
++            },
++            printer: {
++                namespaced: true,
++                state: printer,
++                getters: {
++                    hasZTilt: () => has.some((name) => name !== 'quad_gantry_level'),
++                    hasQuadGantryLevel: () => has.includes('quad_gantry_level'),
++                },
++                actions: { sendGcode: (_, gcode) => sent(gcode) },
++            },
++        },
++    })
++    // the frame around the box and the icons of Vuetify are not what is tested here
++    const Test = Vue.extend(DeckMove).extend({
++        components: {
++            DeckBox: {
++                render(h: Vue.CreateElement) {
++                    return h('div', (this as unknown as Vue).$slots.default)
++                },
++            },
++        },
++    })
++    Vue.component('VIcon', {
++        render(h) {
++            return h('i')
++        },
++    })
++    const view = new Test({ store }).$mount()
++    open.push(view)
++
++    return {
++        view,
++        buttons: () => [...view.$el.querySelectorAll<HTMLButtonElement>('.deck-move__extra button:not(.deck-choose)')],
++    }
++}
++
++afterEach(() => {
++    open.forEach((view) => view.$destroy())
++    open = []
++    sent.mockReset()
++})
++
++describe('the levelling button of the Move box', () => {
++    it('is only there when the printer can level itself', () => {
++        expect(mount({ has: [] }).buttons()[0].textContent).toContain('Home X')
++        expect(mount({ has: ['z_tilt'] }).buttons()[0].textContent).toContain('Z tilt')
++        expect(mount({ has: ['quad_gantry_level'] }).buttons()[0].textContent).toContain('Gantry level')
++    })
++
++    it('says whether it was done since the motors came on', () => {
++        const label = (setup: Setup) => mount(setup).buttons()[0].getAttribute('aria-label')
++        expect(label({ applied: true })).toBe('Z tilt, done')
++        expect(label({ applied: false })).toBe('Z tilt, not done yet')
++        expect(label({ applied: false, has: ['z_tilt_ng'] })).toBe('Z tilt, not done yet')
++        expect(label({ applied: true, has: ['quad_gantry_level'] })).toBe('Gantry level, done')
++        // a printer that doesn't say it: no claim
++        expect(label({})).toBe('Z tilt')
++    })
++
++    it('stands out only as long as it has to be done', () => {
++        expect(mount({ applied: false }).buttons()[0].className).toContain('is-todo')
++        expect(mount({ applied: true }).buttons()[0].className).not.toContain('is-todo')
++    })
++
++    it('is off in a print, before homing, while something moves and when Klipper is not ready', () => {
++        const off = (setup: Setup) => mount(setup).buttons()[0].disabled
++        expect(off({})).toBe(false)
++        expect(off({ state: 'printing' })).toBe(true)
++        expect(off({ state: 'paused' })).toBe(true)
++        expect(off({ homed: '' })).toBe(true)
++        expect(off({ homed: 'xy' })).toBe(true)
++        expect(off({ loadings: ['homeAll'] })).toBe(true)
++        expect(off({ ready: false })).toBe(true)
++    })
++
++    it.each([
++        ['z_tilt', 'Z_TILT_ADJUST'],
++        ['quad_gantry_level', 'QUAD_GANTRY_LEVEL'],
++    ] as const)('sends one command for %s and is busy until it is done', async (name, command) => {
++        let finish = () => {}
++        sent.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)))
++        const { buttons } = mount({ has: [name], applied: false })
++        buttons()[0].click()
++        await vi.waitFor(() => expect(buttons()[0].getAttribute('aria-busy')).toBe('true'))
++        expect(buttons()[0].disabled).toBe(true)
++        buttons()[0].click()
++        expect(sent.mock.calls).toEqual([[command]])
++        finish()
++        await vi.waitFor(() => expect(buttons()[0].disabled).toBe(false))
++    })
++})
++
++describe('the other buttons of the Move box', () => {
++    const press = (setup: Setup, label: string) => {
++        const button = mount(setup)
++            .buttons()
++            .find((entry) => entry.getAttribute('aria-label') === label)
++        button?.click()
++
++        return button
++    }
++
++    it('homes one axis, Z only when X and Y are known', async () => {
++        press({ homed: '' }, 'Home X')
++        await vi.waitFor(() => expect(sent.mock.calls).toEqual([['G28 X']]))
++        expect(press({ homed: '' }, 'Home Z')?.disabled).toBe(true)
++        expect(press({ homed: 'xy' }, 'Home Z')?.disabled).toBe(false)
++    })
++
++    it('turns the motors off without a question, but never in a print', () => {
++        press({}, 'Motors off')
++        expect(sent.mock.calls).toEqual([['M84']])
++        expect(press({ state: 'printing' }, 'Motors off')?.disabled).toBe(true)
++        expect(press({ state: 'paused' }, 'Motors off')?.disabled).toBe(true)
++    })
++
++    it('shows what was picked, in that order, and leaves out what the printer does not have', () => {
++        const labels = mount({ picks: ['M84', 'QUAD_GANTRY_LEVEL', 'Z_TILT_ADJUST'] }).buttons()
++        expect(labels.map((button) => button.textContent?.trim())).toEqual(['Motors off', 'Z tilt'])
++        expect(mount({ picks: [] }).buttons()).toHaveLength(0)
++    })
++})
++
++describe('levelState', () => {
++    it('only says what the printer reports', () => {
++        expect(levelState(true, false)).toBe('done')
++        expect(levelState(false, false)).toBe('todo')
++        expect(levelState(undefined, false)).toBe('unknown')
++        expect(levelState(true, true)).toBe('busy')
++    })
++})
 diff --git a/tests/jks/calibrate.spec.ts b/tests/jks/calibrate.spec.ts
 new file mode 100644
 index 0000000..ebd9042
@@ -15654,6 +17055,129 @@ index 0000000..33ef179
 +        const node = box(470, 660, 12, 12)
 +        expect(circuitWire('job', box(0, 700, 1400, 60), node, board, 0)).toBeNull()
 +        expect(circuitWire('jks', box(0, 700, 1400, 60), node, board, 0)?.path).toMatch(/^M\d/)
++    })
++})
+diff --git a/tests/jks/deckMacros.spec.ts b/tests/jks/deckMacros.spec.ts
+new file mode 100644
+index 0000000..2b55547
+--- /dev/null
++++ b/tests/jks/deckMacros.spec.ts
+@@ -0,0 +1,117 @@
++import { describe, expect, it } from 'vitest'
++import { FIRST_MACROS, macroChoices, macroLabel, MOST_MACROS, moveChoices, picked } from '@/jks/deckMacros'
++import { Settle } from '@/jks/settle'
++import { cameraRatio, gateSpoolCommand, spoolColor, spoolLeft } from '@/jks/deck'
++import type { JksButton } from '@/jks/macros'
++import type { SpoolmanSpool } from '@/types/spoolman'
++
++const jks = [
++    { command: '_JKS_PARK_MENU', label: 'Park toolhead' },
++    { command: 'JKS_DRY', label: 'Dry a spool' },
++] as JksButton[]
++
++describe('the macros box', () => {
++    const choices = macroChoices(['Z_TILT_ADJUST', 'BED_MESH_CALIBRATE'], jks, [
++        'ZEBRA',
++        'CLEAN_NOZZLE',
++        '_HIDDEN',
++        'PAUSE',
++        'M600',
++        'JKS_LOAD',
++        'Z_TILT_ADJUST',
++    ])
++
++    it('offers levelling, JKS and the own macros, each one once', () => {
++        expect(choices.map(({ command }) => command)).toEqual([
++            'Z_TILT_ADJUST',
++            'BED_MESH_CALIBRATE',
++            '_JKS_PARK_MENU',
++            'JKS_DRY',
++            'CLEAN_NOZZLE',
++            'ZEBRA',
++        ])
++    })
++
++    it('starts with a short list and keeps to a pick', () => {
++        const commands = (picks: unknown) => picked(picks, choices, MOST_MACROS).map(({ command }) => command)
++        expect(commands(FIRST_MACROS)).toEqual(['BED_MESH_CALIBRATE', '_JKS_PARK_MENU', 'JKS_DRY'])
++        expect(commands(['ZEBRA', 'GONE', 'ZEBRA', 'JKS_DRY'])).toEqual(['ZEBRA', 'JKS_DRY'])
++        expect(commands('rubbish')).toEqual([])
++        const many = macroChoices(
++            [],
++            [],
++            Array.from({ length: 30 }, (_, i) => `MACRO_${i}`)
++        )
++        const all = many.map(({ command }) => command)
++        expect(picked(all, many, MOST_MACROS)).toHaveLength(MOST_MACROS)
++    })
++
++    it('makes a readable label', () => {
++        expect(macroLabel('CLEAN_NOZZLE')).toBe('Clean nozzle')
++        expect(macroLabel('LOAD_PLA')).toBe('Load PLA')
++    })
++
++    it('has homing and motors off for Move, with levelling only where the printer has it', () => {
++        expect(moveChoices([]).map(({ command }) => command)).toEqual(['G28 X', 'G28 Y', 'G28 Z', 'M84'])
++        expect(moveChoices(['QUAD_GANTRY_LEVEL'])[0].label).toBe('Gantry level')
++    })
++})
++
++describe('presses that come too late', () => {
++    it('leaves out what was pressed before or right after the change', () => {
++        const settle = new Settle()
++        expect(settle.early({ timeStamp: 1 })).toBe(false)
++        settle.start(10000)
++        expect(settle.early({ timeStamp: 4000 })).toBe(true)
++        expect(settle.early({ timeStamp: 10300 })).toBe(true)
++        // the same row goes on
++        expect(settle.early({ timeStamp: 10700 })).toBe(true)
++        // after a pause it counts again
++        expect(settle.early({ timeStamp: 11300 })).toBe(false)
++        expect(settle.early()).toBe(false)
++    })
++
++    it('does not block somebody for ever who keeps pressing', () => {
++        const settle = new Settle()
++        settle.start(0)
++        const taken = Array.from({ length: 50 }, (_, i) => i * 100).filter((timeStamp) => !settle.early({ timeStamp }))
++        expect(taken[0]).toBe(3000)
++    })
++})
++
++describe('the shape of the camera', () => {
++    it('believes the picture, then the setting', () => {
++        expect(cameraRatio(1280 / 720, '4:3', 0)).toBe(1.778)
++        expect(cameraRatio(1280 / 720, '4:3', 270)).toBe(0.563)
++        expect(cameraRatio(null, '4:3', 0)).toBe(1.333)
++        expect(cameraRatio(null, '4/3', 90)).toBe(0.75)
++        expect(cameraRatio(null, 'x', undefined)).toBe(1.778)
++        expect(cameraRatio(null, null, 180)).toBe(1.778)
++    })
++})
++
++describe('a spool of Spoolman', () => {
++    const spool = (more: object = {}, filament: object = {}) =>
++        ({ id: 5, remaining_weight: 250.4, ...more, filament: { id: 1, weight: 1000, ...filament } }) as SpoolmanSpool
++
++    it('says what is left', () => {
++        expect(spoolLeft(spool())).toEqual({ grams: 250, percent: 25 })
++        expect(spoolLeft(spool({ initial_weight: 500 }))).toEqual({ grams: 250, percent: 50 })
++        expect(spoolLeft(spool({ remaining_weight: -3 }))).toEqual({ grams: 0, percent: 0 })
++        expect(spoolLeft(spool({}, { weight: undefined }))).toEqual({ grams: 250, percent: null })
++        expect(spoolLeft(spool({ remaining_weight: undefined }))).toBeNull()
++    })
++
++    it('has a color, also with more than one', () => {
++        expect(spoolColor(spool({}, { color_hex: 'aa0011' }))).toBe('#aa0011')
++        expect(spoolColor(spool({}, { multi_color_hexes: '00ff00,ff0000' }))).toBe('#00ff00')
++        expect(spoolColor(spool())).toBeNull()
++    })
++
++    it('goes into a gate, and its name cannot become a command', () => {
++        const command = gateSpoolCommand(2, spool({}, { name: 'Red"\nM112;', material: 'PLA', color_hex: 'aa0011' }))
++        expect(command).toBe(
++            'MMU_GATE_MAP GATE=2 SPOOLID=5 NAME="RedM112" MATERIAL="PLA" COLOR="aa0011" TEMP=-1 QUIET=1'
++        )
 +    })
 +})
 diff --git a/tests/jks/life.spec.ts b/tests/jks/life.spec.ts
@@ -16611,13 +18135,25 @@ index 8d6c865..4f2b244 100644
          const onClose = vi.fn()
          const client = createOpenSocket({ maxReconnects: 0 }, { onClose })
 diff --git a/tests/store/files/actions.spec.ts b/tests/store/files/actions.spec.ts
-index 6e48c12..956f4d1 100644
+index 6e48c12..dccb639 100644
 --- a/tests/store/files/actions.spec.ts
 +++ b/tests/store/files/actions.spec.ts
-@@ -571,6 +571,33 @@ describe('files/actions', () => {
+@@ -571,6 +571,45 @@ describe('files/actions', () => {
              expect(loadings.sort()).toEqual(['+configFileUpload', '+gcodeUpload', '-configFileUpload', '-gcodeUpload'])
          })
  
++        it('takes the same file once while it is on its way, also after a hundred presses', async () => {
++            const store = createStore()
++            const file = upload('a.gcode').file
++            const again = () => ({ file, root: 'gcodes', path: '', print: true })
++            const all = Array.from({ length: 100 }, () => store.dispatch('files/uploadFiles', { files: [again()] }))
++            await vi.waitFor(() => expect(pending).toHaveLength(1))
++            expect(filesState(store).upload.maxNumber).toBe(1)
++            await finishNext()
++            await Promise.all(all)
++            expect(axios.post).toHaveBeenCalledTimes(1)
++        })
++
 +        it('asks for a print only for the file that should print, and marks it when it has arrived', async () => {
 +            const store = createStore()
 +            const files = [{ ...upload('print.gcode'), print: true }, upload('keep.gcode')]
@@ -16670,6 +18206,69 @@ index f17e1fa..8a0dbca 100644
              key: `presets.presets.${ids[0]}`,
              value: { name: 'PETG', gcode: '', values: {} },
          })
+diff --git a/tests/store/printer/actions.spec.ts b/tests/store/printer/actions.spec.ts
+index 4becac0..36fb6fe 100644
+--- a/tests/store/printer/actions.spec.ts
++++ b/tests/store/printer/actions.spec.ts
+@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ import Vue from 'vue'
+ import Vuex, { Store } from 'vuex'
+ import { getDefaultState, printer } from '@/store/printer'
++import { mutations as socketMutations } from '@/store/socket/mutations'
+ import type { PrinterState } from '@/store/printer/types'
+ import type { PrinterInfo } from '@/types/moonraker/PrinterRPC'
+ 
+@@ -66,7 +67,12 @@ const createStore = () => {
+             },
+             socket: {
+                 namespaced: true,
+-                mutations: { clearLoadings: () => undefined },
++                state: () => ({ loadings: [] as string[] }),
++                mutations: {
++                    addLoading: socketMutations.addLoading,
++                    removeLoading: socketMutations.removeLoading,
++                    clearLoadings: () => undefined,
++                },
+             },
+             gui: {
+                 namespaced: true,
+@@ -403,6 +409,36 @@ describe('printer/actions', () => {
+             expect(request).toHaveBeenCalledWith('printer.gcode.script', { script: 'G28' })
+         })
+ 
++        it('sends a command once, however often it is pressed before the answer', async () => {
++            let answer = () => {}
++            responders['printer.gcode.script'] = () => new Promise<void>((resolve) => (answer = resolve))
++            const store = createStore()
++            const scripts = () => request.mock.calls.filter(([method]) => method === 'printer.gcode.script').length
++            const all = Array.from({ length: 1000 }, () => store.dispatch('printer/sendGcode', 'LOAD_FILAMENT'))
++            await vi.waitFor(() => expect(scripts()).toBe(1))
++            answer()
++            await Promise.all(all)
++            expect(scripts()).toBe(1)
++
++            const later = store.dispatch('printer/sendGcode', 'LOAD_FILAMENT')
++            await vi.waitFor(() => expect(scripts()).toBe(2))
++            answer()
++            await later
++        })
++
++        it('keeps a few steps of the head, not a thousand, and no more than one of the Z probe', async () => {
++            responders['printer.gcode.script'] = () => new Promise<void>(() => {})
++            const store = createStore()
++            for (let i = 0; i < 1000; i++) {
++                store.dispatch('printer/sendGcode', 'SAVE_GCODE_STATE NAME=a\nG91\nG1 X10 F6000')
++                store.dispatch('printer/sendGcode', 'TESTZ Z=-0.1')
++            }
++            await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThanOrEqual(4))
++            const sent = request.mock.calls.map(([, params]) => String(params?.script))
++            expect(sent.filter((script) => script.includes('G1 X10'))).toHaveLength(3)
++            expect(sent.filter((script) => script.startsWith('TESTZ'))).toHaveLength(1)
++        })
++
+         it('sends an emergency stop for M112', async () => {
+             await createStore().dispatch('printer/sendGcode', ' m112 ')
+ 
 diff --git a/tests/store/server/history/actions.spec.ts b/tests/store/server/history/actions.spec.ts
 index bff4af9..57e7767 100644
 --- a/tests/store/server/history/actions.spec.ts
@@ -16716,10 +18315,10 @@ index 12814f9..1e413a9 100644
      })
 diff --git a/tools/check_looks.mjs b/tools/check_looks.mjs
 new file mode 100644
-index 0000000..e0a2f76
+index 0000000..6580e47
 --- /dev/null
 +++ b/tools/check_looks.mjs
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,413 @@
 +/**
 + * Looks at every theme of JKS Deck in a real browser: is everything there, in reach and readable?
 + *
@@ -16846,8 +18445,14 @@ index 0000000..e0a2f76
 +                .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 12.9)
 +                .map((el) => el.textContent.trim().slice(0, 20)),
 +        out: () =>
-+            [...document.querySelectorAll('.deck-box button, .deck-box input, .deck-box p, .deck-box__title')]
++            [
++                ...document.querySelectorAll(
++                    '.deck-box button, .deck-box input, .deck-box p, .deck-box__title, .deck-files'
++                ),
++            ]
 +                .filter(seen)
++                // the list of files scrolls in its box
++                .filter((el) => !el.closest('.deck-files li'))
 +                .filter((el) => {
 +                    const a = el.getBoundingClientRect()
 +                    const box = el.closest('.deck-box').getBoundingClientRect()
@@ -16861,8 +18466,30 @@ index 0000000..e0a2f76
 +        cut: () =>
 +            [...document.querySelectorAll('.deck-board *, .deck-nav *')]
 +                .filter((el) => seen(el) && !el.children.length && getComputedStyle(el).textOverflow === 'ellipsis')
-+                .filter((el) => el.scrollWidth > el.clientWidth + 1 && !el.textContent.includes('lighthouse'))
++                .filter(
++                    (el) =>
++                        el.scrollWidth > el.clientWidth + 1 &&
++                        !el.textContent.includes('lighthouse') &&
++                        !el.closest('.deck-files')
++                )
 +                .map((el) => el.textContent.trim().slice(0, 24)),
++        /** the camera shows its whole picture: the box has the same shape */
++        camera: async () => {
++            // it only loads while you can see it
++            const box = document.querySelector('.deck-camera')
++            box?.scrollIntoView({ block: 'center' })
++            const loaded = () => box?.querySelector('img, video')?.naturalWidth
++            for (let i = 0; i < 30 && !loaded(); i++) await new Promise((resolve) => setTimeout(resolve, 100))
++            await new Promise((resolve) => setTimeout(resolve, 200))
++            scrollTo(0, 0)
++            const picture = box?.querySelector('img, video')
++            if (!picture?.naturalWidth) return 'no picture'
++            const turned = box.classList.contains('deck-camera--turned')
++            const real = picture.naturalWidth / picture.naturalHeight
++            const shape = box.clientWidth / box.clientHeight
++
++            return Math.abs(shape / (turned ? 1 / real : real) - 1) < 0.03 ? '' : `shape ${shape.toFixed(2)}`
++        },
 +        /** can every control be scrolled to and hit? Something else may lie over it. */
 +        covered: () =>
 +            [...document.querySelectorAll('.deck-board button, .deck-board input')].filter(seen).flatMap((el) => {
@@ -16963,11 +18590,12 @@ index 0000000..e0a2f76
 +
 +async function check(theme, first) {
 +    // printers of its own: a popup of JKS shows on every screen of a printer
-+    const PORT = 7391 + 2 * themes.indexOf(theme)
-+    const printers = ['1', 'idle'].map((PRINT, i) =>
++    const PORT = 7391 + 3 * themes.indexOf(theme)
++    const kinds = [{ PRINT: '1' }, { PRINT: 'idle' }, { PRINT: 'idle', CAM: 'turned', GATES: '0', LEVEL: 'todo' }]
++    const printers = kinds.map((kind, i) =>
 +        spawn('node', ['tools/fake_moonraker.mjs', DIST, String(PORT + i)], {
 +            stdio: 'ignore',
-+            env: { ...process.env, PRINT },
++            env: { ...process.env, ...kind },
 +        })
 +    )
 +    running.push(...printers)
@@ -16987,6 +18615,7 @@ index 0000000..e0a2f76
 +        for (const [state, port] of [
 +            ['printing', PORT],
 +            ['idle', PORT + 1],
++            ['camera on its side', PORT + 2],
 +        ]) {
 +            const where = `${size}, ${state}`
 +            await chrome.go(port, '/')
@@ -17006,7 +18635,9 @@ index 0000000..e0a2f76
 +            say(
 +                where,
 +                'box missing',
-+                'nozzle bed fan job filament camera move console jks'.split(' ').filter((box) => !boxes.includes(box))
++                'nozzle bed fan job filament camera move macros console jks'
++                    .split(' ')
++                    .filter((box) => !boxes.includes(box))
 +            )
 +            // the first theme shows what there is; the others must have the same
 +            first[where] ??= { theme, functions }
@@ -17020,6 +18651,8 @@ index 0000000..e0a2f76
 +            say(where, 'hard to read', await chrome.look(`poor('.deck-board, .deck-nav, .topbar')`))
 +            say(where, 'small text', await chrome.look('tiny()'))
 +            say(where, 'sticks out of its box', await chrome.look('out()'))
++            const camera = await chrome.look('camera()')
++            say(where, `camera: ${camera}`, !!camera)
 +            say(where, 'cut off', await chrome.look('cut()'))
 +            say(where, 'covered', await chrome.look('covered()'))
 +            await chrome.run('scrollTo(0, 0)')
@@ -18009,19 +19642,20 @@ HcmV?d00001
 
 diff --git a/tools/demo_print.mjs b/tools/demo_print.mjs
 new file mode 100644
-index 0000000..3bc78a7
+index 0000000..ef3c25f
 --- /dev/null
 +++ b/tools/demo_print.mjs
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,270 @@
 +// A sample print for the demo printer: PRINT=1 node tools/fake_moonraker.mjs dist 7180
 +// UNIT=LowRider and KIN=delta draw another filament unit and printer.
 +// PRINT=idle starts without a print, GATES=0 leaves the filament unit out, NO_PICTURE=1 the slicer's picture.
++// CAM=turned is a camera on its side, NO_SPOOLMAN=1 a printer without Spoolman.
 +import fs from 'node:fs'
 +
 +const COLORS = '1a1a1c f5f3ee 8a8f98 c8202f f47a1f ffc20e 2c9b4b 12a3a8 2459d9 7a3fc4 ff5fa8'.split(' ')
 +const LAYERS = 640
 +
-+export function demoPrint({ objects, settings, methods, put, webcams, tell, metadata, macros }) {
++export function demoPrint({ components, objects, settings, methods, put, webcams, tell, metadata, macros }) {
 +    const file = 'lighthouse_sample.gcode'
 +    const png = (name) => fs.readFileSync(new URL(name, import.meta.url))
 +    const size = (data) => `${data.readUInt32BE(16)}x${data.readUInt32BE(20)}`
@@ -18043,6 +19677,55 @@ index 0000000..3bc78a7
 +        estimated_time: 29000,
 +    })
 +
++    const names = 'first_layer_60mm cube_20mm_ABS overhang_fan_test bridge_speed_10-50 benchy phone_stand_v3'
++    for (const name of [...names.split(' '), 'a_very_long_name_of_a_print_that_does_not_fit_in_the_box'])
++        put(`gcodes/${name}.gcode`, '; sample, prints nothing\n')
++    const own = 'CLEAN_NOZZLE LIGHTS_ON LIGHTS_OFF LOAD_PLA TEST_SPEED PURGE_LINE CHAMBER_FAN PARTY_MODE'.split(' ')
++    for (const name of own) {
++        settings[`gcode_macro ${name.toLowerCase()}`] = { gcode: '', description: `${name} demo` }
++        objects[`gcode_macro ${name}`] = {}
++        objects.gcode.commands[name] = { help: `${name} demo` }
++    }
++    settings.bed_mesh = {}
++
++    if (!process.env.NO_SPOOLMAN) {
++        const spool = (id, name, material, color_hex, remaining_weight) => ({
++            id,
++            registered: '2026-01-01T00:00:00Z',
++            remaining_weight,
++            initial_weight: 1000,
++            used_weight: 1000 - remaining_weight,
++            archived: false,
++            filament: {
++                id,
++                registered: '2026-01-01T00:00:00Z',
++                name,
++                material,
++                color_hex,
++                density: 1.24,
++                diameter: 1.75,
++            },
++        })
++        const spools = [
++            spool(1, 'Sample Red PLA', 'PLA', 'c8202f', 80.4),
++            spool(2, 'Sample Blue PLA', 'PLA', '2459d9', 640),
++            spool(5, 'Sample Orange PLA', 'PLA', 'f47a1f', 325.2),
++        ]
++        let spool_id = 1
++        components.push('spoolman')
++        methods['server.spoolman.status'] = () => ({ spoolman_connected: true, pending_reports: [], spool_id })
++        methods['server.spoolman.get_spool_id'] = () => ({ spool_id })
++        methods['server.spoolman.post_spool_id'] = (params) => {
++            spool_id = params?.spool_id ?? null
++            tell({ spool_id }, 'notify_active_spool_set')
++            return { spool_id }
++        }
++        methods['server.spoolman.proxy'] = ({ path }) => {
++            const id = /spool\/(\d+)/.exec(path)?.[1]
++            return { response: id ? spools.find((entry) => entry.id === Number(id)) : spools, error: null }
++        }
++    }
++
 +    put('config/demo_camera.png', png('./demo_camera.png'))
 +    webcams.push({
 +        name: 'Sample camera',
@@ -18057,11 +19740,37 @@ index 0000000..3bc78a7
 +        snapshot_url: '/server/files/config/demo_camera.png',
 +        flip_horizontal: false,
 +        flip_vertical: false,
-+        rotation: 0,
-+        aspect_ratio: '16:9',
++        rotation: process.env.CAM === 'turned' ? 270 : 0,
++        // wrong on purpose: the Deck has to look at the picture itself
++        aspect_ratio: '4:3',
 +        extra_data: {},
 +        source: 'database',
 +    })
++
++    // Z tilt as Klipper has it: LEVEL=todo starts with it not done, LEVEL=qgl is a gantry on four motors, LEVEL=none has nothing
++    const level = process.env.LEVEL ?? 'done'
++    if (level !== 'none') {
++        const [name, command] =
++            level === 'qgl' ? ['quad_gantry_level', 'QUAD_GANTRY_LEVEL'] : ['z_tilt', 'Z_TILT_ADJUST']
++        const report = (applied, homed_axes) => {
++            objects[name] = { applied }
++            objects.toolhead = { ...objects.toolhead, homed_axes }
++            tell({ [name]: objects[name], toolhead: { homed_axes } })
++        }
++        settings[name] = {}
++        objects[name] = { applied: level === 'done' }
++        objects.gcode.commands[command] = {}
++        const run = methods['printer.gcode.script']
++        methods['printer.gcode.script'] = async (params) => {
++            if (params.script === command) {
++                await new Promise((resolve) => setTimeout(resolve, 3000))
++                report(true, 'xyz')
++            }
++            if (params.script === 'M84') report(false, '')
++            if (params.script === 'G28') report(objects[name].applied, 'xyz')
++            return run(params)
++        }
++    }
 +
 +    const gates = Number(process.env.GATES ?? 12)
 +    settings.fan = {}
@@ -18092,7 +19801,8 @@ index 0000000..3bc78a7
 +            gate_material: each((gate) => (empty(gate) ? '' : 'PLA')),
 +            gate_color: each((gate) => (empty(gate) ? '' : COLORS[gate % COLORS.length])),
 +            gate_temperature: each(() => 220),
-+            gate_spool_id: each(() => -1),
++            spoolman_support: 'push',
++            gate_spool_id: each((gate) => (gate === 4 ? 5 : -1)),
 +            gate_speed_override: each(() => 100),
 +            is_locked: false,
 +            reason_for_pause: '',
@@ -18208,10 +19918,10 @@ index 0000000..3bc78a7
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..5dfc456
+index 0000000..5271b9c
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,637 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -18617,9 +20327,8 @@ index 0000000..5dfc456
 +// The real little slicer does the work: JKS_SLICER=path/to/jks_slicer.py, and PYTHON=python
 +let slicer = null
 +let part = null
-+const tell = (params) => {
-+    for (const ws of clients)
-+        ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'notify_status_update', params: [params, now()] }))
++const tell = (params, method = 'notify_status_update') => {
++    for (const ws of clients) ws.send(JSON.stringify({ jsonrpc: '2.0', method, params: [params, now()] }))
 +}
 +const set = (macro, values) => {
 +    const key = `gcode_macro ${macro}`
@@ -18729,7 +20438,17 @@ index 0000000..5dfc456
 +// PRINT=1: a sample print that goes on, on a printer with a fan, a camera picture and a filament unit (GATES=12)
 +if (process.env.PRINT) {
 +    const { demoPrint } = await import('./demo_print.mjs')
-+    demoPrint({ objects, settings, methods, put, webcams, tell, metadata, macros })
++    demoPrint({ components: COMPONENTS, objects, settings, methods, put, webcams, tell, metadata, macros })
++}
++
++// SLOW=1500: the printer answers a command after that many ms, to see what impatient presses do
++if (process.env.SLOW) {
++    const run = methods['printer.gcode.script']
++    methods['printer.gcode.script'] = async (params) => {
++        const answer = await run(params)
++        await new Promise((resolve) => setTimeout(resolve, Number(process.env.SLOW)))
++        return answer
++    }
 +}
 +
 +const TYPES = {
@@ -18826,12 +20545,12 @@ index 0000000..5dfc456
 +new WebSocketServer({ server, path: '/websocket' }).on('connection', (ws) => {
 +    clients.add(ws)
 +    ws.on('close', () => clients.delete(ws))
-+    ws.on('message', (raw) => {
++    ws.on('message', async (raw) => {
 +        const m = JSON.parse(raw)
 +        const reply = { jsonrpc: '2.0', id: m.id }
 +        try {
 +            if (!methods[m.method]) throw { code: -32601, message: `Method not found: ${m.method}` }
-+            reply.result = methods[m.method](m.params ?? {})
++            reply.result = await methods[m.method](m.params ?? {})
 +        } catch (e) {
 +            console.log(`no answer for ${m.method}: ${e.message}`)
 +            reply.error = { code: e.code === 404 ? -32601 : (e.code ?? 500), message: e.message }
