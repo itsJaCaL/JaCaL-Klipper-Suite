@@ -5506,10 +5506,10 @@ index 0000000..4320850
 +}
 diff --git a/src/assets/styles/looks/drawings.css b/src/assets/styles/looks/drawings.css
 new file mode 100644
-index 0000000..5a128b7
+index 0000000..4c291cf
 --- /dev/null
 +++ b/src/assets/styles/looks/drawings.css
-@@ -0,0 +1,641 @@
+@@ -0,0 +1,661 @@
 +/* The drawings: machine (circuit-), tower and scene, with the wires. Only the --t- values and the choices of a theme. */
 +.circuit-drawing {
 +    display: block;
@@ -5549,6 +5549,23 @@ index 0000000..5a128b7
 +.circuit-far {
 +    stroke-width: 1.5;
 +    opacity: 0.75;
++}
++/* seen a bit from above: the front, what lies flat, what stands at the side, and what is in the shade */
++.circuit-face {
++    fill: var(--t-page);
++}
++.circuit-top,
++.circuit-line:not(.circuit-head) > .circuit-glide > .circuit-solid:not(rect) {
++    fill: color-mix(in srgb, var(--t-line) 45%, var(--t-page));
++}
++.circuit-side {
++    fill: color-mix(in srgb, var(--t-line) 24%, var(--t-page));
++}
++.circuit-back {
++    fill: color-mix(in srgb, var(--t-line) 10%, var(--t-page));
++}
++.circuit-line :is(.circuit-side, .circuit-back, .is-thin) {
++    stroke-width: 2;
 +}
 +.circuit-nozzle {
 +    fill: var(--t-line);
@@ -5787,6 +5804,9 @@ index 0000000..5a128b7
 +.t-style-ink .circuit-head rect {
 +    fill: var(--t-ink-frame);
 +}
++.t-style-ink .circuit-face:not(rect) {
++    fill: var(--t-ink-inside);
++}
 +.t-style-ink .circuit-head circle {
 +    fill: var(--t-panel);
 +}
@@ -5848,7 +5868,7 @@ index 0000000..5a128b7
 +.t-style-pixel .circuit-line rect {
 +    rx: 0;
 +}
-+.t-style-pixel .circuit-line > rect:nth-of-type(2) {
++.t-style-pixel .circuit-line[data-kind] > rect:nth-of-type(2) {
 +    fill: var(--t-panel);
 +}
 +.t-style-pixel .circuit-tube {
@@ -10294,10 +10314,10 @@ index 0000000..dc98ab2
 +</script>
 diff --git a/src/components/looks/MachineDrawing.vue b/src/components/looks/MachineDrawing.vue
 new file mode 100644
-index 0000000..8262c89
+index 0000000..7203271
 --- /dev/null
 +++ b/src/components/looks/MachineDrawing.vue
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,394 @@
 +<template>
 +    <svg
 +        class="circuit-drawing"
@@ -10315,9 +10335,12 @@ index 0000000..8262c89
 +        </defs>
 +        <g class="circuit-line" :data-kind="printerKind">
 +            <template v-if="printerKind === 'slinger'">
-+                <path d="M84 500V176h20v324M416 500V176h20v324M104 176h312M104 194h312" />
-+                <rect x="60" y="500" width="400" height="50" rx="10" />
-+                <path d="M226 466v34M294 466v34" />
++                <path d="M84 176l12-10h328l12 10z" class="circuit-top" />
++                <path d="M104 176l10-8v320l-10 6zM416 176l-10-8v320l10 6z" class="circuit-side" />
++                <path d="M60 502l32-28h336l32 28z" class="circuit-top" />
++                <path d="M84 488V176h20v312zM416 488V176h20v312zM104 176h312v18H104z" class="circuit-face" />
++                <rect x="60" y="500" width="400" height="50" rx="10" class="circuit-face" />
++                <path d="M226 470v20M294 470v20" />
 +                <g class="circuit-glide" :style="shift(0, headY)">
 +                    <path d="M104 30h312M104 42h312" />
 +                    <rect x="78" y="22" width="32" height="28" rx="4" class="circuit-solid" />
@@ -10325,9 +10348,11 @@ index 0000000..8262c89
 +                </g>
 +            </template>
 +            <template v-else-if="printerKind === 'delta'">
-+                <path d="M84 158h352l24 22H60zM60 500h400v50H60z" />
++                <path d="M60 500l32-26h336l32 26z" class="circuit-top" />
++                <path d="M252 180v294M268 180v294" class="circuit-far" />
++                <path d="M84 158h352l24 22H60z" class="circuit-top" />
++                <path d="M60 500h400v50H60z" class="circuit-face" />
 +                <path d="M84 180v320M100 180v320M420 180v320M436 180v320" />
-+                <path d="M252 180v320M268 180v320" class="circuit-far" />
 +                <template v-for="tower in towers">
 +                    <path
 +                        :key="`${tower.x}-arm`"
@@ -10345,8 +10370,14 @@ index 0000000..8262c89
 +                </template>
 +            </template>
 +            <template v-else>
-+                <rect x="60" y="150" width="400" height="400" rx="14" />
++                <path d="M66 153l38-27h312l38 27z" class="circuit-top" />
++                <rect x="60" y="150" width="400" height="400" rx="14" class="circuit-face" />
 +                <rect x="82" y="172" width="356" height="318" rx="6" />
++                <!-- the room inside: two walls, the ceiling, the floor and the back -->
++                <path d="M85 175l37 31v238l-37 43zM435 175l-37 31v238l37 43z" class="circuit-side" />
++                <path d="M85 175h350l-37 31H122z" class="circuit-back" />
++                <path d="M85 487h350l-37-43H122z" class="circuit-top is-thin" />
++                <path d="M122 206h276v238H122z" class="circuit-face is-thin" />
 +                <path d="M60 512h400" />
 +                <path v-if="printerKind === 'bed'" d="M104 172v318M416 172v318" class="circuit-far" />
 +                <path v-if="printerKind === 'gantry'" d="M94 172v318M426 172v318" class="circuit-far" />
@@ -10362,8 +10393,11 @@ index 0000000..8262c89
 +            <rect x="200" y="521" width="120" height="16" rx="4" />
 +            <g class="circuit-glide" :style="shift(0, bedDown)">
 +                <path :d="bedPath" class="circuit-solid" />
++                <path
++                    :d="printerKind === 'slinger' ? 'M114 462h292v8H114z' : 'M98 462h324v8H98z'"
++                    class="circuit-face" />
 +                <path :d="bedPath" class="circuit-hot" :style="{ opacity: bedGlow * 0.75 }" />
-+                <path v-if="printerKind === 'gantry' || printerKind === 'plain'" d="M130 466v24M390 466v24" />
++                <path v-if="printerKind === 'gantry' || printerKind === 'plain'" d="M130 470v17M390 470v17" />
 +            </g>
 +        </g>
 +        <g
@@ -10434,6 +10468,8 @@ index 0000000..8262c89
 +                fill="url(#circuit-heat)"
 +                :style="{ opacity: nozzleGlow }" />
 +            <g class="circuit-line circuit-head">
++                <path d="M32 4l7-12v50l-7 12z" class="circuit-side" />
++                <path d="M-30 1l9-11h58l-6 11z" class="circuit-top" />
 +                <rect x="-32" y="0" width="64" height="56" rx="6" />
 +                <template v-if="pixel">
 +                    <path class="circuit-eyes" d="M-16 14h12v16h-12zM8 14h12v16h-12zM-8 38h24v4h-24z" />
@@ -10599,7 +10635,7 @@ index 0000000..8262c89
 +    }
 +
 +    get bedPath(): string {
-+        return this.printerKind === 'slinger' ? 'M128 452h264l14 14H114z' : 'M112 452h296l14 14H98z'
++        return this.printerKind === 'slinger' ? 'M140 438h240l26 24H114z' : 'M126 438h268l28 24H98z'
 +    }
 +
 +    get headX_(): number {
@@ -10635,8 +10671,8 @@ index 0000000..8262c89
 +            { name: 'filament', x: this.unitEdges[0], y: 84 },
 +            { name: 'jks', x: 60, y: 531 },
 +            { name: 'console', x: 460, y: 531 },
-+            { name: 'bed', x: 134, y: 459 + this.bedDown },
-+            { name: 'job', x: this.showPart ? 224 : 200, y: (this.showPart ? 430 : 459) + this.bedDown },
++            { name: 'bed', x: 134, y: 452 + this.bedDown },
++            { name: 'job', x: this.showPart ? 224 : 200, y: (this.showPart ? 430 : 452) + this.bedDown },
 +        ]
 +    }
 +
@@ -10659,7 +10695,7 @@ index 0000000..8262c89
 +
 +    /** What the drawing fills, without the empty edges: the feet stand on the lower side */
 +    get paper(): { x: number; y: number; width: number; height: number } {
-+        const y = Math.min(36, this.unitEdges[1]) - 10
++        const y = Math.min(36, this.unitEdges[1] - 12) - 10
 +
 +        return { x: 42, y, width: 436, height: 570 - y }
 +    }
@@ -10678,17 +10714,19 @@ index 0000000..8262c89
 +</script>
 diff --git a/src/components/looks/MachineUnit.vue b/src/components/looks/MachineUnit.vue
 new file mode 100644
-index 0000000..2effe4a
+index 0000000..efd112d
 --- /dev/null
 +++ b/src/components/looks/MachineUnit.vue
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,128 @@
 +<template>
 +    <g class="circuit-line circuit-unit" :data-unit="plan.kind">
 +        <template v-if="plan.kind === 'spool'">
-+            <circle cx="260" cy="84" r="42" />
++            <circle cx="267" cy="80" r="42" class="circuit-side" />
++            <circle cx="260" cy="84" r="42" class="circuit-face" />
 +            <circle cx="260" cy="84" r="16" :fill="spool ?? 'none'" class="circuit-core" />
 +        </template>
 +        <template v-else>
++            <path v-if="lids" :d="lids" class="circuit-top" />
 +            <rect
 +                v-for="(box, index) in plan.boxes"
 +                :key="index"
@@ -10780,6 +10818,18 @@ index 0000000..2effe4a
 +        return this.plan.spots
 +            .slice(1)
 +            .map((_, index) => `M${this.first.x + step * (index + 1)} ${this.first.y}v${this.first.height}`)
++            .join('')
++    }
++
++    /** The boxes seen a bit from above. A LowRider and an MMX have their camshaft there. */
++    get lids(): string {
++        if (this.plan.kind === 'lowrider' || this.plan.kind === 'mmx') return ''
++        const top = Math.min(...this.plan.boxes.map(({ y }) => y))
++        const round = this.plan.kind === 'ams' ? 14 : this.plan.kind === 'gates' ? 8 : 2
++
++        return this.plan.boxes
++            .filter(({ y }) => y === top)
++            .map(({ x, y, width }) => `M${x + round} ${y + 1}l16-13h${width - 2 * round - 32}l16 13z`)
 +            .join('')
 +    }
 +
