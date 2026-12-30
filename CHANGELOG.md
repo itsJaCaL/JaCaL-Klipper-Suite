@@ -2,6 +2,19 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## JKS Deck, 2026-12-30
+
+Not run on a real phone or printer yet: the new looks have only been tested in a browser on the PC, with a demo printer. Stay with the printer the first time.
+
+- **Six new looks:** Circuit, Short Circuit, Comic book, 8-Bit, Boot Level and Strata. Find them under the two gears, **UI-Settings, Look of JKS Deck**. The look you have now is called **Panels**. It stays the default and did not change.
+- Every look has a dashboard with a drawing that follows your printer: the print, the temperatures, the fan and the filament unit. It only shows what the printer really reports.
+- **New page: Controls**, with the new looks only. It has Mainsail's panels and your own macro groups. On a phone it is behind **More**.
+- You can pick the printer and the filament unit in the drawing yourself, and switch the animations off. They are off by themselves when your device asks for less motion.
+- The look is kept in your browser, so your PC and your phone can each have their own.
+- **A look is one small file** with colors, a font and a layout, so more can follow. `src/jks/themes/README.md` in the source says how.
+
+JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.
+
 ## 0.7.4 (Macro)
 
 - **Find my printer size keeps nothing clear where Happy Hare's cutter is.** The 2 mm JKS kept free at the hard end could stop the head just before the cutter really cuts. If you changed `position_max` or `position_min` with 0.7.3 or older and your cutter sits at that end, check that a cut still goes all the way through.

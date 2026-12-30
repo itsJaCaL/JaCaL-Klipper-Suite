@@ -28,4 +28,7 @@ back out if nginx doesn't accept it. Then open `http://<printer>:7140`. To take 
 
 The **Calibrate** page runs one test, the ones you tick, or all of them. That needs JKS Macro 0.7.0 or newer on the printer.
 
+It has seven looks: two gears, **UI-Settings, Look of JKS Deck**. **Panels** is the default. The other six are new and have
+only run in a browser on a PC, with a demo printer. Each is one file, and `src/jks/themes/README.md` in that folder says how to make one.
+
 `JKS-DECK.md` in that folder says what is different and how to look at it without a printer.
