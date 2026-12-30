@@ -6215,10 +6215,10 @@ index 0000000..7ccc4b7
 +}
 diff --git a/src/assets/styles/looks/layouts.css b/src/assets/styles/looks/layouts.css
 new file mode 100644
-index 0000000..a007d17
+index 0000000..0b677df
 --- /dev/null
 +++ b/src/assets/styles/looks/layouts.css
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,599 @@
 +/* Where the groups of boxes (src/jks/layouts.ts) stand on a wide screen. Smaller screens have one order for every
 +   theme, see base.css: with the middle free, so an opened folding phone keeps its fold clear. */
 +@media (min-width: 1100px) {
@@ -6292,9 +6292,9 @@ index 0000000..a007d17
 +    }
 +    .deck-board--board > .deck-scene {
 +        grid-area: 1 / 2;
-+        align-self: end;
++        align-self: start;
 +        width: 100%;
-+        height: 100%;
++        height: calc(100% - 5px);
 +        min-height: 0;
 +        contain: size;
 +    }
@@ -6335,128 +6335,134 @@ index 0000000..a007d17
 +    .jks-look .deck-side--wide .deck-files__all {
 +        flex: none;
 +    }
-+    /* the table the printer stands on, with the macros as binders on its shelf */
++    /* the table the printer stands on, with the macros as its drawers: first the top, seen a bit from above */
++    .deck-board--board {
++        --table-far: color-mix(in srgb, var(--t-line) 45%, var(--t-page));
++        --table-legs: clamp(22px, 3.2dvh, 42px);
++    }
++    .deck-board--board::before {
++        grid-area: 1 / 2;
++        align-self: end;
++        height: 24px;
++        margin-inline: -10px;
++        background: var(--table-far);
++        clip-path: polygon(7% 0, 93% 0, 100% 100%, 0 100%);
++        content: '';
++    }
++    /* its front edge, and four legs: the two at the back are further in, and shorter */
 +    .deck-board--board .deck-side--under {
++        --leg: linear-gradient(var(--t-line), var(--t-line));
++        --leg-far: linear-gradient(var(--table-far), var(--table-far));
 +        position: relative;
-+        margin-top: calc(-1 * var(--row-gap, 14px));
-+        padding: 12px 12px 0;
++        margin: calc(-1 * var(--row-gap, 14px)) -10px 0;
++        padding: 16px 30px var(--table-legs);
++        background:
++            var(--leg) 16px 0 / 14px 100% no-repeat,
++            var(--leg) calc(100% - 16px) 0 / 14px 100% no-repeat,
++            var(--leg-far) 48px 0 / 9px calc(100% - 12px) no-repeat,
++            var(--leg-far) calc(100% - 48px) 0 / 9px calc(100% - 12px) no-repeat;
 +    }
 +    .deck-board--board .deck-side--under::before {
 +        position: absolute;
 +        top: 0;
 +        right: 0;
 +        left: 0;
-+        height: 12px;
-+        border-radius: min(4px, var(--t-corner-small));
++        height: 16px;
++        border-radius: min(5px, var(--t-corner-small));
 +        background: var(--t-line);
 +        content: '';
 +    }
-+    .jks-look .deck-board--board .deck-box--macros {
-+        padding: 6px 10px 0;
-+        border-width: 0 calc(var(--t-width) * 2) calc(var(--t-width) * 2);
++    .jks-look .deck-board--board .deck-box--macros,
++    .jks-look.t-shape-notched .deck-board--board .deck-box--macros {
++        margin: 0;
++        padding: 6px 8px 4px;
++        border: solid var(--t-line);
++        border-width: 0 0 4px;
 +        border-radius: 0;
 +        box-shadow: none;
 +    }
-+    .jks-look.t-shape-notched .deck-board--board .deck-box--macros {
-+        margin: 0;
-+        border: solid var(--t-line);
-+        border-width: 0 calc(var(--t-width) * 2) calc(var(--t-width) * 2);
-+        box-shadow: none;
-+    }
 +    .jks-look .deck-board--board .deck-macros {
-+        display: flex;
-+        align-items: flex-end;
-+        justify-content: center;
-+        gap: 3px;
-+        height: clamp(112px, 15.5dvh, 200px);
-+        margin-top: 4px;
++        display: grid;
++        grid-template-columns: repeat(auto-fit, minmax(calc(var(--deck-text) * 8.4), 1fr));
++        grid-auto-rows: minmax(20px, 1fr);
++        gap: 4px;
++        min-height: clamp(104px, 13.5dvh, 180px);
++        margin: 4px 0;
 +    }
 +    .jks-look .deck-board--board .deck-macros button {
-+        --spine: var(--t-accent);
 +        position: relative;
-+        flex: 1 1 0;
-+        min-width: 28px;
-+        max-width: 58px;
-+        height: 100%;
++        display: flex;
++        align-items: center;
++        justify-content: center;
++        min-width: 0;
 +        min-height: 0;
-+        padding: 7px 4px 26px;
-+        border-width: 0;
-+        border-radius: 3px 3px 0 0;
-+        background: color-mix(in srgb, var(--spine) 55%, var(--t-panel));
++        padding: 2px 8px 10px;
++        border: 2px solid var(--t-line);
++        border-radius: min(4px, var(--t-corner-small));
++        background: var(--t-field);
 +        box-shadow: none;
-+        writing-mode: vertical-rl;
++        color: var(--t-on-field);
++        font-size: calc(var(--deck-text) * 0.95 * var(--t-size));
 +    }
-+    .jks-look .deck-board--board .deck-macros button:nth-child(3n + 2) {
-+        --spine: var(--t-bed);
-+        height: 94%;
-+    }
-+    .jks-look .deck-board--board .deck-macros button:nth-child(3n) {
-+        --spine: var(--t-main);
-+        height: 97%;
-+    }
-+    /* the label on the back */
 +    .jks-look .deck-board--board .deck-macros button > span {
 +        overflow: hidden;
-+        width: 100%;
-+        max-width: 2.5em;
-+        height: 100%;
-+        padding: 3px 0;
-+        border-radius: 2px;
-+        background: var(--t-field);
-+        color: var(--t-on-field);
-+        line-height: 1.15;
-+        text-align: center;
-+        align-content: center;
-+    }
-+    /* many binders: thin ones, with the name on one line */
-+    .jks-look .deck-board--board .deck-macros.is-full {
-+        gap: 2px;
-+        margin-inline: -4px;
-+    }
-+    .jks-look .deck-board--board .deck-macros.is-full button {
-+        min-width: 24px;
-+        padding: 4px 2px 22px;
-+        font-size: calc(var(--deck-text) * 0.86 * var(--t-size));
-+    }
-+    .jks-look .deck-board--board .deck-macros.is-full button > span {
++        min-width: 0;
 +        text-overflow: ellipsis;
 +        white-space: nowrap;
 +    }
-+    .jks-look .deck-board--board .deck-macros.is-full .deck-choose {
-+        padding: 2px;
-+    }
 +    .jks-look .deck-board--board .deck-macros button:disabled {
-+        background: color-mix(in srgb, var(--spine) 25%, var(--t-panel));
-+    }
-+    .jks-look .deck-board--board .deck-macros button:disabled > span {
 +        background: var(--t-off);
 +        color: var(--t-on-off);
 +    }
-+    .jks-look .deck-board--board .deck-macros button.is-todo:not(:disabled) > span {
++    .jks-look .deck-board--board .deck-macros button.is-todo:not(:disabled) {
 +        background: var(--t-main);
 +        color: var(--t-on-main);
 +    }
-+    /* the hole to pull it out */
++    /* the handle */
 +    .jks-look .deck-board--board .deck-macros button:not(.deck-choose)::after {
 +        position: absolute;
-+        bottom: 7px;
-+        left: calc(50% - 6px);
-+        width: 12px;
-+        height: 12px;
-+        border: 2px solid var(--t-text);
-+        border-radius: var(--t-corner-small);
-+        background: var(--t-page);
++        bottom: 4px;
++        left: calc(50% - 20px);
++        width: 40px;
++        height: 5px;
++        border-radius: min(3px, var(--t-corner-small));
++        background: var(--t-line);
 +        content: '';
 +    }
-+    .jks-look:not(.t-style-pixel) .deck-board--board .deck-macros button::after {
-+        border-radius: 50%;
++    /* many drawers are low ones: a knob beside the name */
++    .jks-look .deck-board--board .deck-macros.is-full button:not(.deck-choose) {
++        justify-content: flex-start;
++        padding: 2px 14px 2px 6px;
++        font-size: calc(var(--deck-text) * 0.84 * var(--t-size));
++    }
++    .jks-look .deck-board--board .deck-macros.is-full button:not(.deck-choose)::after {
++        right: 5px;
++        bottom: calc(50% - 3px);
++        left: auto;
++        width: 6px;
++        height: 6px;
 +    }
 +    .jks-look .deck-board--board .deck-macros button.deck-choose {
-+        height: 88%;
-+        padding: 4px;
++        padding: 2px;
 +        border: 2px dashed currentcolor;
-+        border-bottom-width: 0;
 +        background: transparent;
++        color: inherit;
++    }
++    .jks-look .deck-board--board .deck-macros.is-full button {
++        padding-block: 0;
++        line-height: 1.15;
++    }
++    /* and the button to choose goes up beside the title, that saves a row */
++    .jks-look .deck-board--board .deck-macros.is-full button.deck-choose {
++        position: absolute;
++        top: 5px;
++        right: 8px;
++        height: 22px;
++        padding: 0 10px;
++        font-size: calc(var(--deck-text) * 0.84 * var(--t-size));
++    }
++    .jks-look.t-titles-caption .deck-board--board .deck-macros.is-full {
++        margin-top: 16px;
 +    }
 +    /* a picture that stands: beside Move, as high as the drawing */
 +    .deck-board--board.has-tall-camera {
@@ -6631,7 +6637,7 @@ index 0000000..a007d17
 +        grid-template-rows: minmax(170px, 1.75fr) auto minmax(160px, 1fr) auto;
 +    }
 +    .jks-look .deck-board--board .deck-macros {
-+        height: clamp(104px, 13.5dvh, 200px);
++        min-height: clamp(96px, 12dvh, 180px);
 +    }
 +    .jks-look .deck-board--board.has-tall-camera .deck-move__pad {
 +        width: min(100%, 25dvh);
@@ -12977,7 +12983,7 @@ index 0000000..a890856
 +        : readable('#ffffff', on, 4.5)
 diff --git a/src/jks/layouts.ts b/src/jks/layouts.ts
 new file mode 100644
-index 0000000..155e09d
+index 0000000..11163c8
 --- /dev/null
 +++ b/src/jks/layouts.ts
 @@ -0,0 +1,39 @@
@@ -12988,7 +12994,7 @@ index 0000000..155e09d
 + * every box, so no theme can lose one. A small screen has one order for all.
 + */
 +export const LAYOUTS: Record<JksTheme['layout'], Record<string, BoxName[]>> = {
-+    /** the drawing in the middle, boxes at both sides, the macros as binders under its table, the files and the
++    /** the drawing in the middle, boxes at both sides, the macros as drawers of its table, the files and the
 +     *  console wide under that */
 +    board: {
 +        left: ['filament', 'nozzle', 'fan', 'bed'],
