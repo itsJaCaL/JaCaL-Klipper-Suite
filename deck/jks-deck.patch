@@ -3888,10 +3888,10 @@ index fef98b0..30f9953 100644
          const style = document.getElementById('theme-css')
 diff --git a/src/assets/styles/looks/base.css b/src/assets/styles/looks/base.css
 new file mode 100644
-index 0000000..9c0f8e3
+index 0000000..77f2a0e
 --- /dev/null
 +++ b/src/assets/styles/looks/base.css
-@@ -0,0 +1,816 @@
+@@ -0,0 +1,819 @@
 +/* What every look has in common: where things are, not how they look.
 +   The emergency stop sits at the top right on every page, and popups open under the top bar so they never cover it. */
 +.jks-look {
@@ -4180,6 +4180,9 @@ index 0000000..9c0f8e3
 +    justify-content: space-between;
 +    width: 100%;
 +    text-align: left;
++}
++.jks-look .deck-files .v-icon {
++    flex: none;
 +}
 +.jks-look .deck-files span {
 +    overflow: hidden;
@@ -7483,10 +7486,10 @@ index 0000000..d09455f
 +</script>
 diff --git a/src/components/deck/DeckConsole.vue b/src/components/deck/DeckConsole.vue
 new file mode 100644
-index 0000000..80a3106
+index 0000000..06a7f06
 --- /dev/null
 +++ b/src/components/deck/DeckConsole.vue
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,83 @@
 +<template>
 +    <deck-box name="console" title="Console" :heading="false">
 +        <ol ref="log" class="deck-log" tabindex="0" aria-label="Last messages">
@@ -7541,7 +7544,10 @@ index 0000000..80a3106
 +            .map((event, index) => ({
 +                id: `${event.id ?? event.date?.getTime()}-${index}`,
 +                time: this.formatTime(event.date),
-+                text: (event.message ?? '').replace(/^(\/\/|echo:) ?/gm, ''),
++                // Happy Hare colors its text with HTML. Here it is plain text, so the tags go.
++                text: (event.message ?? '')
++                    .replace(/^(\/\/|echo:) ?/gm, '')
++                    .replace(/<\/?(span|div|b|i|br|font)\b[^>]*>/gi, ''),
 +            }))
 +    }
 +
@@ -18315,10 +18321,10 @@ index 12814f9..1e413a9 100644
      })
 diff --git a/tools/check_looks.mjs b/tools/check_looks.mjs
 new file mode 100644
-index 0000000..6580e47
+index 0000000..d4c3f5c
 --- /dev/null
 +++ b/tools/check_looks.mjs
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,419 @@
 +/**
 + * Looks at every theme of JKS Deck in a real browser: is everything there, in reach and readable?
 + *
@@ -18478,14 +18484,20 @@ index 0000000..6580e47
 +            // it only loads while you can see it
 +            const box = document.querySelector('.deck-camera')
 +            box?.scrollIntoView({ block: 'center' })
-+            const loaded = () => box?.querySelector('img, video')?.naturalWidth
-+            for (let i = 0; i < 30 && !loaded(); i++) await new Promise((resolve) => setTimeout(resolve, 100))
++            // the size at once: the next picture is already on its way
++            const size = () => {
++                const { naturalWidth = 0, naturalHeight = 0 } = box?.querySelector('img, video') ?? {}
++                return naturalWidth && naturalHeight ? naturalWidth / naturalHeight : 0
++            }
++            let real = size()
++            for (let i = 0; i < 40 && !real; i++) {
++                await new Promise((resolve) => setTimeout(resolve, 100))
++                real = size()
++            }
 +            await new Promise((resolve) => setTimeout(resolve, 200))
 +            scrollTo(0, 0)
-+            const picture = box?.querySelector('img, video')
-+            if (!picture?.naturalWidth) return 'no picture'
++            if (!real) return 'no picture'
 +            const turned = box.classList.contains('deck-camera--turned')
-+            const real = picture.naturalWidth / picture.naturalHeight
 +            const shape = box.clientWidth / box.clientHeight
 +
 +            return Math.abs(shape / (turned ? 1 / real : real) - 1) < 0.03 ? '' : `shape ${shape.toFixed(2)}`
