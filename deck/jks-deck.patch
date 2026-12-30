@@ -749,7 +749,7 @@ index b31df1f..abaa99d 100644
 +jks-deck.zip
 diff --git a/JKS-DECK.md b/JKS-DECK.md
 new file mode 100644
-index 0000000..4994952
+index 0000000..81611f0
 --- /dev/null
 +++ b/JKS-DECK.md
 @@ -0,0 +1,93 @@
@@ -813,7 +813,7 @@ index 0000000..4994952
 +
 +Checks: `npx vitest run`, `npx eslint src`, `npx tsc --noEmit`.
 +
-+`node tools/check_looks.mjs` opens every look in Chrome on eight screens, printing and idle (about 8 minutes). It looks for
++`node tools/check_looks.mjs` opens every look in Chrome on eight screens, printing and idle, dark and light (about 15 minutes). It looks for
 +missing buttons, a covered emergency stop, text that is hard to read or cut off, errors and requests to the internet.
 +
 +For the demo printer: `PRINT=1` a print, `PRINT=idle` none, `GATES=0` no filament unit, `KIN=delta` other kinematics, `DECK='{...}'` settings of the Deck.
@@ -3888,10 +3888,10 @@ index fef98b0..30f9953 100644
          const style = document.getElementById('theme-css')
 diff --git a/src/assets/styles/looks/base.css b/src/assets/styles/looks/base.css
 new file mode 100644
-index 0000000..77f2a0e
+index 0000000..6333f47
 --- /dev/null
 +++ b/src/assets/styles/looks/base.css
-@@ -0,0 +1,819 @@
+@@ -0,0 +1,823 @@
 +/* What every look has in common: where things are, not how they look.
 +   The emergency stop sits at the top right on every page, and popups open under the top bar so they never cover it. */
 +.jks-look {
@@ -4711,12 +4711,16 @@ index 0000000..77f2a0e
 +        padding: 8px 12px;
 +    }
 +}
++/* thin neon lines on a light bar */
++.jks-look.theme--light .topbar .nav-logo {
++    filter: saturate(1.3) brightness(0.62);
++}
 diff --git a/src/assets/styles/looks/boxes.css b/src/assets/styles/looks/boxes.css
 new file mode 100644
-index 0000000..5d24693
+index 0000000..4320850
 --- /dev/null
 +++ b/src/assets/styles/looks/boxes.css
-@@ -0,0 +1,782 @@
+@@ -0,0 +1,783 @@
 +/* The boxes, drawn by the choices of a theme file (src/jks/themeFile.ts). Colors, fonts and sizes are the --t- values
 +   that themeVars makes, a choice is a class: t-<choice>-<value>. There are no rules for one theme by its name. */
 +.jks-look {
@@ -4872,6 +4876,7 @@ index 0000000..5d24693
 +    font-weight: 600;
 +    line-height: 1.03;
 +    font-variant-numeric: tabular-nums;
++    white-space: nowrap;
 +}
 +.jks-look .deck-value small {
 +    font-size: 0.5em;
@@ -5501,10 +5506,10 @@ index 0000000..5d24693
 +}
 diff --git a/src/assets/styles/looks/drawings.css b/src/assets/styles/looks/drawings.css
 new file mode 100644
-index 0000000..c37f29e
+index 0000000..5a128b7
 --- /dev/null
 +++ b/src/assets/styles/looks/drawings.css
-@@ -0,0 +1,637 @@
+@@ -0,0 +1,641 @@
 +/* The drawings: machine (circuit-), tower and scene, with the wires. Only the --t- values and the choices of a theme. */
 +.circuit-drawing {
 +    display: block;
@@ -5813,6 +5818,10 @@ index 0000000..c37f29e
 +}
 +.t-style-ink .circuit-part image:not(.circuit-ghost) {
 +    filter: saturate(1.4) contrast(1.15);
++}
++/* white plastic on a light page */
++.jks-look.theme--light:not(.t-style-ink) .circuit-part :is(image, img):not(.circuit-ghost, .tower-field__ahead) {
++    filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #0006);
 +}
 +.t-style-ink.t-drawing-machine .deck-scene {
 +    overflow: hidden;
@@ -6206,10 +6215,10 @@ index 0000000..7ccc4b7
 +}
 diff --git a/src/assets/styles/looks/layouts.css b/src/assets/styles/looks/layouts.css
 new file mode 100644
-index 0000000..fbc3f3d
+index 0000000..a007d17
 --- /dev/null
 +++ b/src/assets/styles/looks/layouts.css
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,593 @@
 +/* Where the groups of boxes (src/jks/layouts.ts) stand on a wide screen. Smaller screens have one order for every
 +   theme, see base.css: with the middle free, so an opened folding phone keeps its fold clear. */
 +@media (min-width: 1100px) {
@@ -6256,15 +6265,17 @@ index 0000000..fbc3f3d
 +    .jks-look :is(.deck-board--page, .deck-board--strip, .deck-board--tower) .deck-files {
 +        max-height: max(74px, 11dvh);
 +    }
-+    /* Exactly as high as the screen: what grows is the list of files, the console and the drawing, not the gaps */
++    /* Exactly as high as the screen. On top the drawing with the boxes around it, under it the files and the console,
++       side by side and wide. */
 +    .deck-board--board {
-+        grid-template-columns: minmax(270px, 23fr) minmax(0, 37fr) minmax(470px, 40fr);
-+        grid-template-rows: minmax(200px, 1fr) auto auto;
-+        gap: 14px 44px;
++        grid-template-columns: minmax(250px, 23fr) minmax(0, 37fr) minmax(470px, 40fr);
++        grid-template-rows: minmax(180px, 1.4fr) auto minmax(170px, 1fr) auto;
++        gap: 14px 40px;
 +        min-height: var(--deck-free);
 +        margin-bottom: 0;
 +    }
 +    .t-titles-caption .deck-board--board {
++        --row-gap: 26px;
 +        row-gap: 26px;
 +        padding-top: 12px;
 +    }
@@ -6274,72 +6285,222 @@ index 0000000..fbc3f3d
 +    }
 +    .deck-board--board .deck-side--left {
 +        grid-area: 1 / 1 / 3 / 2;
++        justify-content: space-between;
 +    }
-+    .jks-look .deck-board--board .deck-box--job {
-+        display: flex;
-+        flex: 1 1 auto;
-+        flex-direction: column;
-+    }
-+    .jks-look .deck-board--board .deck-files {
-+        flex: 1 1 74px;
-+        height: 0;
-+        min-height: 74px;
-+        max-height: none;
-+    }
-+    .jks-look .deck-board--board .deck-files__all {
-+        flex: none;
++    .deck-board--board .deck-side--under {
++        grid-area: 2 / 2;
 +    }
 +    .deck-board--board > .deck-scene {
 +        grid-area: 1 / 2;
-+        align-self: center;
++        align-self: end;
 +        width: 100%;
 +        height: 100%;
 +        min-height: 0;
 +        contain: size;
 +    }
-+    .deck-board--board .deck-side--under {
-+        grid-area: 2 / 2;
-+    }
 +    .deck-board--board .deck-side--right {
-+        display: grid;
 +        grid-area: 1 / 3 / 3 / 4;
-+        grid-template-columns: minmax(0, 1fr);
-+        grid-template-rows: auto auto auto minmax(110px, 1fr);
++        justify-content: space-between;
 +    }
-+    .jks-look .deck-board--board .deck-box--console {
++    .deck-board--board .deck-side--wide {
++        display: grid;
++        grid-area: 3 / 1 / 4 / 4;
++        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
++        grid-template-rows: minmax(0, 1fr);
++        gap: 14px 24px;
++    }
++    /* the height comes from the row, not from what is in it */
++    .jks-look .deck-side--wide > .deck-box {
 +        display: flex;
 +        flex-direction: column;
-+        min-height: 110px;
 +        contain: size;
 +    }
-+    .jks-look .deck-board--board .deck-log {
++    .jks-look .deck-side--wide .deck-log {
 +        flex: 1;
 +        height: auto;
 +        min-height: 0;
++        font-size: calc(var(--deck-text) * 0.95 * var(--t-size));
 +    }
-+    /* a picture that stands: beside the boxes instead of between them */
++    .jks-look .deck-side--wide .deck-job__files {
++        display: flex;
++        flex: 1;
++        flex-direction: column;
++        min-height: 0;
++    }
++    .jks-look .deck-side--wide .deck-files {
++        flex: 0 1 auto;
++        min-height: 0;
++        max-height: none;
++    }
++    .jks-look .deck-side--wide .deck-files__all {
++        flex: none;
++    }
++    /* the table the printer stands on, with the macros as binders on its shelf */
++    .deck-board--board .deck-side--under {
++        position: relative;
++        margin-top: calc(-1 * var(--row-gap, 14px));
++        padding: 12px 12px 0;
++    }
++    .deck-board--board .deck-side--under::before {
++        position: absolute;
++        top: 0;
++        right: 0;
++        left: 0;
++        height: 12px;
++        border-radius: min(4px, var(--t-corner-small));
++        background: var(--t-line);
++        content: '';
++    }
++    .jks-look .deck-board--board .deck-box--macros {
++        padding: 6px 10px 0;
++        border-width: 0 calc(var(--t-width) * 2) calc(var(--t-width) * 2);
++        border-radius: 0;
++        box-shadow: none;
++    }
++    .jks-look.t-shape-notched .deck-board--board .deck-box--macros {
++        margin: 0;
++        border: solid var(--t-line);
++        border-width: 0 calc(var(--t-width) * 2) calc(var(--t-width) * 2);
++        box-shadow: none;
++    }
++    .jks-look .deck-board--board .deck-macros {
++        display: flex;
++        align-items: flex-end;
++        justify-content: center;
++        gap: 3px;
++        height: clamp(112px, 15.5dvh, 200px);
++        margin-top: 4px;
++    }
++    .jks-look .deck-board--board .deck-macros button {
++        --spine: var(--t-accent);
++        position: relative;
++        flex: 1 1 0;
++        min-width: 28px;
++        max-width: 58px;
++        height: 100%;
++        min-height: 0;
++        padding: 7px 4px 26px;
++        border-width: 0;
++        border-radius: 3px 3px 0 0;
++        background: color-mix(in srgb, var(--spine) 55%, var(--t-panel));
++        box-shadow: none;
++        writing-mode: vertical-rl;
++    }
++    .jks-look .deck-board--board .deck-macros button:nth-child(3n + 2) {
++        --spine: var(--t-bed);
++        height: 94%;
++    }
++    .jks-look .deck-board--board .deck-macros button:nth-child(3n) {
++        --spine: var(--t-main);
++        height: 97%;
++    }
++    /* the label on the back */
++    .jks-look .deck-board--board .deck-macros button > span {
++        overflow: hidden;
++        width: 100%;
++        max-width: 2.5em;
++        height: 100%;
++        padding: 3px 0;
++        border-radius: 2px;
++        background: var(--t-field);
++        color: var(--t-on-field);
++        line-height: 1.15;
++        text-align: center;
++        align-content: center;
++    }
++    /* many binders: thin ones, with the name on one line */
++    .jks-look .deck-board--board .deck-macros.is-full {
++        gap: 2px;
++        margin-inline: -4px;
++    }
++    .jks-look .deck-board--board .deck-macros.is-full button {
++        min-width: 24px;
++        padding: 4px 2px 22px;
++        font-size: calc(var(--deck-text) * 0.86 * var(--t-size));
++    }
++    .jks-look .deck-board--board .deck-macros.is-full button > span {
++        text-overflow: ellipsis;
++        white-space: nowrap;
++    }
++    .jks-look .deck-board--board .deck-macros.is-full .deck-choose {
++        padding: 2px;
++    }
++    .jks-look .deck-board--board .deck-macros button:disabled {
++        background: color-mix(in srgb, var(--spine) 25%, var(--t-panel));
++    }
++    .jks-look .deck-board--board .deck-macros button:disabled > span {
++        background: var(--t-off);
++        color: var(--t-on-off);
++    }
++    .jks-look .deck-board--board .deck-macros button.is-todo:not(:disabled) > span {
++        background: var(--t-main);
++        color: var(--t-on-main);
++    }
++    /* the hole to pull it out */
++    .jks-look .deck-board--board .deck-macros button:not(.deck-choose)::after {
++        position: absolute;
++        bottom: 7px;
++        left: calc(50% - 6px);
++        width: 12px;
++        height: 12px;
++        border: 2px solid var(--t-text);
++        border-radius: var(--t-corner-small);
++        background: var(--t-page);
++        content: '';
++    }
++    .jks-look:not(.t-style-pixel) .deck-board--board .deck-macros button::after {
++        border-radius: 50%;
++    }
++    .jks-look .deck-board--board .deck-macros button.deck-choose {
++        height: 88%;
++        padding: 4px;
++        border: 2px dashed currentcolor;
++        border-bottom-width: 0;
++        background: transparent;
++    }
++    /* a picture that stands: beside Move, as high as the drawing */
++    .deck-board--board.has-tall-camera {
++        grid-template-columns: minmax(240px, 20fr) minmax(0, 30fr) minmax(550px, 50fr);
++    }
 +    .deck-board--board.has-tall-camera .deck-side--right {
++        display: grid;
 +        grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
-+        grid-template-rows: auto auto minmax(110px, 1fr);
-+    }
-+    .deck-board--board.has-tall-camera .deck-box--filament {
-+        grid-area: 1 / 1;
++        grid-template-rows: minmax(0, 1fr);
 +    }
 +    .deck-board--board.has-tall-camera .deck-box--move {
-+        grid-area: 2 / 1;
++        grid-area: 1 / 1;
 +    }
 +    .jks-look .deck-board--board.has-tall-camera .deck-box--camera {
-+        --cam-wide: calc(min(47vh, 40vw * 0.55) * var(--cam-ratio));
-+        grid-area: 1 / 2 / 3 / 3;
++        --cam-wide: calc(54dvh * var(--cam-ratio));
++        grid-area: 1 / 2;
 +        align-self: start;
-+        width: min(var(--cam-wide), 15vw);
++        width: min(var(--cam-wide), 25vw);
 +        max-width: none;
 +    }
-+    .deck-board--board.has-tall-camera .deck-box--console {
-+        grid-column: 1 / 3;
++    .jks-look .deck-board--board.has-tall-camera .deck-move__pad {
++        grid-area: 2 / 1 / 3 / 3;
++        place-self: center;
++        grid-template-columns: repeat(3, minmax(0, 1fr));
++        grid-auto-rows: 1fr;
++        width: min(100%, 300px);
++        aspect-ratio: 1;
++    }
++    .jks-look .deck-board--board.has-tall-camera .deck-box--move {
++        align-self: start;
++        grid-template-rows: auto auto auto auto;
++        row-gap: 8px;
++    }
++    .jks-look .deck-board--board.has-tall-camera .deck-box--move .deck-box__title {
++        grid-area: 1 / 1 / 2 / 3;
++    }
++    .jks-look .deck-board--board.has-tall-camera .deck-move__side {
++        grid-area: 3 / 1 / 4 / 3;
++    }
++    .jks-look .deck-board--board.has-tall-camera .deck-move__extra {
++        grid-area: 4 / 1 / 5 / 3;
 +    }
 +    .deck-board--board .deck-side--below {
-+        grid-area: 3 / 1 / 4 / 4;
++        grid-area: 4 / 1 / 5 / 4;
 +    }
 +    .jks-look .deck-side--below .deck-box--jks {
 +        display: flex;
@@ -6451,23 +6612,32 @@ index 0000000..fbc3f3d
 +        margin-bottom: 10px;
 +    }
 +}
-+/* a wide screen: Move and the console beside each other */
-+@media (min-width: 1100px) and (min-aspect-ratio: 4 / 3) {
-+    .jks-look .deck-board--board {
-+        --cam-high: 29dvh;
++/* a window that is about as high as it is wide: more room for the camera and Move */
++@media (min-width: 1100px) and (max-aspect-ratio: 6 / 5) {
++    .deck-board--board:not(.has-tall-camera) {
++        grid-template-columns: minmax(250px, 21fr) minmax(0, 31fr) minmax(470px, 48fr);
 +    }
-+    .deck-board--board:not(.has-tall-camera) .deck-side--right {
-+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-+        grid-template-rows: auto auto minmax(0, 1fr);
-+    }
-+    .deck-board--board:not(.has-tall-camera) .deck-side--right > :is(.deck-box--filament, .deck-box--camera) {
-+        grid-column: 1 / 3;
++    .jks-look .deck-board--board:not(.has-tall-camera) .deck-box--move {
++        --deck-key: min(6.2vw, 84px);
++        flex: 1 0 auto;
++        max-height: 340px;
++        align-content: center;
 +    }
 +}
-+/* a lower screen: nozzle and bed beside each other */
-+@media (min-width: 1100px) and (max-height: 1000px) {
++/* a lower or wide screen: nozzle and bed beside each other */
++@media (min-width: 1100px) and (max-height: 1000px), (min-width: 1100px) and (min-aspect-ratio: 3 / 2) {
 +    .jks-look .deck-board--board {
-+        --cam-high: 23dvh;
++        --cam-high: 27dvh;
++        grid-template-rows: minmax(170px, 1.75fr) auto minmax(160px, 1fr) auto;
++    }
++    .jks-look .deck-board--board .deck-macros {
++        height: clamp(104px, 13.5dvh, 200px);
++    }
++    .jks-look .deck-board--board.has-tall-camera .deck-move__pad {
++        width: min(100%, 25dvh);
++    }
++    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) .deck-value {
++        font-size: calc(var(--deck-text) * 1.95);
 +    }
 +    .jks-look .deck-board--board .deck-box:not(.deck-box--camera) {
 +        padding-block: 8px;
@@ -6475,19 +6645,23 @@ index 0000000..fbc3f3d
 +    .jks-look.t-titles-caption .deck-board--board .deck-box:not(.deck-box--camera) {
 +        padding-top: 13px;
 +    }
++    .t-titles-caption .deck-board--board {
++        --row-gap: 20px;
++        row-gap: 20px;
++        padding-top: 8px;
++    }
 +    .t-titles-caption .deck-board--board .deck-side {
 +        gap: 20px;
 +    }
 +    .deck-board--board .deck-side--left {
 +        display: grid;
 +        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-+        grid-template-rows: auto auto minmax(0, 1fr);
 +    }
-+    .deck-board--board .deck-side--left > :is(.deck-box--fan, .deck-box--job) {
-+        grid-column: 1 / 3;
++    .deck-board--board .deck-side--left > .deck-box--filament {
++        grid-area: 1 / 1 / 2 / 3;
 +    }
 +    .deck-board--board .deck-side--left > .deck-box--fan {
-+        grid-row: 2;
++        grid-area: 3 / 1 / 4 / 3;
 +    }
 +    .jks-look .deck-board--board :is(.deck-box--nozzle, .deck-box--bed) {
 +        padding-inline: 9px;
@@ -6543,6 +6717,53 @@ index 0000000..fbc3f3d
 +    .jks-look .deck-box .deck-move__steps button {
 +        min-width: 30px;
 +        padding: 0 2px;
++    }
++}
++/* low and wide: the buttons beside the files */
++@media (min-width: 1100px) {
++    .jks-look .deck-side--wide .deck-box--job:has(.deck-job__files) {
++        display: grid;
++        grid-template-rows: auto minmax(0, 1fr) auto;
++        grid-template-columns: max-content minmax(0, 1fr);
++        column-gap: 20px;
++    }
++    .jks-look .deck-side--wide .deck-box--job:has(.deck-job__files) > .deck-box__title {
++        grid-area: 1 / 1;
++        justify-self: start;
++    }
++    .jks-look .deck-side--wide .deck-job__start {
++        grid-area: 2 / 1;
++    }
++    .jks-look .deck-side--wide .deck-job__start .deck-buttons {
++        flex-direction: column;
++        align-items: stretch;
++    }
++    .jks-look .deck-side--wide .deck-job__files {
++        grid-area: 1 / 2 / 4 / 3;
++    }
++    .jks-look .deck-side--wide .deck-files {
++        margin-top: 0;
++    }
++    .jks-look .deck-side--wide .deck-job__message {
++        grid-area: 3 / 1;
++    }
++    /* in a print: the percentage big at the left */
++    .jks-look .deck-side--wide .deck-box--job:not(:has(.deck-job__start)) {
++        display: grid;
++        grid-template-columns: max-content minmax(0, 1fr);
++        align-content: start;
++        column-gap: 24px;
++    }
++    .jks-look .deck-side--wide .deck-box--job:not(:has(.deck-job__start)) > :not(.deck-value) {
++        grid-column: 2;
++    }
++    .jks-look .deck-side--wide .deck-box--job:not(:has(.deck-job__start)) > .deck-box__title {
++        grid-area: 1 / 1 / 2 / 3;
++    }
++    .jks-look .deck-side--wide .deck-box--job > .deck-value {
++        grid-area: 2 / 1 / 6 / 2;
++        align-self: start;
++        font-size: calc(var(--deck-text) * 3.6);
 +    }
 +}
 +@media (max-width: 1099px) {
@@ -7486,10 +7707,10 @@ index 0000000..d09455f
 +</script>
 diff --git a/src/components/deck/DeckConsole.vue b/src/components/deck/DeckConsole.vue
 new file mode 100644
-index 0000000..06a7f06
+index 0000000..a258556
 --- /dev/null
 +++ b/src/components/deck/DeckConsole.vue
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,86 @@
 +<template>
 +    <deck-box name="console" title="Console" :heading="false">
 +        <ol ref="log" class="deck-log" tabindex="0" aria-label="Last messages">
@@ -7533,13 +7754,16 @@ index 0000000..06a7f06
 +    command = ''
 +    back = 0
 +
-+    /** Popups travel over the console too ("// action:..."). Nobody needs to read those here. */
++    /**
++     * Popups travel over the console too ("// action:..."), and JKS Engine reports to JKS Macro there. Nobody needs to
++     * read those here. The page Console has everything.
++     */
 +    get lines(): { id: string; time: string; text: string }[] {
 +        const events: ServerStateEvent[] = this.$store.state.server.events
 +
 +        return events
 +            .slice(-120)
-+            .filter((event) => event.type !== 'action' && !/^\/\/ action:/.test(event.message ?? ''))
++            .filter((event) => event.type !== 'action' && !/^(\/\/ action:|_JKS_ENGINE_)/.test(event.message ?? ''))
 +            .slice(-40)
 +            .map((event, index) => ({
 +                id: `${event.id ?? event.date?.getTime()}-${index}`,
@@ -7977,7 +8201,7 @@ index 0000000..bf4116c
 +</script>
 diff --git a/src/components/deck/DeckJob.vue b/src/components/deck/DeckJob.vue
 new file mode 100644
-index 0000000..10f14a3
+index 0000000..1766dc3
 --- /dev/null
 +++ b/src/components/deck/DeckJob.vue
 @@ -0,0 +1,188 @@
@@ -8000,38 +8224,38 @@ index 0000000..10f14a3
 +            </div>
 +        </template>
 +        <template v-else>
-+            <p class="deck-big">{{ idleText }}</p>
-+            <div class="deck-buttons">
-+                <button
-+                    type="button"
-+                    class="deck-main"
-+                    :disabled="!canUploadAndPrint || loadings.includes('btnUploadAndStart')"
-+                    @click="settled($event, btnUploadAndStart)">
-+                    Upload &amp; print
-+                </button>
-+                <button
-+                    v-if="hasSlicer"
-+                    type="button"
-+                    @click="settled($event, () => $router.push('/slice').catch(() => {}))">
-+                    Slice an STL
-+                </button>
-+                <button v-if="reprint" type="button" @click="ask(reprint)">Print again</button>
-+            </div>
-+            <ul v-if="files.length" class="deck-files" aria-label="Newest print files">
-+                <li v-for="entry in files" :key="entry.full_filename">
-+                    <button type="button" :aria-label="`Print ${nameOf(entry)}`" @click="ask(entry)">
-+                        <span>{{ nameOf(entry) }}</span>
-+                        <v-icon small>{{ mdiPlay }}</v-icon>
++            <div class="deck-job__start">
++                <p class="deck-big">{{ idleText }}</p>
++                <div class="deck-buttons">
++                    <button
++                        type="button"
++                        class="deck-main"
++                        :disabled="!canUploadAndPrint || loadings.includes('btnUploadAndStart')"
++                        @click="settled($event, btnUploadAndStart)">
++                        Upload &amp; print
 +                    </button>
-+                </li>
-+            </ul>
-+            <button
-+                v-if="files.length"
-+                type="button"
-+                class="deck-files__all"
-+                @click="$router.push('/files').catch(() => {})">
-+                All print files
-+            </button>
++                    <button
++                        v-if="hasSlicer"
++                        type="button"
++                        @click="settled($event, () => $router.push('/slice').catch(() => {}))">
++                        Slice an STL
++                    </button>
++                    <button v-if="reprint" type="button" @click="ask(reprint)">Print again</button>
++                </div>
++            </div>
++            <div v-if="files.length" class="deck-job__files">
++                <ul class="deck-files" aria-label="Newest print files">
++                    <li v-for="entry in files" :key="entry.full_filename">
++                        <button type="button" :aria-label="`Print ${nameOf(entry)}`" @click="ask(entry)">
++                            <span>{{ nameOf(entry) }}</span>
++                            <v-icon small>{{ mdiPlay }}</v-icon>
++                        </button>
++                    </li>
++                </ul>
++                <button type="button" class="deck-files__all" @click="$router.push('/files').catch(() => {})">
++                    All print files
++                </button>
++            </div>
 +            <start-print-dialog v-if="file" v-model="askPrint" :file="file" current-path="" />
 +        </template>
 +        <p v-for="line in messages" :key="line" class="deck-note deck-job__message">{{ line }}</p>
@@ -8081,11 +8305,11 @@ index 0000000..10f14a3
 +        if (!this.settle.early(event)) run()
 +    }
 +
-+    /** The newest first. The box shows as many as fit, the rest scrolls. */
++    /** The newest first, only a few: the page with the files has them all */
 +    get files(): FileStateGcodefile[] {
 +        const files: FileStateGcodefile[] = this.$store.getters['files/allGcodeFiles']
 +
-+        return [...files].sort((a, b) => b.modified.getTime() - a.modified.getTime()).slice(0, 12)
++        return [...files].sort((a, b) => b.modified.getTime() - a.modified.getTime()).slice(0, 6)
 +    }
 +
 +    nameOf(file: FileStateGcodefile): string {
@@ -8235,19 +8459,20 @@ index 0000000..228d451
 +</script>
 diff --git a/src/components/deck/DeckMacros.vue b/src/components/deck/DeckMacros.vue
 new file mode 100644
-index 0000000..f55401d
+index 0000000..f971f10
 --- /dev/null
 +++ b/src/components/deck/DeckMacros.vue
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,96 @@
 +<template>
 +    <deck-box name="macros" title="Macros">
-+        <div class="deck-macros">
++        <div class="deck-macros" :class="{ 'is-full': buttons.length > 6 }">
 +            <button
 +                v-for="button in buttons"
 +                :key="button.command"
 +                type="button"
 +                :class="{ 'is-todo': button.state === 'todo' }"
 +                :aria-label="button.say"
++                :title="button.label"
 +                :aria-busy="String(button.state === 'busy')"
 +                :disabled="button.off"
 +                @click="press(button)">
@@ -8715,35 +8940,37 @@ index 0000000..3c1d9c1
 +</script>
 diff --git a/src/components/deck/DeckStop.vue b/src/components/deck/DeckStop.vue
 new file mode 100644
-index 0000000..a675374
+index 0000000..bc1f906
 --- /dev/null
 +++ b/src/components/deck/DeckStop.vue
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,68 @@
 +<template>
-+    <div class="deck-stop-place">
-+        <button
-+            v-if="klippyIsConnected"
-+            ref="button"
-+            type="button"
-+            class="deck-stop"
-+            aria-label="Emergency stop"
-+            :disabled="loadings.includes('topbarEmergencyStop')"
-+            @click="click">
-+            <span v-if="burst">
-+                <b>Stop!</b>
-+                Emergency
-+            </span>
-+            <template v-else>
-+                <span class="deck-stop__long">{{ $t('App.TopBar.EmergencyStop') }}</span>
-+                <span class="deck-stop__short">Stop</span>
-+            </template>
-+        </button>
-+        <emergency-stop-dialog v-model="ask" />
++    <div hidden>
++        <div ref="place" class="deck-stop-place">
++            <button
++                v-if="klippyIsConnected"
++                ref="button"
++                type="button"
++                class="deck-stop"
++                aria-label="Emergency stop"
++                :disabled="loadings.includes('topbarEmergencyStop')"
++                @click="click">
++                <span v-if="burst">
++                    <b>Stop!</b>
++                    Emergency
++                </span>
++                <template v-else>
++                    <span class="deck-stop__long">{{ $t('App.TopBar.EmergencyStop') }}</span>
++                    <span class="deck-stop__short">Stop</span>
++                </template>
++            </button>
++            <emergency-stop-dialog v-model="ask" />
++        </div>
 +    </div>
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins } from 'vue-property-decorator'
++import { Component, Mixins, Ref } from 'vue-property-decorator'
 +import BaseMixin from '@/components/mixins/base'
 +import { lookOf } from '@/jks/looks'
 +import EmergencyStopDialog from '@/components/dialogs/EmergencyStopDialog.vue'
@@ -8751,19 +8978,24 @@ index 0000000..a675374
 +/** Always at the top right, on every page. Popups open below the top bar, so they never cover it. */
 +@Component({ components: { EmergencyStopDialog } })
 +export default class DeckStop extends Mixins(BaseMixin) {
++    @Ref() readonly place!: HTMLElement
++
 +    ask = false
 +
 +    get burst(): boolean {
 +        return lookOf(this.$store.getters['gui/getThemeName'])?.stop === 'burst'
 +    }
 +
-+    /** Out of the top bar, next to the popups: inside the bar their dark layer would cover it */
++    /**
++     * Out of the top bar, next to the popups: inside the bar their dark layer would cover it. The element around it
++     * stays in the bar, else Vue can't change the bar any more when another theme comes on.
++     */
 +    mounted() {
-+        document.querySelector('[data-app]')?.appendChild(this.$el)
++        document.querySelector('[data-app]')?.appendChild(this.place)
 +    }
 +
 +    beforeDestroy() {
-+        this.$el.remove()
++        this.place.remove()
 +    }
 +
 +    click(): void {
@@ -9534,10 +9766,10 @@ index 0000000..b8fdb6e
 +</script>
 diff --git a/src/components/jks/JksLookPicker.vue b/src/components/jks/JksLookPicker.vue
 new file mode 100644
-index 0000000..732807e
+index 0000000..7b516b7
 --- /dev/null
 +++ b/src/components/jks/JksLookPicker.vue
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,133 @@
 +<template>
 +    <div class="jks-looks">
 +        <div class="jks-looks__title">Look of JKS Deck</div>
@@ -9559,15 +9791,30 @@ index 0000000..732807e
 +                </span>
 +            </button>
 +        </div>
++        <template v-if="twoVersions">
++            <div class="jks-looks__title mt-4">Dark or light</div>
++            <div class="jks-looks__modes" role="group" aria-label="Dark or light">
++                <button
++                    v-for="choice in modes"
++                    :key="choice.name"
++                    type="button"
++                    :aria-pressed="String(choice.name === mode)"
++                    @click="pickMode(choice.name)">
++                    <v-icon small>{{ choice.name === mode ? mdiCheck : choice.icon }}</v-icon>
++                    {{ choice.text }}
++                </button>
++            </div>
++        </template>
 +    </div>
 +</template>
 +
 +<script lang="ts">
 +import { Component, Mixins, Prop } from 'vue-property-decorator'
-+import { mdiCheck } from '@mdi/js'
++import { mdiCheck, mdiThemeLightDark, mdiWeatherNight, mdiWhiteBalanceSunny } from '@mdi/js'
 +import ThemeMixin from '@/components/mixins/theme'
-+import { allLooks } from '@/jks/looks'
++import { allLooks, DeviceMode, deviceMode, lookOf, setDeviceMode, wantedMode } from '@/jks/looks'
 +import { panelsPicture, themePicture } from '@/jks/lookDrawings'
++import { inMode } from '@/jks/themeFile'
 +
 +/** The first row in Settings, Interface settings. The list under it still has all of Mainsail's own themes. */
 +@Component
@@ -9575,6 +9822,24 @@ index 0000000..732807e
 +    @Prop({ required: true }) readonly value!: string
 +
 +    mdiCheck = mdiCheck
++    modes: { name: DeviceMode; text: string; icon: string }[] = [
++        { name: 'dark', text: 'Dark', icon: mdiWeatherNight },
++        { name: 'light', text: 'Light', icon: mdiWhiteBalanceSunny },
++        { name: 'auto', text: 'Same as my device', icon: mdiThemeLightDark },
++    ]
++
++    get twoVersions(): boolean {
++        return !!lookOf(this.value)?.other
++    }
++
++    /** Nothing picked yet: the one you are looking at */
++    get mode(): string {
++        return deviceMode() ?? this.themeMode
++    }
++
++    pickMode(mode: DeviceMode): void {
++        setDeviceMode(mode)
++    }
 +
 +    get choices(): { name: string; displayName: string; drawing: string }[] {
 +        return [
@@ -9582,7 +9847,7 @@ index 0000000..732807e
 +            ...allLooks().map((look) => ({
 +                name: look.name,
 +                displayName: look.displayName,
-+                drawing: themePicture(look, this.jksColors),
++                drawing: themePicture(inMode(look, this.jksColors, wantedMode()), this.jksColors),
 +            })),
 +        ]
 +    }
@@ -9602,6 +9867,19 @@ index 0000000..732807e
 +    gap: 12px;
 +    margin-top: 12px;
 +}
++.jks-looks__modes {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 8px;
++    margin-top: 8px;
++}
++.jks-looks .jks-looks__modes button {
++    display: flex;
++    align-items: center;
++    gap: 8px;
++    min-height: 44px;
++    padding: 6px 14px;
++}
 +.jks-looks button {
 +    padding: 6px;
 +    border: 2px solid rgba(128, 128, 128, 0.5);
@@ -9620,7 +9898,7 @@ index 0000000..732807e
 +    width: 100%;
 +    border-radius: 4px;
 +}
-+.jks-looks button > span {
++.jks-looks__cards button > span {
 +    display: block;
 +    padding: 6px 2px 0;
 +}
@@ -9712,10 +9990,10 @@ index 0000000..0661732
 +</script>
 diff --git a/src/components/looks/LookBoard.vue b/src/components/looks/LookBoard.vue
 new file mode 100644
-index 0000000..89ec796
+index 0000000..639d21b
 --- /dev/null
 +++ b/src/components/looks/LookBoard.vue
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,202 @@
 +<template>
 +    <div ref="board" class="deck-board" :class="[`deck-board--${skin.layout}`, { 'has-tall-camera': tallCamera }]">
 +        <svg v-if="skin.wires !== 'none'" class="circuit-wires" aria-hidden="true">
@@ -9783,7 +10061,10 @@ index 0000000..89ec796
 +@Component({ components: { ...deckBoxes, LookHeading, MachineDrawing, SceneDrawing, TowerDrawing } })
 +export default class LookBoard extends Mixins(DeckBoardMixin) {
 +    @Ref() readonly board!: HTMLElement
-+    @Ref() readonly drawing!: Vue & { places?: { name: string; x: number; y: number }[] }
++    @Ref() readonly drawing!: Vue & {
++        places?: { name: string; x: number; y: number }[]
++        paper?: { x: number; y: number; width: number; height: number }
++    }
 +
 +    readonly PARTS: Record<BoxName, string> = {
 +        nozzle: 'deck-heater',
@@ -9889,20 +10170,23 @@ index 0000000..89ec796
 +    trace(): CircuitWire[] {
 +        const shape = this.skin?.wires ?? 'none'
 +        const board = this.board?.getBoundingClientRect()
-+        const paper = this.drawing?.$el.getBoundingClientRect()
-+        const places = this.drawing?.places
-+        if (shape === 'none' || !board || !paper || !places) return []
-+        const scale = Math.min(paper.width / 520, paper.height / 600)
-+        const left = paper.left + (paper.width - 520 * scale) / 2
-+        const top = paper.top + (paper.height - 600 * scale) / 2
++        const place = this.drawing?.$el.getBoundingClientRect()
++        const { places, paper } = this.drawing ?? {}
++        if (shape === 'none' || !board || !place || !places || !paper) return []
++        // the wires come with the layout where the drawing stands on the lower side
++        const scale = Math.min(place.width / paper.width, place.height / paper.height)
++        const left = place.left + (place.width - paper.width * scale) / 2 - paper.x * scale
++        const top = place.bottom - (paper.y + paper.height) * scale
 +
 +        return Array.from(this.board.querySelectorAll<HTMLElement>('[data-box]')).flatMap((box, index) => {
-+            const place = places.find(({ name }) => name === box.dataset.box)
-+            if (!place) return []
-+            const [x, y] = [left + place.x * scale, top + place.y * scale]
++            const node = places.find(({ name }) => name === box.dataset.box)
++            const edge = box.getBoundingClientRect()
++            // under the table only the cable to JKS goes on
++            if (!node || (node.name !== 'jks' && edge.top >= place.bottom)) return []
++            const [x, y] = [left + node.x * scale, top + node.y * scale]
 +            const end = { left: x, right: x, top: y, bottom: y }
 +
-+            return circuitWire(place.name, box.getBoundingClientRect(), end, board, index, shape) ?? []
++            return circuitWire(node.name, edge, end, board, index, shape) ?? []
 +        })
 +    }
 +
@@ -10004,15 +10288,16 @@ index 0000000..dc98ab2
 +</script>
 diff --git a/src/components/looks/MachineDrawing.vue b/src/components/looks/MachineDrawing.vue
 new file mode 100644
-index 0000000..7b53f47
+index 0000000..8262c89
 --- /dev/null
 +++ b/src/components/looks/MachineDrawing.vue
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,378 @@
 +<template>
 +    <svg
 +        class="circuit-drawing"
 +        :shape-rendering="pixel ? 'crispEdges' : null"
-+        viewBox="0 0 520 600"
++        :viewBox="`${paper.x} ${paper.y} ${paper.width} ${paper.height}`"
++        :preserveAspectRatio="onTable ? 'xMidYMax' : 'xMidYMid'"
 +        role="img"
 +        :aria-label="label">
 +        <defs>
@@ -10341,7 +10626,7 @@ index 0000000..7b53f47
 +            this.printerKind === 'delta' || this.printerKind === 'plain'
 +                ? { name: 'move', x: this.headX_ + 32, y: this.headY + 42 }
 +                : { name: 'move', x: 396, y: this.headY + 36 },
-+            { name: 'filament', x: this.unitEdge, y: 84 },
++            { name: 'filament', x: this.unitEdges[0], y: 84 },
 +            { name: 'jks', x: 60, y: 531 },
 +            { name: 'console', x: 460, y: 531 },
 +            { name: 'bed', x: 134, y: 459 + this.bedDown },
@@ -10358,10 +10643,24 @@ index 0000000..7b53f47
 +        ]
 +    }
 +
-+    get unitEdge(): number {
-+        const right = Math.max(...this.unit.boxes.map((box) => box.x + box.width))
++    /** Left side and top of the filament unit, or of the spool */
++    get unitEdges(): [number, number] {
++        const { boxes } = this.unit
++        if (!boxes.length) return [218, 36]
 +
-+        return this.unit.boxes.length ? right : 302
++        return [Math.min(...boxes.map(({ x }) => x)), Math.min(...boxes.map(({ y }) => y))]
++    }
++
++    /** What the drawing fills, without the empty edges: the feet stand on the lower side */
++    get paper(): { x: number; y: number; width: number; height: number } {
++        const y = Math.min(36, this.unitEdges[1]) - 10
++
++        return { x: 42, y, width: 436, height: 570 - y }
++    }
++
++    /** In this layout the printer stands on a table */
++    get onTable(): boolean {
++        return this.skin?.layout === 'board'
 +    }
 +
 +    get label(): string {
@@ -11465,7 +11764,7 @@ index f2e6e57..25e2f7b 100644
                  // read json
                  .then((response) => response?.json())
 diff --git a/src/components/mixins/theme.ts b/src/components/mixins/theme.ts
-index bb1bf7f..dda3fcf 100644
+index bb1bf7f..020836e 100644
 --- a/src/components/mixins/theme.ts
 +++ b/src/components/mixins/theme.ts
 @@ -2,6 +2,9 @@ import Vue from 'vue'
@@ -11473,12 +11772,12 @@ index bb1bf7f..dda3fcf 100644
  import { themes } from '@/store/variables'
  import { Theme } from '@/store/types'
 +import { jksColorVars } from '@/jks/colors'
-+import { JksTheme, lookOf } from '@/jks/looks'
-+import { isLight } from '@/jks/themeFile'
++import { JksTheme, lookOf, wantedMode } from '@/jks/looks'
++import { inMode, isLight } from '@/jks/themeFile'
  
  @Component
  export default class ThemeMixin extends Vue {
-@@ -19,10 +22,32 @@ export default class ThemeMixin extends Vue {
+@@ -19,10 +22,34 @@ export default class ThemeMixin extends Vue {
      }
  
      get theme() {
@@ -11489,9 +11788,11 @@ index bb1bf7f..dda3fcf 100644
 +        return themes.find((theme: Theme) => theme.name === name) ?? themes[0]
 +    }
 +
-+    /** The JKS look that is on, or null for a theme that only changes colors */
++    /** The JKS look that is on, dark or light, or null for a theme that only changes colors */
 +    get look(): JksTheme | null {
-+        return lookOf(this.themeName)
++        const look = lookOf(this.themeName)
++
++        return look && inMode(look, this.jksColors, wantedMode())
 +    }
 +
 +    /** The three colors of the JKS theme, as the user set them */
@@ -11512,7 +11813,7 @@ index bb1bf7f..dda3fcf 100644
          return this.$store.state.gui.uiSettings.mode ?? 'dark'
      }
  
-@@ -58,12 +83,14 @@ export default class ThemeMixin extends Vue {
+@@ -58,12 +85,14 @@ export default class ThemeMixin extends Vue {
      get sidebarBgImage() {
          if (this.theme.sidebarBackground?.show) {
              if (this.theme.sidebarBackground?.light && this.themeMode === 'light')
@@ -11530,7 +11831,7 @@ index bb1bf7f..dda3fcf 100644
      }
  
      get sidebarLogo(): string {
-@@ -76,10 +103,10 @@ export default class ThemeMixin extends Vue {
+@@ -76,10 +105,10 @@ export default class ThemeMixin extends Vue {
  
          // return light logo if theme is light and sidebarLogo is set to both
          if (this.theme.logo?.light && this.themeMode === 'light')
@@ -11543,7 +11844,7 @@ index bb1bf7f..dda3fcf 100644
      }
  
      get mainBgImage() {
-@@ -89,14 +116,14 @@ export default class ThemeMixin extends Vue {
+@@ -89,14 +118,14 @@ export default class ThemeMixin extends Vue {
          if (!this.theme.mainBackground?.show) return null
  
          if (this.theme.mainBackground?.light && this.themeMode === 'light')
@@ -11817,20 +12118,33 @@ index 59ad9ad..185e88d 100644
  
      get existsJobQueue() {
 diff --git a/src/components/settings/SettingsUiSettingsTab.vue b/src/components/settings/SettingsUiSettingsTab.vue
-index 2962f25..b89f5dd 100644
+index 2962f25..6c49e4e 100644
 --- a/src/components/settings/SettingsUiSettingsTab.vue
 +++ b/src/components/settings/SettingsUiSettingsTab.vue
-@@ -8,6 +8,9 @@
-                     <v-select v-model="mode" :items="modes" class="mt-0" hide-details outlined dense />
-                 </settings-row>
-                 <v-divider class="my-2" />
+@@ -2,11 +2,17 @@
+     <div>
+         <v-card flat>
+             <v-card-text>
+-                <settings-row
+-                    :title="$t('Settings.UiSettingsTab.Mode')"
+-                    :sub-title="$t('Settings.UiSettingsTab.ModeDescription')">
+-                    <v-select v-model="mode" :items="modes" class="mt-0" hide-details outlined dense />
+-                </settings-row>
++                <!-- a look has its own dark and light, under the looks -->
++                <template v-if="!look">
++                    <settings-row
++                        :title="$t('Settings.UiSettingsTab.Mode')"
++                        :sub-title="$t('Settings.UiSettingsTab.ModeDescription')">
++                        <v-select v-model="mode" :items="modes" class="mt-0" hide-details outlined dense />
++                    </settings-row>
++                    <v-divider class="my-2" />
++                </template>
 +                <jks-look-picker v-model="themeName" />
 +                <jks-drawing-picker v-if="look" />
-+                <v-divider class="my-2" />
+                 <v-divider class="my-2" />
                  <settings-row
                      :title="$t('Settings.UiSettingsTab.Theme')"
-                     :sub-title="$t('Settings.UiSettingsTab.ThemeDescription')">
-@@ -56,6 +59,56 @@
+@@ -56,6 +62,56 @@
                      </v-menu>
                  </settings-row>
                  <v-divider class="my-2" />
@@ -11887,7 +12201,7 @@ index 2962f25..b89f5dd 100644
                  <settings-row
                      :title="$t('Settings.UiSettingsTab.GcodeThumbnails')"
                      :sub-title="$t('Settings.UiSettingsTab.GcodeThumbnailsDescription')"
-@@ -341,14 +394,18 @@ import {
+@@ -341,14 +397,18 @@ import {
      themes,
      docsUrlThumbnail,
  } from '@/store/variables'
@@ -11907,7 +12221,7 @@ index 2962f25..b89f5dd 100644
  })
  export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin) {
      mdiRestart = mdiRestart
-@@ -370,6 +427,9 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -370,6 +430,9 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
      }
  
      set themeName(newVal: string) {
@@ -11917,7 +12231,7 @@ index 2962f25..b89f5dd 100644
          const newTheme = themes.find((theme) => theme.name === newVal)
          if (this.logoColor === this.defaultLogoColor) {
              this.logoColor = newTheme?.colorLogo ?? defaultLogoColor
-@@ -378,9 +438,16 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -378,9 +441,16 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
              this.primaryColor = newTheme?.colorPrimary ?? defaultPrimaryColor
          }
  
@@ -11934,7 +12248,7 @@ index 2962f25..b89f5dd 100644
      get modes() {
          return [
              {
-@@ -395,7 +462,7 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -395,7 +465,7 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
      }
  
      get themes() {
@@ -11943,7 +12257,7 @@ index 2962f25..b89f5dd 100644
              return {
                  text: theme.displayName,
                  value: theme.name,
-@@ -427,6 +494,32 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -427,6 +497,32 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
          this.$store.dispatch('gui/saveSetting', { name: 'uiSettings.primary', value: newVal })
      }
  
@@ -12663,10 +12977,10 @@ index 0000000..a890856
 +        : readable('#ffffff', on, 4.5)
 diff --git a/src/jks/layouts.ts b/src/jks/layouts.ts
 new file mode 100644
-index 0000000..f315e5f
+index 0000000..155e09d
 --- /dev/null
 +++ b/src/jks/layouts.ts
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,39 @@
 +import type { BoxName, JksTheme } from '@/jks/themeFile'
 +
 +/**
@@ -12674,11 +12988,13 @@ index 0000000..f315e5f
 + * every box, so no theme can lose one. A small screen has one order for all.
 + */
 +export const LAYOUTS: Record<JksTheme['layout'], Record<string, BoxName[]>> = {
-+    /** the drawing in the middle, boxes at both sides */
++    /** the drawing in the middle, boxes at both sides, the macros as binders under its table, the files and the
++     *  console wide under that */
 +    board: {
-+        left: ['nozzle', 'fan', 'bed', 'job'],
-+        right: ['filament', 'camera', 'move', 'console'],
++        left: ['filament', 'nozzle', 'fan', 'bed'],
 +        under: ['macros'],
++        right: ['camera', 'move'],
++        wide: ['job', 'console'],
 +        below: ['jks'],
 +    },
 +    /** a page of panels */
@@ -12963,17 +13279,17 @@ index 0000000..437f59f
 +}
 diff --git a/src/jks/looks.ts b/src/jks/looks.ts
 new file mode 100644
-index 0000000..c0f2538
+index 0000000..9651e1f
 --- /dev/null
 +++ b/src/jks/looks.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,89 @@
 +/**
 + * The looks of JKS Deck: every file in ./themes. A look changes how the Deck looks, not what it can do.
 + * The choice is kept in this browser, so a PC and a phone can each have their own. A plain theme is saved on the
 + * printer, as in Mainsail.
 + */
 +import Vue from 'vue'
-+import { JksTheme, readTheme } from '@/jks/themeFile'
++import { JksTheme, Mode, readTheme } from '@/jks/themeFile'
 +
 +export type { JksTheme } from '@/jks/themeFile'
 +
@@ -13005,28 +13321,57 @@ index 0000000..c0f2538
 +}
 +
 +const STORE = 'jksDeckTheme'
-+const read = (): string | null => {
++const MODE_STORE = 'jksDeckMode'
++const read = (key: string): string | null => {
 +    try {
-+        return localStorage.getItem(STORE)
++        return localStorage.getItem(key)
 +    } catch {
 +        return null // storage is blocked in this browser
 +    }
 +}
++const save = (key: string, value: string | null): void => {
++    try {
++        if (value === null) localStorage.removeItem(key)
++        else localStorage.setItem(key, value)
++    } catch {
++        // it still works until the page is closed
++    }
++}
 +
-+const device = Vue.observable<{ theme: string | null }>({ theme: read() })
++/** auto: the same as the device */
++export type DeviceMode = Mode | 'auto'
++const readMode = (): DeviceMode | null => {
++    const mode = read(MODE_STORE)
++
++    return mode === 'dark' || mode === 'light' || mode === 'auto' ? mode : null
++}
++
++const likesLight = globalThis.matchMedia?.('(prefers-color-scheme: light)')
++const device = Vue.observable<{ theme: string | null; mode: DeviceMode | null; light: boolean }>({
++    theme: read(STORE),
++    mode: readMode(),
++    light: likesLight?.matches ?? false,
++})
++likesLight?.addEventListener?.('change', (event) => (device.light = event.matches))
 +
 +export const deviceTheme = (): string | null => device.theme
 +
 +/** null: back to the theme that is saved on the printer */
 +export const setDeviceTheme = (name: string | null): void => {
 +    device.theme = name
-+    try {
-+        if (name === null) localStorage.removeItem(STORE)
-+        else localStorage.setItem(STORE, name)
-+    } catch {
-+        // it still works until the page is closed
-+    }
++    save(STORE, name)
 +}
++
++/** What was picked here. Null: nothing yet, so every look is as its file has it. */
++export const deviceMode = (): DeviceMode | null => device.mode
++
++export const setDeviceMode = (mode: DeviceMode | null): void => {
++    device.mode = mode
++    save(MODE_STORE, mode)
++}
++
++/** What a look has to be now */
++export const wantedMode = (): Mode | null => (device.mode === 'auto' ? (device.light ? 'light' : 'dark') : device.mode)
 diff --git a/src/jks/machine.ts b/src/jks/machine.ts
 new file mode 100644
 index 0000000..d939f2f
@@ -14075,10 +14420,10 @@ index 0000000..726b179
 +}
 diff --git a/src/jks/themeFile.ts b/src/jks/themeFile.ts
 new file mode 100644
-index 0000000..e76df74
+index 0000000..c522eb6
 --- /dev/null
 +++ b/src/jks/themeFile.ts
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,371 @@
 +/**
 + * A theme of JKS Deck is one file with choices, no code. This is the only way in: every file, ours too, goes through
 + * readTheme. A wrong or unknown value falls back to the default, so a broken file still gives a working Deck.
@@ -14168,6 +14513,8 @@ index 0000000..e76df74
 +
 +type Choices = { -readonly [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] }
 +type ColorName = (typeof COLORS)[number]
++type ThemeColors = Record<ColorName, string> & Partial<Record<(typeof MORE_COLORS)[number], string>>
++type ThemeBoxes = Partial<Record<BoxName, string>>
 +
 +export interface JksTheme extends Choices {
 +    name: string
@@ -14182,8 +14529,10 @@ index 0000000..e76df74
 +        shape: (typeof FRAME.shape)[number]
 +        shadow: (typeof FRAME.shadow)[number]
 +    }
-+    colors: Record<ColorName, string> & Partial<Record<(typeof MORE_COLORS)[number], string>>
-+    boxes: Partial<Record<BoxName, string>>
++    colors: ThemeColors
++    boxes: ThemeBoxes
++    /** The same look the other way round: light when the file is dark, dark when it is light. Null: it has one version. */
++    other: { colors: ThemeColors; boxes: ThemeBoxes } | null
 +}
 +
 +const DEFAULT_COLORS: Record<ColorName, string> = {
@@ -14202,11 +14551,13 @@ index 0000000..e76df74
 +
 +export const THEME_FORMAT = 1
 +
++const lightPanel = (panel: string): boolean => isHex(panel) && onColor(panel) !== '#ffffff'
++
 +/** Null only when there is no usable id: without one it can't be picked. `problems` says what was not used, and why. */
 +export function readTheme(raw: unknown): { theme: JksTheme | null; problems: string[] } {
 +    const file = objectOr(raw)
 +    const problems: string[] = []
-+    const known = ['format', 'id', 'name', 'heatBars', 'face', 'bubble', 'fonts', 'frame', 'colors', 'boxes']
++    const known = ['format', 'id', 'name', 'heatBars', 'face', 'bubble', 'fonts', 'frame', 'colors', 'boxes', 'other']
 +    for (const key of Object.keys(file))
 +        if (!known.includes(key) && !(key in CHOICES)) problems.push(`"${key.slice(0, 30)}" is not known`)
 +
@@ -14243,9 +14594,9 @@ index 0000000..e76df74
 +
 +        return 'Roboto'
 +    }
-+    const colorsOf = (key: string, names: readonly string[]): Record<string, string> =>
++    const colorsOf = (from: Loose, key: string, names: readonly string[]): Record<string, string> =>
 +        Object.fromEntries(
-+            Object.entries(objectOr(file[key])).filter(([name, value]) => {
++            Object.entries(objectOr(from[key])).filter(([name, value]) => {
 +                const good = names.includes(name) && isColor(value)
 +                if (!good) problems.push(`the color "${name.slice(0, 30)}" in "${key}" is not used`)
 +
@@ -14256,6 +14607,23 @@ index 0000000..e76df74
 +    const choices = Object.fromEntries(
 +        Object.entries(CHOICES).map(([key, allowed]) => [key, pick(file, key, allowed)])
 +    ) as unknown as Choices
++    const allColors = (from: Loose) => ({
++        colors: { ...DEFAULT_COLORS, ...colorsOf(from, 'colors', [...COLORS, ...MORE_COLORS]) },
++        boxes: colorsOf(from, 'boxes', BOXES),
++    })
++    const own = allColors(file)
++    let other: JksTheme['other'] = null
++    if (file.other !== undefined) {
++        const more = objectOr(file.other)
++        for (const key of Object.keys(more))
++            if (key !== 'colors' && key !== 'boxes') problems.push(`"${key.slice(0, 30)}" in "other" is not known`)
++        other = allColors(more)
++        // a panel in one of the user's own colors counts as dark here
++        if (lightPanel(own.colors.panel) === lightPanel(other.colors.panel)) {
++            problems.push('"other" has to be light when the theme is dark, and dark when it is light')
++            other = null
++        }
++    }
 +    // gates that are not in the drawing need another place, else you can't get at them
 +    if (choices.gates === 'drawing' && choices.drawing !== 'machine') choices.gates = 'buttons'
 +    // the windows need a wide drawing with free corners, and a big heading needs a high one
@@ -14283,8 +14651,8 @@ index 0000000..e76df74
 +                shape: pick(frame, 'shape', FRAME.shape),
 +                shadow: pick(frame, 'shadow', FRAME.shadow),
 +            },
-+            colors: { ...DEFAULT_COLORS, ...colorsOf('colors', [...COLORS, ...MORE_COLORS]) },
-+            boxes: colorsOf('boxes', BOXES),
++            ...own,
++            other,
 +        },
 +    }
 +}
@@ -14320,6 +14688,15 @@ index 0000000..e76df74
 +/** Dark text on it? Mainsail's own panels have two kinds of text, so the panel decides which. */
 +export const isLight = (theme: JksTheme, jks: JksColors): boolean =>
 +    onColor(resolver(jks)(theme.colors.panel)) !== '#ffffff'
++
++export type Mode = 'dark' | 'light'
++
++/** The dark or the light version. The file as it is when nothing is asked, or when it has only one. */
++export function inMode(theme: JksTheme, jks: JksColors, mode: Mode | null): JksTheme {
++    if (!mode || !theme.other || isLight(theme, jks) === (mode === 'light')) return theme
++
++    return { ...theme, ...theme.other, other: null }
++}
 +
 +/** Everything the styles need to know about a theme */
 +export function themeVars(theme: JksTheme, jks: JksColors): Record<string, string> {
@@ -14420,10 +14797,10 @@ index 0000000..e76df74
 +}
 diff --git a/src/jks/themes/1-circuit.json b/src/jks/themes/1-circuit.json
 new file mode 100644
-index 0000000..dd29e43
+index 0000000..2c1c00c
 --- /dev/null
 +++ b/src/jks/themes/1-circuit.json
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,37 @@
 +{
 +    "format": 1,
 +    "id": "circuit",
@@ -14435,16 +14812,38 @@ index 0000000..dd29e43
 +    "titles": "light",
 +    "stop": "chip",
 +    "popups": "chip",
-+    "fonts": { "title": "Chakra Petch", "text": "Roboto" },
-+    "frame": { "width": 2, "corner": 12 },
-+    "colors": { "title": "#ffb3d5" }
++    "fonts": {
++        "title": "Chakra Petch",
++        "text": "Roboto"
++    },
++    "frame": {
++        "width": 2,
++        "corner": 12
++    },
++    "colors": {
++        "title": "#ffb3d5"
++    },
++    "other": {
++        "colors": {
++            "page": "#e6e1ed",
++            "panel": "#ffffff",
++            "text": "#1b1722",
++            "line": "#e0207f",
++            "accent": "#d4146f",
++            "main": "#1fc463",
++            "title": "#a80d57",
++            "button": "#efeaf3",
++            "field": "#f6f3f9",
++            "tab": "#ffffff"
++        }
++    }
 +}
 diff --git a/src/jks/themes/2-shortcircuit.json b/src/jks/themes/2-shortcircuit.json
 new file mode 100644
-index 0000000..f0f57ab
+index 0000000..010df3f
 --- /dev/null
 +++ b/src/jks/themes/2-shortcircuit.json
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,47 @@
 +{
 +    "format": 1,
 +    "id": "shortcircuit",
@@ -14474,14 +14873,30 @@ index 0000000..f0f57ab
 +        "wire": "#ffe14a"
 +    },
 +    "numbers": "title",
-+    "words": "loud"
++    "words": "loud",
++    "other": {
++        "colors": {
++            "page": "#fbe0ec",
++            "panel": "#ffffff",
++            "text": "#1b1420",
++            "line": "#e0207f",
++            "accent": "#d4146f",
++            "main": "#2fd873",
++            "shade": "#f7a9cd",
++            "caption": "#ffe14a",
++            "wire": "#f0a000",
++            "button": "#fbe6f0",
++            "field": "#fff7fb",
++            "tab": "#ffffff"
++        }
++    }
 +}
 diff --git a/src/jks/themes/3-comic.json b/src/jks/themes/3-comic.json
 new file mode 100644
-index 0000000..698076e
+index 0000000..24d9970
 --- /dev/null
 +++ b/src/jks/themes/3-comic.json
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,80 @@
 +{
 +    "format": 1,
 +    "id": "comic",
@@ -14533,14 +14948,41 @@ index 0000000..698076e
 +        "move": "#7ee08a"
 +    },
 +    "titles": "band",
-+    "numbers": "title"
++    "numbers": "title",
++    "other": {
++        "colors": {
++            "page": "#12101a",
++            "panel": "#1c1928",
++            "text": "#ffffff",
++            "line": "#f3ead2",
++            "accent": "#ff4b55",
++            "main": "#ffd91c",
++            "button": "#2b2740",
++            "field": "#12101a",
++            "top": "#8f1119",
++            "tab": "#1c1928",
++            "bar": "#ff4b55",
++            "heat": "#ff4b55",
++            "bed": "#ff9a3c",
++            "scene": "#1b3560",
++            "caption": "#ffd91c"
++        },
++        "boxes": {
++            "nozzle": "#0d4f73",
++            "bed": "#0d4f73",
++            "fan": "#0d4f73",
++            "job": "#8a4312",
++            "jks": "#7a1f52",
++            "move": "#1d5c34"
++        }
++    }
 +}
 diff --git a/src/jks/themes/4-eightbit.json b/src/jks/themes/4-eightbit.json
 new file mode 100644
-index 0000000..bedcbd6
+index 0000000..a6812de
 --- /dev/null
 +++ b/src/jks/themes/4-eightbit.json
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,54 @@
 +{
 +    "format": 1,
 +    "id": "eightbit",
@@ -14556,8 +14998,15 @@ index 0000000..bedcbd6
 +    "heading": "windows",
 +    "motion": "steps",
 +    "heatBars": true,
-+    "fonts": { "title": "Jersey 15", "text": "VT323" },
-+    "frame": { "width": 4, "corner": 0, "shape": "notched" },
++    "fonts": {
++        "title": "Jersey 15",
++        "text": "VT323"
++    },
++    "frame": {
++        "width": 4,
++        "corner": 0,
++        "shape": "notched"
++    },
 +    "colors": {
 +        "page": "#101030",
 +        "panel": "#242470",
@@ -14569,14 +15018,31 @@ index 0000000..bedcbd6
 +        "button": "#101030",
 +        "bar": "#4be08a",
 +        "scene": "#1a1a50"
++    },
++    "other": {
++        "colors": {
++            "page": "#bfe6ff",
++            "panel": "#fff8e1",
++            "text": "#1c1c58",
++            "line": "#1c1c58",
++            "accent": "#c92a2a",
++            "main": "#ffcb2e",
++            "title": "#b3261e",
++            "button": "#ffe9ad",
++            "field": "#ffffff",
++            "tab": "#fff8e1",
++            "top": "#fff8e1",
++            "bar": "#2fae55",
++            "scene": "#8fd3ff"
++        }
 +    }
 +}
 diff --git a/src/jks/themes/5-bootlevel.json b/src/jks/themes/5-bootlevel.json
 new file mode 100644
-index 0000000..8eefa0f
+index 0000000..5d9f48b
 --- /dev/null
 +++ b/src/jks/themes/5-bootlevel.json
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,47 @@
 +{
 +    "format": 1,
 +    "id": "bootlevel",
@@ -14607,18 +15073,33 @@ index 0000000..8eefa0f
 +        "panel": "#16131c",
 +        "title": "#ffb3d5"
 +    },
-+    "numbers": "title"
++    "numbers": "title",
++    "other": {
++        "colors": {
++            "page": "#ddd5c0",
++            "panel": "#f7f1e1",
++            "text": "#2a2230",
++            "line": "#c2185b",
++            "accent": "#c2185b",
++            "main": "#35c26b",
++            "title": "#a01049",
++            "button": "#e8dfc8",
++            "field": "#fffaf0",
++            "tab": "#f7f1e1",
++            "top": "#f7f1e1"
++        }
++    }
 +}
 diff --git a/src/jks/themes/6-strata.json b/src/jks/themes/6-strata.json
 new file mode 100644
-index 0000000..8d64805
+index 0000000..11ac850
 --- /dev/null
 +++ b/src/jks/themes/6-strata.json
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,50 @@
 +{
 +    "format": 1,
 +    "id": "strata",
-+    "name": "Strata, dark",
++    "name": "Strata",
 +    "layout": "tower",
 +    "drawing": "tower",
 +    "buttons": "outlined",
@@ -14647,14 +15128,30 @@ index 0000000..8d64805
 +        "bar": "#ff5a9d",
 +        "shade": "#4a1c3d"
 +    },
-+    "words": "clear"
++    "words": "clear",
++    "other": {
++        "colors": {
++            "page": "#e3e8fb",
++            "panel": "#e3e8fb",
++            "text": "#1d2550",
++            "line": "#5669c9",
++            "accent": "#d81b6a",
++            "main": "#3d52c9",
++            "title": "#0d1128",
++            "button": "#cfd8f8",
++            "field": "#ffffff",
++            "tab": "#e3e8fb",
++            "bar": "#d81b6a",
++            "shade": "#f3b3d0"
++        }
++    }
 +}
 diff --git a/src/jks/themes/README.md b/src/jks/themes/README.md
 new file mode 100644
-index 0000000..ee5b145
+index 0000000..965759e
 --- /dev/null
 +++ b/src/jks/themes/README.md
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,106 @@
 +# A theme for JKS Deck is one file
 +
 +Copy a file in this folder, give it another `id` and `name`, change what you like, build. The theme is then in Settings,
@@ -14686,29 +15183,29 @@ index 0000000..ee5b145
 +
 +## Choices
 +
-+| Name                         | Values                                                                                                                     |
-+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-+| `layout`                     | `board` boxes beside the drawing, `page` a page of panels, `strip` wide drawing on top, `tower` big drawing at the left    |
-+| `drawing`                    | `machine` your printer and filament unit, `scene` the print in a pixel picture, `tower` the print with its story beside it |
-+| `style`                      | `line`, `ink` filled with thick lines, `pixel`                                                                             |
-+| `wires`                      | `trace`, `bolt`, `steps`, `none`. Only with `board` and `machine`.                                                         |
-+| `titles`                     | `plain`, `light` with a small light, `caption` a tilted label, `band` a colored bar on panels                              |
-+| `numbers`                    | `text`, `title`: the font of big numbers and main buttons                                                                  |
-+| `buttons`                    | `flat`, `outlined`, `hard`, `pixel`                                                                                        |
-+| `bars`                       | `smooth`, `framed`, `blocks`                                                                                               |
-+| `lights`                     | the tests of JKS: `bar`, `slant`, `square`, `names`                                                                        |
-+| `pad`                        | `keys`, `cross`                                                                                                            |
-+| `gates`                      | `drawing`, `buttons`, `jars`, `bars`. `drawing` becomes `buttons` when the drawing has no gates.                           |
-+| `pattern`                    | behind the page: `none`, `dots`, `grid`                                                                                    |
-+| `boxPattern`                 | `none`, `dots`                                                                                                             |
-+| `stop`                       | the shape of the emergency stop: `button`, `chip`, `burst`                                                                 |
-+| `popups`                     | `plain`, `chip`                                                                                                            |
-+| `heading`                    | by the drawing: `none`, `caption`, `headline`, `windows`. `windows` only with `strip`.                                     |
-+| `words`                      | `plain`, `clear`, `loud`, `comic`: sets of titles in `themeFile.ts`                                                        |
-+| `motion`                     | `smooth`, `steps`                                                                                                          |
-+| `heatBars`, `face`, `bubble` | `false`, `true`                                                                                                            |
-+| `fonts`                      | `title` and `text`: Roboto, Chakra Petch, Bangers, Comic Neue, VT323, Jersey 15, Familjen Grotesk                          |
-+| `frame`                      | `width` 0 to 6, `corner` 0 to 20, `shape` `line`, `notched`, `open`, `shadow` `none`, `hard`                               |
++| Name                         | Values                                                                                                                                           |
++| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
++| `layout`                     | `board` boxes beside the drawing, which stands on a table, `page` a page of panels, `strip` wide drawing on top, `tower` big drawing at the left |
++| `drawing`                    | `machine` your printer and filament unit, `scene` the print in a pixel picture, `tower` the print with its story beside it                       |
++| `style`                      | `line`, `ink` filled with thick lines, `pixel`                                                                                                   |
++| `wires`                      | `trace`, `bolt`, `steps`, `none`. Only with `board` and `machine`.                                                                               |
++| `titles`                     | `plain`, `light` with a small light, `caption` a tilted label, `band` a colored bar on panels                                                    |
++| `numbers`                    | `text`, `title`: the font of big numbers and main buttons                                                                                        |
++| `buttons`                    | `flat`, `outlined`, `hard`, `pixel`                                                                                                              |
++| `bars`                       | `smooth`, `framed`, `blocks`                                                                                                                     |
++| `lights`                     | the tests of JKS: `bar`, `slant`, `square`, `names`                                                                                              |
++| `pad`                        | `keys`, `cross`                                                                                                                                  |
++| `gates`                      | `drawing`, `buttons`, `jars`, `bars`. `drawing` becomes `buttons` when the drawing has no gates.                                                 |
++| `pattern`                    | behind the page: `none`, `dots`, `grid`                                                                                                          |
++| `boxPattern`                 | `none`, `dots`                                                                                                                                   |
++| `stop`                       | the shape of the emergency stop: `button`, `chip`, `burst`                                                                                       |
++| `popups`                     | `plain`, `chip`                                                                                                                                  |
++| `heading`                    | by the drawing: `none`, `caption`, `headline`, `windows`. `windows` only with `strip`.                                                           |
++| `words`                      | `plain`, `clear`, `loud`, `comic`: sets of titles in `themeFile.ts`                                                                              |
++| `motion`                     | `smooth`, `steps`                                                                                                                                |
++| `heatBars`, `face`, `bubble` | `false`, `true`                                                                                                                                  |
++| `fonts`                      | `title` and `text`: Roboto, Chakra Petch, Bangers, Comic Neue, VT323, Jersey 15, Familjen Grotesk                                                |
++| `frame`                      | `width` 0 to 6, `corner` 0 to 20, `shape` `line`, `notched`, `open`, `shadow` `none`, `hard`                                                     |
 +
 +## Colors
 +
@@ -14719,6 +15216,15 @@ index 0000000..ee5b145
 +  `scene`. Left out, they are made from the six.
 +- `boxes` gives a box a color of its own: `nozzle`, `bed`, `fan`, `job`, `filament`, `camera`, `move`, `macros`,
 +  `console`, `jks`.
++
++### Dark and light
++
++`other` holds the same look the other way round: light when the file is dark, dark when it is light. It has `colors` and
++`boxes` of its own, all the rest stays the same. Then the settings show **Dark**, **Light** and **Same as my device**.
++
++```json
++"other": { "colors": { "page": "#14201a", "panel": "#1d2e25", "text": "#f2f7ee", "line": "#7fc08d" } }
++```
 +
 +Text that would be hard to read on its background is made lighter or darker by the Deck. The color of `panel` decides
 +whether the pages get dark or light text.
@@ -14734,7 +15240,7 @@ index 0000000..ee5b145
 +```
 +npx vitest run tests/jks/looks.spec.ts
 +npx vite build
-+node tools/check_looks.mjs forest
++node tools/check_looks.mjs forest:dark,forest:light
 +```
 +
 +The last one opens the theme in Chrome with a demo printer, on eight screens from a PC to the outside of a flip phone,
@@ -17346,18 +17852,27 @@ index 0000000..c367b3c
 +})
 diff --git a/tests/jks/looks.spec.ts b/tests/jks/looks.spec.ts
 new file mode 100644
-index 0000000..3dce314
+index 0000000..54afa7b
 --- /dev/null
 +++ b/tests/jks/looks.spec.ts
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,254 @@
 +import { readdirSync, readFileSync } from 'fs'
 +import { beforeEach, describe, expect, it } from 'vitest'
 +import { jksColorVars } from '@/jks/colors'
 +import { contrast, onColor, readable } from '@/jks/ink'
 +import { LAYOUTS } from '@/jks/layouts'
 +import { themePicture } from '@/jks/lookDrawings'
-+import { addLook, allLooks, deviceTheme, lookOf, setDeviceTheme } from '@/jks/looks'
-+import { BOXES, boxVars, CHOICES, isLight, JksTheme, readTheme, themeClasses, themeVars } from '@/jks/themeFile'
++import {
++    addLook,
++    allLooks,
++    deviceMode,
++    deviceTheme,
++    lookOf,
++    setDeviceMode,
++    setDeviceTheme,
++    wantedMode,
++} from '@/jks/looks'
++import { BOXES, boxVars, CHOICES, inMode, isLight, JksTheme, readTheme, themeClasses, themeVars } from '@/jks/themeFile'
 +import { themes } from '@/store/variables'
 +
 +const folder = 'src/jks/themes'
@@ -17408,6 +17923,23 @@ index 0000000..3dce314
 +    it.each(files)('%s is right, and readable with any color of the user', (_, file) => {
 +        expect(readTheme(file).problems).toEqual([])
 +        expectReadable(read(file))
++    })
++
++    it.each(files)('%s is there in dark and in light, both readable', (_, file) => {
++        const theme = read(file)
++        for (const jks of userColors) {
++            expect(isLight(inMode(theme, jks, 'light'), jks)).toBe(true)
++            expect(isLight(inMode(theme, jks, 'dark'), jks)).toBe(false)
++            expect(inMode(theme, jks, null)).toBe(theme)
++        }
++        expectReadable(inMode(theme, userColors[0], 'light'))
++        expectReadable(inMode(theme, userColors[0], 'dark'))
++        // only the colors are different
++        const same = { colors: null, boxes: null, other: null }
++        expect({ ...inMode(theme, userColors[0], 'light'), ...same }).toEqual({ ...theme, ...same })
++        expect(themePicture(inMode(theme, userColors[0], 'light'), userColors[0])).not.toBe(
++            themePicture(inMode(theme, userColors[0], 'dark'), userColors[0])
++        )
 +    })
 +
 +    it('is in the list, once, under a name that Mainsail has not', () => {
@@ -17522,8 +18054,43 @@ index 0000000..3dce314
 +    })
 +})
 +
++describe('the other version', () => {
++    it('is not used when it is as dark as the theme, or broken', () => {
++        const same = readTheme({ format: 1, id: 'same', other: { colors: { panel: '#101010' } } })
++        expect(same.problems).toHaveLength(1)
++        expect(same.theme?.other).toBeNull()
++        for (const other of [null, 5, 'light', [], {}]) expect(read({ id: 'bad', other }).other).toBeNull()
++        const extra = readTheme({
++            format: 1,
++            id: 'extra',
++            other: { colors: { panel: '#ffffff', page: 'url(x)' }, stop: 1 },
++        })
++        expect(extra.problems).toHaveLength(2)
++        expect(extra.theme?.other?.colors.panel).toBe('#ffffff')
++        expect(JSON.stringify(extra.theme)).not.toContain('url')
++    })
++
++    it('a theme with one version stays as it is', () => {
++        const theme = read({ id: 'one' })
++        expect(inMode(theme, userColors[0], 'light')).toBe(theme)
++    })
++})
++
 +describe('the choice on this device', () => {
-+    beforeEach(() => setDeviceTheme(null))
++    beforeEach(() => {
++        setDeviceTheme(null)
++        setDeviceMode(null)
++    })
++
++    it('keeps dark, light or the same as the device', () => {
++        expect([deviceMode(), wantedMode()]).toEqual([null, null])
++        setDeviceMode('light')
++        expect(wantedMode()).toBe('light')
++        setDeviceMode('auto')
++        expect(['dark', 'light']).toContain(wantedMode())
++        setDeviceMode(null)
++        expect(wantedMode()).toBeNull()
++    })
 +
 +    it('leaves the theme alone until you pick a look', () => {
 +        expect(deviceTheme()).toBeNull()
@@ -18321,15 +18888,15 @@ index 12814f9..1e413a9 100644
      })
 diff --git a/tools/check_looks.mjs b/tools/check_looks.mjs
 new file mode 100644
-index 0000000..d4c3f5c
+index 0000000..29a6700
 --- /dev/null
 +++ b/tools/check_looks.mjs
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,423 @@
 +/**
 + * Looks at every theme of JKS Deck in a real browser: is everything there, in reach and readable?
 + *
 + *   npx vite build && node tools/check_looks.mjs            all themes
-+ *   node tools/check_looks.mjs comic,strata                 only these
++ *   node tools/check_looks.mjs comic,strata:light           only these, dark or light with :dark or :light
 + *   DIST=../dist2 node tools/check_looks.mjs                another build
 + *   SIZES=pc,phone node tools/check_looks.mjs              only these screens
 + *   SHOTS=folder node tools/check_looks.mjs                 also keep pictures
@@ -18348,7 +18915,8 @@ index 0000000..d4c3f5c
 +const all = fs
 +    .readdirSync(folder)
 +    .filter((name) => name.endsWith('.json'))
-+    .map((name) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8')).id)
++    .map((name) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8')))
++    .flatMap(({ id, other }) => (other ? [`${id}:dark`, `${id}:light`] : [id]))
 +const themes = process.argv[2] ? process.argv[2].split(',') : all
 +const sizes = process.env.SIZES?.split(',')
 +const SIZES = {
@@ -18601,6 +19169,7 @@ index 0000000..d4c3f5c
 +}
 +
 +async function check(theme, first) {
++    const [id, mode] = theme.split(':')
 +    // printers of its own: a popup of JKS shows on every screen of a printer
 +    const PORT = 7391 + 3 * themes.indexOf(theme)
 +    const kinds = [{ PRINT: '1' }, { PRINT: 'idle' }, { PRINT: 'idle', CAM: 'turned', GATES: '0', LEVEL: 'todo' }]
@@ -18619,7 +19188,7 @@ index 0000000..d4c3f5c
 +            wrong.push(`${where}: ${what} ${Array.isArray(list) ? list.slice(0, 6).join(', ') : ''}`)
 +    }
 +    await chrome.send('Page.addScriptToEvaluateOnNewDocument', {
-+        source: `localStorage.setItem('jksDeckTheme', '${theme}')`,
++        source: `localStorage.setItem('jksDeckTheme', '${id}');${mode ? `localStorage.setItem('jksDeckMode', '${mode}')` : ''}`,
 +    })
 +    for (const [size, [width, height]] of Object.entries(SIZES)) {
 +        if (sizes && !sizes.includes(size)) continue
@@ -18633,10 +19202,12 @@ index 0000000..d4c3f5c
 +            await chrome.go(port, '/')
 +            const functions = await chrome.look('functions()')
 +            const boxes = await chrome.look('boxes()')
-+            const has = (await chrome.run(`document.querySelector('.v-application').className`)).includes(
-+                `look-${theme}`
-+            )
++            const has = (await chrome.run(`document.querySelector('.v-application').className`)).includes(`look-${id}`)
 +            say(where, 'the theme is not on', !has)
++            const isNow = await chrome.run(
++                `document.querySelector('.v-application').matches('.theme--light') ? 'light' : 'dark'`
++            )
++            say(where, `it is ${isNow}`, !!mode && isNow !== mode)
 +            say(where, 'emergency stop is not in its corner, or covered', !(await chrome.look('stop()')))
 +            say(where, 'goes sideways', (await chrome.look('sideways()')) > 0)
 +            say(
@@ -18668,7 +19239,7 @@ index 0000000..d4c3f5c
 +            say(where, 'cut off', await chrome.look('cut()'))
 +            say(where, 'covered', await chrome.look('covered()'))
 +            await chrome.run('scrollTo(0, 0)')
-+            await chrome.shot(`${theme}-${size}-${state}`.replace(/ /g, '_'))
++            await chrome.shot(`${theme}-${size}-${state}`.replace(/[ :]/g, '_'))
 +        }
 +        // the other pages, once per size
 +        for (const page of ['/controls', '/calibrate', '/jks', '/slice', '/files', '/config']) {
@@ -18677,7 +19248,7 @@ index 0000000..d4c3f5c
 +            say(where, 'emergency stop is not in its corner, or covered', !(await chrome.look('stop()')))
 +            say(where, 'goes sideways', (await chrome.look('sideways()')) > 0)
 +            if (size === 'pc' || size === 'phone') say(where, 'hard to read', await chrome.look(`poor('.v-main')`))
-+            await chrome.shot(`${theme}-${size}${page.replace('/', '-')}`.replace(/ /g, '_'))
++            await chrome.shot(`${theme}-${size}${page.replace('/', '-')}`.replace(/[ :]/g, '_'))
 +            if (page !== '/controls') continue
 +            const panels = await chrome.run(
 +                `[...document.querySelectorAll('.panel')].map((p) => p.className).join(' ')`
@@ -18706,7 +19277,7 @@ index 0000000..d4c3f5c
 +        )
 +        say(`${size}, popup`, 'emergency stop is covered', !(await chrome.look('stop()')))
 +        say(`${size}, popup`, 'hard to read', await chrome.look(`poor('.v-dialog--active')`))
-+        await chrome.shot(`${theme}-${size}-popup`.replace(/ /g, '_'))
++        await chrome.shot(`${theme}-${size}-popup`.replace(/[ :]/g, '_'))
 +        // Klipper stopped: what is wrong and the way to start it again
 +        await chrome.go(PORT + 1, '/')
 +        await chrome.run(`document.querySelector('#app').__vue__.$store.commit('server/setKlippyShutdown')`)
@@ -19930,10 +20501,10 @@ index 0000000..ef3c25f
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..5271b9c
+index 0000000..fa1dac3
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,637 @@
+@@ -0,0 +1,638 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -19954,7 +20525,8 @@ index 0000000..5271b9c
 +    // DECK='{"uiSettings":{"primary":"#00aa88"}}' fills them.
 +    ...(process.env.DECK ? { jksdeck: { initVersion: '2.20.0', ...JSON.parse(process.env.DECK) } } : {}),
 +}
-+const put = (name, data) => files.set(name, { data: Buffer.from(data), modified: now() })
++// each a minute older than the one before: the newest first is then always the same list
++const put = (name, data) => files.set(name, { data: Buffer.from(data), modified: now() - files.size * 60 })
 +put(
 +    'config/printer.cfg',
 +    '[include jks/jks_loader.cfg]\n\n[printer]\nkinematics: corexy\n\n[stepper_x]\nstep_pin: PB13\n\n[tmc2209 stepper_x]\nuart_pin: PC11\n\n[gcode_macro MY_MACRO]\ngcode:\n    G28\n'

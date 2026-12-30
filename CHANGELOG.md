@@ -10,12 +10,14 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - Every look has a dashboard with a drawing that follows your printer: the print, the temperatures, the fan and the filament unit. It only shows what the printer really reports.
 - **New page: Controls**, with the new looks only. It has Mainsail's panels and your own macro groups. On a phone it is behind **More**.
 - You can pick the printer and the filament unit in the drawing yourself, and switch the animations off. They are off by themselves when your device asks for less motion.
+- **Dark and light for every look.** Pick **Dark**, **Light** or **Same as my device** under the looks. Until you pick, a look stays as it was. Your own three JKS colors are used in the dark Circuit, Short Circuit and Boot Level.
 - The look is kept in your browser, so your PC and your phone can each have their own.
 - **The camera shows the whole picture**, with no zoom, crop or empty bars. The Deck measures the picture that comes in, turns it like you set it, and gives the box that shape: wide for a normal camera, tall for one on its side.
 - **The dashboard fills your screen.** Boxes, text and buttons grow with it.
+- **Circuit, Short Circuit and Boot Level:** the printer stands on a table, with your macros as binders on the shelf under it. The print files and the console are wide, side by side under that. A camera on its side gets a big, tall place.
 - **A Macros box** with up to 10 buttons. Press **+ Add** to pick them: bed mesh, JKS buttons or your own macros. In a print your own macros ask first.
 - **More in the Move box:** Z tilt or gantry level (with a tick when it is done), home X, Y or Z alone, motors off, and steps of 0.1 mm. Press the pencil to pick which ones you want.
-- **Your newest print files** are in the Print box. Every print from there asks first, also **Print again**.
+- **Your six newest print files** are in the Print box. Every print from there asks first, also **Print again**.
 - **The Filament box uses Spoolman:** the name, the spool number and the grams that are left, with a button to change the spool. With Happy Hare that works for each gate.
 - **A look is one small file** with colors, a font and a layout, so more can follow. `src/jks/themes/README.md` in the source says how.
 
@@ -26,6 +28,8 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - Uploading the same file twice at once uploads it one time. The browser asks before a refresh throws an upload away.
 - Two popups that open in the same moment no longer freeze the page.
 - Commands from the JKS pages were in the console twice. Now once.
+- The small console on the dashboard leaves out what JKS Engine and JKS Macro tell each other. The page Console still has it all.
+- Going back from a new look to **Panels** works without a refresh.
 
 JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.
 
