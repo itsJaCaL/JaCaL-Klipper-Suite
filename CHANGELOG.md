@@ -11,6 +11,7 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - **New page: Controls**, with the new looks only. It has Mainsail's panels and your own macro groups. On a phone it is behind **More**.
 - You can pick the printer and the filament unit in the drawing yourself, and switch the animations off. They are off by themselves when your device asks for less motion.
 - The look is kept in your browser, so your PC and your phone can each have their own.
+- **The camera fills its box** on the dashboard of the new looks, also when the picture is turned on its side. That can cut off the edges. The **Camera** page still shows the whole picture.
 - **A look is one small file** with colors, a font and a layout, so more can follow. `src/jks/themes/README.md` in the source says how.
 
 JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.

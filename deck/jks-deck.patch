@@ -3888,10 +3888,10 @@ index fef98b0..30f9953 100644
          const style = document.getElementById('theme-css')
 diff --git a/src/assets/styles/looks/base.css b/src/assets/styles/looks/base.css
 new file mode 100644
-index 0000000..fc316a7
+index 0000000..ce6f172
 --- /dev/null
 +++ b/src/assets/styles/looks/base.css
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,697 @@
 +/* What every look has in common: where things are, not how they look.
 +   The emergency stop sits at the top right on every page, and popups open under the top bar so they never cover it. */
 +.jks-look {
@@ -4068,6 +4068,44 @@ index 0000000..fc316a7
 +.jks-look .deck-box--camera video {
 +    display: block;
 +    width: 100%;
++}
++/* the picture fills its box, whatever height the layout leaves for it */
++.jks-look .deck-box--camera {
++    display: flex;
++    flex-direction: column;
++}
++.jks-look .deck-box--camera > div {
++    flex: 1 1 auto;
++    min-height: 0;
++}
++.jks-look .deck-camera {
++    position: relative;
++    overflow: hidden;
++    aspect-ratio: var(--cam-ratio);
++    max-height: calc(100dvh - 155px);
++    container-type: size;
++}
++.jks-look .deck-camera .webcamBackground {
++    position: absolute;
++    inset: 0;
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    max-height: none;
++    aspect-ratio: auto !important;
++}
++.jks-look .deck-camera :is(img, video, iframe) {
++    height: 100%;
++    object-fit: cover;
++}
++.jks-look .deck-camera--turned :is(img, video, iframe) {
++    position: absolute;
++    top: 50%;
++    left: 50%;
++    width: 100cqh;
++    max-width: none;
++    height: 100cqw;
++    transform: translate(-50%, -50%) var(--cam-turn) !important;
 +}
 +.jks-look .deck-camera__next {
 +    position: absolute;
@@ -7047,13 +7085,15 @@ index 0000000..137f599
 +</script>
 diff --git a/src/components/deck/DeckCamera.vue b/src/components/deck/DeckCamera.vue
 new file mode 100644
-index 0000000..88ddc3c
+index 0000000..1211d94
 --- /dev/null
 +++ b/src/components/deck/DeckCamera.vue
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,59 @@
 +<template>
 +    <deck-box v-if="webcam" name="camera" title="Camera" :heading="false">
-+        <webcam-wrapper :webcam="webcam" page="dashboard" :show-fps="false" />
++        <div :class="classes" :style="frame">
++            <webcam-wrapper :webcam="webcam" page="dashboard" :show-fps="false" />
++        </div>
 +        <button v-if="webcams.length > 1" type="button" class="deck-camera__next" @click="next">
 +            {{ webcam.name }}, next camera
 +        </button>
@@ -7077,6 +7117,28 @@ index 0000000..88ddc3c
 +        const picked = this.$store.state.gui.view.webcam.currentCam.dashboard
 +
 +        return this.webcams.find((webcam) => webcam.name === picked) ?? this.webcams[0] ?? null
++    }
++
++    get turned(): boolean {
++        return [90, 270].includes(this.webcam?.rotation ?? 0)
++    }
++
++    /** The picture fills the box and loses its edges. Not for a grid, or with a crosshair: that would point beside the nozzle. */
++    get classes(): string[] {
++        if (this.webcam?.service === 'grid' || this.webcam?.extra_data?.nozzleCrosshair) return []
++
++        return this.turned ? ['deck-camera', 'deck-camera--turned'] : ['deck-camera']
++    }
++
++    get frame(): Record<string, string> {
++        const { aspect_ratio, flip_horizontal, flip_vertical, rotation } = this.webcam ?? {}
++        const ratio = /^\d+:\d+$/.test(aspect_ratio ?? '') ? aspect_ratio!.replace(':', ' / ') : '16 / 9'
++
++        return {
++            // a camera on its side is very tall: it gets a square
++            '--cam-ratio': this.turned ? '1 / 1' : ratio,
++            '--cam-turn': `scale(${flip_horizontal ? -1 : 1}, ${flip_vertical ? -1 : 1}) rotate(${rotation ?? 0}deg)`,
++        }
 +    }
 +
 +    next(): void {
