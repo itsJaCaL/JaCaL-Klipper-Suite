@@ -7732,6 +7732,64 @@ index 0000000..d09455f
 +    }
 +}
 +</script>
+diff --git a/src/components/deck/DeckCheckGate.vue b/src/components/deck/DeckCheckGate.vue
+new file mode 100644
+index 0000000..72ff2dd
+--- /dev/null
++++ b/src/components/deck/DeckCheckGate.vue
+@@ -0,0 +1,52 @@
++<template>
++    <v-dialog v-model="open" width="400" :fullscreen="isMobile">
++        <panel card-class="deck-check-gate-dialog" :icon="mdiMagnify" title="Check gate" :margin-bottom="false">
++            <template #buttons>
++                <v-btn icon tile aria-label="Close" @click="open = false">
++                    <v-icon>{{ mdiCloseThick }}</v-icon>
++                </v-btn>
++            </template>
++            <v-card-text class="pt-4">
++                <p>Your filament unit pulls the filament in a bit, to see if it is there, and puts it back.</p>
++                <p v-if="unloadsFirst">
++                    <b>There can still be filament in the head.</b>
++                    Then it heats the nozzle and takes that out first.
++                </p>
++                <v-btn
++                    v-for="check in checks"
++                    :key="check.command"
++                    block
++                    large
++                    class="mb-2"
++                    :color="unloadsFirst ? 'warning' : 'primary'"
++                    @click="pick(check.command)">
++                    {{ check.label }}
++                </v-btn>
++            </v-card-text>
++        </panel>
++    </v-dialog>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Prop, VModel } from 'vue-property-decorator'
++import { mdiCloseThick, mdiMagnify } from '@mdi/js'
++import BaseMixin from '@/components/mixins/base'
++import Panel from '@/components/ui/Panel.vue'
++import { GateCheck } from '@/jks/deck'
++
++/** One gate or all of them, and what happens first */
++@Component({ components: { Panel } })
++export default class DeckCheckGate extends Mixins(BaseMixin) {
++    mdiCloseThick = mdiCloseThick
++    mdiMagnify = mdiMagnify
++
++    @VModel({ type: Boolean }) open!: boolean
++    @Prop({ type: Array, required: true }) readonly checks!: GateCheck[]
++    @Prop({ type: Boolean, default: false }) readonly unloadsFirst!: boolean
++
++    pick(command: string): void {
++        this.open = false
++        this.$emit('pick', command)
++    }
++}
++</script>
 diff --git a/src/components/deck/DeckConsole.vue b/src/components/deck/DeckConsole.vue
 new file mode 100644
 index 0000000..a258556
@@ -7887,10 +7945,10 @@ index 0000000..0eb730a
 +</script>
 diff --git a/src/components/deck/DeckFilament.vue b/src/components/deck/DeckFilament.vue
 new file mode 100644
-index 0000000..225e5c2
+index 0000000..6e57c74
 --- /dev/null
 +++ b/src/components/deck/DeckFilament.vue
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,164 @@
 +<template>
 +    <deck-box name="filament" :title="gates.length ? `Filament, ${gates.length} gates` : 'Filament'">
 +        <p>
@@ -7925,12 +7983,26 @@ index 0000000..225e5c2
 +            <button v-if="canPickSpool" type="button" @click="choosing = true">
 +                {{ spool ? 'Change spool' : 'Pick a spool' }}
 +            </button>
++            <button
++                v-if="checks.length"
++                type="button"
++                :disabled="checkReason !== ''"
++                :title="checkReason || 'See if there is filament in a gate'"
++                @click="checking = true">
++                Check gate
++            </button>
 +        </div>
 +        <spoolman-change-spool-dialog
 +            v-if="canPickSpool"
 +            v-model="choosing"
 +            :set-active-spool="!shown"
 +            @select-spool="setGateSpool" />
++        <deck-check-gate
++            v-if="checks.length"
++            v-model="checking"
++            :checks="checks"
++            :unloads-first="mmuFilamentPos !== 0"
++            @pick="check" />
 +    </deck-box>
 +</template>
 +
@@ -7940,12 +8012,13 @@ index 0000000..225e5c2
 +import DeckLifeMixin from '@/components/mixins/deckLife'
 +import DeckGates from '@/components/deck/DeckGates.vue'
 +import DeckBox from '@/components/deck/DeckBox.vue'
++import DeckCheckGate from '@/components/deck/DeckCheckGate.vue'
 +import SpoolmanChangeSpoolDialog from '@/components/dialogs/SpoolmanChangeSpoolDialog.vue'
-+import { gateSpoolCommand, spoolLeft } from '@/jks/deck'
++import { GateCheck, gateChecks, gateSpoolCommand, spoolLeft } from '@/jks/deck'
 +import { JksButton } from '@/jks/macros'
 +import type { SpoolmanSpool } from '@/types/spoolman'
 +
-+@Component({ components: { DeckBox, DeckGates, SpoolmanChangeSpoolDialog } })
++@Component({ components: { DeckBox, DeckCheckGate, DeckGates, SpoolmanChangeSpoolDialog } })
 +export default class DeckFilament extends Mixins(DeckLifeMixin) {
 +    /** The gate you clicked in the drawing, or null for the one in use */
 +    @Prop({ type: Number, default: null }) readonly picked!: number | null
@@ -7953,6 +8026,7 @@ index 0000000..225e5c2
 +    @Prop({ type: Boolean, default: false }) readonly withGates!: boolean
 +
 +    choosing = false
++    checking = false
 +
 +    get fault(): string {
 +        return this.faults.filament ?? ''
@@ -8001,6 +8075,32 @@ index 0000000..225e5c2
 +        return ['JKS_LOAD', 'JKS_UNLOAD', ...(this.spool && this.canPickSpool ? [] : ['_JKS_SET_MATERIAL'])]
 +            .map((command) => this.jksButton(command))
 +            .filter((button): button is JksButton => button !== null)
++    }
++
++    /** Happy Hare looks if there is filament in a gate */
++    get checks(): GateCheck[] {
++        const loaded = this.shown?.active && this.mmuFilamentPos > 0
++
++        return gateChecks(this.gates.length, this.shown && !loaded ? this.shown.gate : null)
++    }
++
++    /** Why the gates can't be checked now, or an empty text when they can */
++    get checkReason(): string {
++        const { configfile, idle_timeout } = this.$store.state.printer
++        if (!this.klipperReadyForGui) return 'The printer is not ready.'
++        if (this.printing) return 'Not during a print.'
++        if (!this.mmu?.enabled) return 'The filament unit is switched off.'
++        if (idle_timeout?.state === 'Printing' || this.mmuAction !== 'Idle') return 'The printer is busy.'
++        if (this.mmuGate === -2) return 'The filament unit is set to bypass.'
++        // Happy Hare 4 homes by itself, 3 refuses
++        if (configfile?.settings?.mmu && this.mmu.is_homed === false) return 'Home the filament unit first.'
++
++        return ''
++    }
++
++    /** The popup can stand open while a print starts */
++    check(command: string): void {
++        if (!this.checkReason) this.send(command)
 +    }
 +
 +    setGateSpool(spool: SpoolmanSpool): void {
@@ -10400,7 +10500,7 @@ index 0000000..dc98ab2
 +</script>
 diff --git a/src/components/looks/MachineDrawing.vue b/src/components/looks/MachineDrawing.vue
 new file mode 100644
-index 0000000..7203271
+index 0000000..ee93e33
 --- /dev/null
 +++ b/src/components/looks/MachineDrawing.vue
 @@ -0,0 +1,394 @@
@@ -10587,7 +10687,7 @@ index 0000000..7203271
 +                Sizzle!
 +            </text>
 +            <g v-if="cutting === 'head'" class="circuit-cut"><path d="M52 40L30 46l22 6z" /></g>
-+            <circle data-node="nozzle" class="circuit-node" cx="6" cy="62" r="6" />
++            <circle data-node="nozzle" class="circuit-node" cx="-25" cy="63" r="6" />
 +            <circle data-node="fan" class="circuit-node" cx="-24" cy="24" r="6" />
 +            <g class="circuit-tap">
 +                <rect
@@ -10766,7 +10866,7 @@ index 0000000..7203271
 +    get places(): { name: string; x: number; y: number }[] {
 +        return [
 +            ...this.nodes,
-+            { name: 'nozzle', x: this.headX_ + 6, y: this.headY + 62 },
++            { name: 'nozzle', x: this.headX_ - 25, y: this.headY + 63 },
 +            { name: 'fan', x: this.headX_ - 24, y: this.headY + 24 },
 +        ]
 +    }
@@ -12857,10 +12957,10 @@ index 0000000..0eb84fa
 +}
 diff --git a/src/jks/deck.ts b/src/jks/deck.ts
 new file mode 100644
-index 0000000..b0a4f4c
+index 0000000..1307638
 --- /dev/null
 +++ b/src/jks/deck.ts
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,116 @@
 +/** Small sums for the boards. They only use what the printer or the G-code file says. */
 +import type { SpoolmanSpool } from '@/types/spoolman'
 +
@@ -12952,6 +13052,19 @@ index 0000000..b0a4f4c
 +        grams: Math.max(0, Math.round(left)),
 +        percent: full > 0 ? Math.round(clamp(left / full, 0, 1) * 100) : null,
 +    }
++}
++
++export interface GateCheck {
++    label: string
++    command: string
++}
++
++/** Happy Hare's own check, the same command in 3 and 4: one gate, and all of them */
++export function gateChecks(gates: number, gate: number | null): GateCheck[] {
++    if (!gates) return []
++    const one = gate === null ? [] : [{ label: `Check gate ${gate}`, command: `MMU_CHECK_GATE GATE=${gate}` }]
++
++    return [...one, ...(gates > 1 ? [{ label: 'Check all gates', command: 'MMU_CHECK_GATE ALL=1' }] : [])]
 +}
 +
 +/** Tells Happy Hare which spool is in a gate, the same way as its own gate map does */
@@ -17401,6 +17514,182 @@ index 842308c..3c982c3 100644
      {
          name: 'klipper',
          displayName: 'Klipper',
+diff --git a/tests/components/deck/DeckFilament.spec.ts b/tests/components/deck/DeckFilament.spec.ts
+new file mode 100644
+index 0000000..89618d0
+--- /dev/null
++++ b/tests/components/deck/DeckFilament.spec.ts
+@@ -0,0 +1,170 @@
++// @vitest-environment jsdom
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import Vue from 'vue'
++import Vuex, { Store } from 'vuex'
++import DeckFilament from '@/components/deck/DeckFilament.vue'
++import { GateCheck } from '@/jks/deck'
++
++vi.mock('@/plugins/i18n', () => ({ default: {} }))
++vi.mock('@/plugins/router', () => ({ default: {} }))
++// the frame around the box and the dialogs of Vuetify are not what is tested here
++vi.mock('@/components/deck/DeckBox.vue', () => ({
++    default: {
++        render(h: Vue.CreateElement) {
++            return h('div', (this as unknown as Vue).$slots.default)
++        },
++    },
++}))
++vi.mock('@/components/ui/Panel.vue', () => ({
++    default: { render: (h: Vue.CreateElement) => h('div') },
++}))
++vi.mock('@/components/deck/DeckCheckGate.vue', () => ({
++    default: {
++        props: ['value', 'checks', 'unloadsFirst'],
++        render(h: Vue.CreateElement) {
++            const me = this as unknown as Vue & { value: boolean; checks: GateCheck[]; unloadsFirst: boolean }
++            const click = (command: string) => ({ on: { click: () => me.$emit('pick', command) } })
++            if (!me.value) return h('div')
++
++            return h('div', [
++                me.unloadsFirst ? 'UNLOADS ' : '',
++                ...me.checks.map((check) => h('button', click(check.command), check.label)),
++            ])
++        },
++    },
++}))
++vi.mock('@/components/dialogs/SpoolmanChangeSpoolDialog.vue', () => ({
++    default: { render: (h: Vue.CreateElement) => h('div') },
++}))
++Vue.use(Vuex)
++
++const sent = vi.fn()
++let open: Vue[] = []
++
++interface Setup {
++    mmu?: Record<string, unknown> | null
++    settings?: Record<string, unknown>
++    state?: string
++    busy?: string
++    ready?: boolean
++    picked?: number | null
++}
++
++const mount = ({ mmu = {}, settings = {}, state = 'standby', busy = 'Idle', ready = true, picked = null }: Setup) => {
++    const gates = 4
++    const each = (value: unknown) => Array.from({ length: gates }, () => value)
++    const unit = {
++        enabled: true,
++        num_gates: gates,
++        is_homed: true,
++        gate: 1,
++        tool: 1,
++        filament: 'Unloaded',
++        filament_pos: 0,
++        action: 'Idle',
++        print_state: 'standby',
++        gate_status: each(1),
++        gate_filament_name: each('Sample'),
++        gate_material: each('PLA'),
++        gate_color: each('ff0000'),
++        gate_temperature: each(200),
++        gate_spool_id: each(-1),
++        gate_speed_override: each(100),
++    }
++    const printer: Record<string, unknown> = {
++        configfile: { settings },
++        print_stats: { state },
++        idle_timeout: { state: busy },
++        ...(mmu ? { mmu: { ...unit, ...mmu }, mmu_machine: { num_units: 1, unit_0: { num_gates: gates } } } : {}),
++    }
++    const store = new Store({
++        state: { gui: { uiSettings: {} } },
++        getters: { 'gui/getThemeName': () => 'circuit' },
++        modules: {
++            server: {
++                namespaced: true,
++                state: { klippy_connected: true, klippy_state: ready ? 'ready' : 'shutdown', events: [] },
++            },
++            socket: { namespaced: true, state: { loadings: [], isConnected: true } },
++            printer: {
++                namespaced: true,
++                state: printer,
++                actions: { sendGcode: (_, gcode) => sent(gcode) },
++            },
++        },
++    })
++    const Test = Vue.extend(DeckFilament)
++    const view = new Test({ store, propsData: { picked } }).$mount()
++    open.push(view)
++    const all = () => [...view.$el.querySelectorAll('button')]
++    const find = (label: string) => all().find((button) => button.textContent?.trim() === label)
++
++    const press = async () => {
++        find('Check gate')!.click()
++        await view.$nextTick()
++        return { text: view.$el.textContent ?? '', labels: all().map((button) => button.textContent?.trim()) }
++    }
++
++    return { view, find, press, store }
++}
++
++afterEach(() => {
++    open.forEach((view) => view.$destroy())
++    open = []
++    sent.mockReset()
++})
++
++describe('checking the gates from the Filament box', () => {
++    it('is only there with a filament unit', () => {
++        expect(mount({ mmu: null }).find('Check gate')).toBeUndefined()
++    })
++
++    it('asks which one: the gate that is shown, or all of them', async () => {
++        const { find, press } = mount({ picked: 3 })
++        const { text } = await press()
++        expect(sent).not.toHaveBeenCalled()
++        expect(text).not.toContain('UNLOADS')
++        find('Check gate 3')!.click()
++        find('Check all gates')!.click()
++        expect(sent.mock.calls.flat()).toEqual(['MMU_CHECK_GATE GATE=3', 'MMU_CHECK_GATE ALL=1'])
++        expect((await mount({}).press()).labels).toContain('Check gate 1')
++    })
++
++    it('says so when there is filament in the head', async () => {
++        for (const filament_pos of [10, -1])
++            expect((await mount({ mmu: { filament_pos }, picked: 3 }).press()).text).toContain('UNLOADS')
++        // the gate that is loaded has filament, there is nothing to check
++        const { labels } = await mount({ mmu: { filament_pos: 10 } }).press()
++        expect(labels).toContain('Check all gates')
++        expect(labels).not.toContain('Check gate 1')
++    })
++
++    it('sends nothing when a print started while the popup was open', async () => {
++        const { find, press, store } = mount({ picked: 3 })
++        await press()
++        ;(store.state as unknown as { printer: { print_stats: { state: string } } }).printer.print_stats.state =
++            'printing'
++        find('Check all gates')!.click()
++        expect(sent).not.toHaveBeenCalled()
++    })
++
++    it('stays off when Happy Hare would refuse it, or a print would suffer', () => {
++        const off: Setup[] = [
++            { state: 'printing' },
++            { state: 'paused' },
++            { ready: false },
++            { busy: 'Printing' },
++            { mmu: { action: 'Checking' } },
++            { mmu: { enabled: false } },
++            { mmu: { gate: -2 } },
++            { mmu: { is_homed: false }, settings: { mmu: {} } },
++        ]
++        for (const setup of off) {
++            const button = mount(setup).find('Check gate')!
++            expect(button.disabled, JSON.stringify(setup)).toBe(true)
++            expect(button.title).not.toContain('See if')
++        }
++        const homesItself = mount({ mmu: { is_homed: false }, settings: { mmu_parameters: {} } })
++        expect(homesItself.find('Check gate')!.disabled).toBe(false)
++    })
++})
 diff --git a/tests/components/deck/DeckMove.spec.ts b/tests/components/deck/DeckMove.spec.ts
 new file mode 100644
 index 0000000..43c296c

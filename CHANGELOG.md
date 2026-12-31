@@ -41,6 +41,8 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - **The drawing of the printer has depth:** you look into it a bit from above, with a room inside, a thick bed and a top. That goes for every kind of printer and filament unit, in the four looks that draw it with lines.
 - **Less scrolling on a small laptop:** the row with the printer can now get lower, so the dashboard fits on a 1440x900 screen without scrolling, also with 10 macros.
 - **A clock in the heat soak popup** that really ticks, with a bar. In the soak test it says if the middle and the edges are steady. Needs JKS Macro 0.7.6 for the soak test.
+- **Check gate** in the Filament box, for Happy Hare 3 and 4: see if there is filament in the gate you picked, or in all of them. If there can still be filament in the head it says first that this gets taken out. Off during a print.
+- **The nozzle in the drawing is free:** the dot of its line was on top of it.
 - **A Macros box** with up to 10 buttons. Press **+ Add** to pick them: bed mesh, JKS buttons or your own macros. In a print your own macros ask first.
 - **More in the Move box:** Z tilt or gantry level (with a tick when it is done), home X, Y or Z alone, motors off, and steps of 0.1 mm. Press the pencil to pick which ones you want.
 - **Your six newest print files** are in the Print box. Every print from there asks first, also **Print again**.
