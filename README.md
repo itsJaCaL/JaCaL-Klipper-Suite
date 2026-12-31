@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.7.7 and JKS Engine 0.6.14, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.7.8 and JKS Engine 0.6.14, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 **Beta, hardly or never run on a real printer.** Unless it says otherwise, these have only been tested on a PC. Try them on something small, and stay with the printer:
 
@@ -21,7 +21,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
 ## What it does
 
-- **First-time setup** (`JKS_SETUP`): a few popups for material, nozzle, plate and park, then the exact Orca G-code printed in the console, then on to calibration. The boot message and the menu remind you until it's done.
+- **First-time setup** (`JKS_SETUP`): a few popups for material, nozzle, plate, park and print start, then the exact Orca G-code printed in the console, then on to calibration. The boot message and the menu remind you until it's done.
 - **Is your slicer set up?** JKS only runs when the slicer calls it, so the first start asks, in a big popup, with a button that prints the G-code to paste. It stops asking when you say yes, when a print starts with the full JKS start line, or when JKS Engine reads a file that is set up right. If a print starts with only part of the settings (or an Orca line pasted into another slicer, with `[names]` left unfilled), JKS uses the material's defaults and tells you what is missing. Menu: **Slicer G-code**.
 - **Print start**: heats, homes, levels the gantry (QGL or Z-tilt), meshes only where the print is, heats to print temperature, then lays a purge line just outside the print.
 - **Nozzle-contact safety**: with a Voron Tap, load cell or Creality PRTouch, the nozzle is held at 150 °C or below whenever it touches the bed.
@@ -49,6 +49,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Calibration wizards** (`JKS_CALIBRATE`): hardware check (live endstop and probe check, probe accuracy), PID (the nozzle with the part fan on, as when printing), extruder 100mm test, bed leveling and full mesh, Z offset (paper test or save your babystep), axis twist, input shaper (with an accelerometer, or a printed ringing box you measure with calipers), max speed and acceleration (does the head land back on its mark), skew, then per material: dry the filament first (on the heated bed under a box, with a temperature and time for each material, or tick it dry after a filament dryer), temperature tower, max flow, pressure advance lines, flow squares, retraction towers and bridging (5 bridges at different flows, then speeds, about 1.5 g). **16. More material tests:** first layer (5 patches you babystep live), retraction speed, overhangs and fan, minimum layer time, a pressure advance tower, PA smooth time, adaptive pressure advance (speed x acceleration, as Orca's table), small area flow, scarf seam, overhang speeds, size and elephant foot, hole sizes, size and X-Y compensation from 3 tubes, fit tolerance, ironing flow and filament diameter. **17. More printer checks:** calibrating the probe itself (Cartographer, Beacon, Eddy), the probe's X and Y offset, a Z offset strip with a ruler, corner speed (square corner velocity), sensorless homing, endstop phase, heat soak time, bed flatness report, fans and heaters, second nozzle offset (IDEX), motor currents and the Happy Hare calibrations in order. After a coarse pick, the PA, flow, retraction, Z strip and the new tests offer a fine pass around it. JKS draws the test prints itself - no slicer needed - and you can pause or stop a test like a print. Every print test is also a G-code file you can print like any other (see Calibration notes), and a test ends with its time and filament like a print. With Happy Hare a test loads the gate at the start and unloads it at the end. The menu marks the next step, lets you tick off steps you did before JKS, and keeps an unpicked test result after a restart.
 - **Diagnostics**: `_JKS_EXPORT_DIAGNOSTICS` prints everything JKS found and how it is set up, ready to paste into a support question. With JKS Engine it also saves a file you can download.
 - **Extras**: the air filter runs during and after ABS/ASA prints, status LEDs and beeper work if fitted, and the printer can power off once it has cooled.
+- **Print start popup**: pick which steps run at the start of a print: material check, heat soak, leveling, bed mesh, nozzle wipe and purge. One press for Everything, Quick or Bare minimum, or change a single step. JKS menu, Print start. The slicer G-code stays the same.
 - **Settings popup**: the common settings can be flipped from the menu (Settings), no config editing. Saved across restarts.
 - **Your own hooks**: define `_JKS_USER_BEFORE_<STAGE>` (e.g. `_JKS_USER_BEFORE_MESH`), `_JKS_USER_PAUSE`, `_JKS_USER_RESUME`, `_JKS_USER_CANCEL` or `_JKS_USER_LAYER_HOOK` in `jks_user` and JKS calls them.
 - **Popups everywhere**: older Sonic Pad and K1 screens that can't show popups get a numbered console menu instead (`JKS_PICK N=2`).
@@ -229,7 +230,7 @@ JKS Orca Sync is an OrcaSlicer plugin that puts your calibration results into yo
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.7.7-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.7.8-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
@@ -270,6 +271,7 @@ Common ones:
 | `hh_spoolman_mode` | `''` | Happy Hare: see below |
 | `park_pos` / `end_park` | `'back'` | `'front'`, `'center'`, `'custom'` |
 | `load_fast_length` | `0` | Bowden tube length, for a fast load |
+| `start_level` / `start_soak` / `start_wipe` | `True` | `False` = never level, soak the bed or wipe the nozzle at print start |
 | `bed_soak_min` | `0` | Minutes to soak the bed before leveling |
 | `power_off_after_print` | `False` | Uses a Moonraker `[power]` device |
 
@@ -293,6 +295,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 |---|---|
 | `JKS` | Main menu |
 | `JKS_SETUP` | First-time setup wizard |
+| `_JKS_START_MENU` | Pick which steps run at the start of a print (`PRESET=everything`, `quick` or `bare`, or `STEP=mesh VALUE=full`) |
 | `_JKS_SETTINGS_MENU` / `_JKS_SETTINGS_LIST` | Change or list settings |
 | `_JKS_PRINT_START` / `_JKS_PRINT_END` | Called by OrcaSlicer |
 | `JKS_PAUSE` / `JKS_RESUME` / `JKS_CANCEL_PRINT` | Pause menu, reheat and prime on resume |
@@ -305,7 +308,7 @@ Only the everyday commands show as buttons in Mainsail and Fluidd's macro list: 
 | `JKS_DRY` | Dry a spool on the heated bed under a box (or see the dryer temperature and time for it). `JKS_DRY STOP=1` stops it |
 | `_JKS_SET_MATERIAL` / `_JKS_SET_NOZZLE` | Tell JKS what's loaded. `_JKS_SET_NOZZLE DIAMETER=0.4 TYPE=hardened_steel STYLE=cht` (optional `MAX_FLOW=25`) |
 | `_JKS_SWAP` | I changed something: pick the part (nozzle, hotend, extruder, probe, bed, surface, MMU, toolhead, belts, mainboard) and JKS lists what to test again, in order. `_JKS_SWAP_LIST` carries on |
-| Smart soak (Settings) | Waits at print start until the bed heater power levels off, instead of a fixed time (off by default, needs a PID bed) |
+| Smart soak (Print start) | Waits at print start until the bed heater power levels off, instead of a fixed time (off by default, needs a PID bed) |
 | `JKS_FIND_SIZE` | Find how far each axis really travels (push it to the far end by hand, JKS homes and counts the steps), and fix position_min / position_max in printer.cfg (JKS Engine) |
 | `JKS_SPEED_TEST` | The automatic speed test from the macros panel, with boxes for your own top and start numbers |
 | `_JKS_SPEED_AUTO` | Automatic speed test (JKS Engine): finds the fastest speed and acceleration that loses no steps, with no mark to check |

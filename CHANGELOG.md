@@ -2,6 +2,18 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.8 (Macro)
+
+Only tested on a PC, no print has run with it yet: stay with the printer for the first one.
+
+- **Pick which steps run at the start of a print:** JKS menu, Print start. Check material and nozzle, heat soak, level the gantry, bed mesh, wipe the nozzle, purge and how much. Press Everything, Quick or Bare minimum, or change a single step. Steps your printer doesn't have are not shown. Heating and homing always run.
+- The slicer G-code stays the same. If your start line has `MESH=`, `LEVEL=`, `SOAK=` or `PURGE=` in it, that still wins, and the popup marks those steps with (slicer) after the first print.
+- **Leveling and the nozzle wipe can be off for good now**, and heat soak off is really off: before, the time saved by the heat soak test still ran. A chamber temperature from the slicer is still waited for. In the config file: `start_level`, `start_soak` and `start_wipe`.
+- Off is your choice, but it warns: with leveling off a crooked gantry can put the nozzle into the bed. The check for a Z offset still to do after a swap can't be turned off here.
+- First-time setup asks for it too. These settings moved out of the long Settings popup.
+- If you change nothing, a print starts as before.
+- Update: get the new files and restart Klipper. JKS Engine and JKS Deck are the same.
+
 ## 0.7.7 (Macro)
 
 Only tested on a PC. Nothing here has run on a real BDsensor or on a printer with faulty regions yet: stay with the printer the first time, with a hand on the emergency stop.

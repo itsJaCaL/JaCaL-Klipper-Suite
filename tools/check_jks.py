@@ -1870,7 +1870,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.7-macro', 'version in the link')
+    sim.require('jks_version=0.7.8-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -5452,6 +5452,153 @@ def scenario_soak_count(macros, delayed):
     sim.require('Bed soak 1.0 of 2 min', 'the popup counts')
 
 
+def scenario_print_start(macros, delayed):
+    """The print start popup: presets, single steps, what the slicer line overrules, and what a print then does."""
+    line = '_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4 MESH_MIN=50,50 MESH_MAX=100,100'
+
+    def make(more=None, drop=(), **kw):
+        s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4, 'filament_diameter': 1.75, 'min_extrude_temp': 170,
+                                                              'max_extrude_only_distance': 50.0, 'max_extrude_cross_section': 0.64},
+             'heater_bed': {'control': 'pid'}, 'bltouch': {}, 'quad_gantry_level': {}, 'pause_resume': {}, 'save_variables': {},
+             'bed_mesh': {'mesh_min': (20.0, 20.0), 'mesh_max': (280.0, 280.0), 'probe_count': (7, 7)}}
+        s.update(more or {})
+        for k in drop:
+            s.pop(k)
+        p = printer_base(s, **kw)
+        sim = Sim(macros, delayed, p, 'Print start')
+        p['save_variables']['variables'].clear()
+        cfg = p['gcode_macro _JKS_SETTINGS']
+        cfg.update({'brush_enabled': True, 'brush_x': 60.0, 'brush_y': 245.0, 'start_wipe': True, 'start_level': True, 'start_soak': True,
+                    'smart_soak': False, 'bed_soak_min': 0, 'mesh_mode': 'adaptive', 'purge_mode': 'line', 'level_every_print': True,
+                    'material_check': True, 'abrasive_check': True, 'mmu_skip_purge': False})
+        p['print_stats']['state'] = 'standby'
+        sim.step('_JKS_DETECT')
+        p['gcode_macro _JKS_STATE']['phase'] = 'idle'
+        return p, sim, cfg, p['save_variables']['variables']
+
+    def run(p, sim, extra=''):
+        """One print start: which steps ran, and the job."""
+        st = p['gcode_macro _JKS_STATE']
+        p['print_stats']['state'] = 'printing'
+        p['quad_gantry_level']['applied'] = False
+        sim.out.clear(); sim.log.clear()
+        sim.step(line + extra)
+        soak = st['stage'] == 'soak'
+        if soak:
+            sim.step('_JKS_SOAK_DONE')
+        if st['stage'] != 'printing':
+            err('[Print start] stuck in %s after %s' % (st['stage'], extra))
+        seen = {'soak': soak, 'level': any(q.startswith('QUAD_GANTRY_LEVEL') for q in sim.log),
+                'mesh': any(q.startswith('BED_MESH_CALIBRATE') for q in sim.log), 'load': any(q.startswith('BED_MESH_PROFILE LOAD') for q in sim.log),
+                'wipe': any(q.startswith('SAVE_GCODE_STATE NAME=_jks_wipe') for q in sim.log), 'purge': any(q.startswith('_JKS_PURGE_LINE') for q in sim.log)}
+        home = any(q.startswith('G28') for q in sim.log)
+        sim.step('_JKS_PRINT_END')
+        p['print_stats']['state'] = 'standby'
+        st['phase'] = 'idle'
+        if not home:
+            err('[Print start] did not home')
+        return ' '.join(k for k in seen if seen[k])
+
+    def same(got, want, what):
+        if got != want:
+            err('[Print start] %s: %r, wanted %r' % (what, got, want))
+
+    # nobody touched it: the start of before
+    p, sim, cfg, sv = make()
+    same(run(p, sim), 'level mesh wipe purge', 'as installed')
+    sv['jks_cal_pla_soak'] = 12.0
+    same(run(p, sim), 'soak level mesh wipe purge', 'time of the soak test')
+    sim.out.clear()
+    sim.step('_JKS_START_MENU')
+    sim.require('your own mix', 'no preset yet')
+    sim.require('Heat soak: time from the soak test', 'soak shown')
+    # presets
+    sim.step('_JKS_START_MENU PRESET=everything')
+    sim.require('Now: Everything', 'preset named')
+    same(run(p, sim), 'soak level mesh wipe purge', 'everything')
+    if not cfg['smart_soak']:
+        err('[Print start] everything did not pick the smart soak')
+    sim.step('_JKS_START_MENU PRESET=quick')
+    sim.require('Now: Quick', 'quick named')
+    same(run(p, sim), 'level load wipe purge', 'quick')
+    sim.step('_JKS_START_MENU PRESET=bare')
+    sim.require('Leveling is off', 'level warning')
+    sim.require('Bed mesh is off', 'mesh warning')
+    same(run(p, sim), '', 'bare')
+    if cfg['abrasive_check'] is not True or cfg['material_check'] is not False:
+        err('[Print start] bare: the CF / GF check must stay')
+    # the slicer line wins, and the popup says so
+    same(run(p, sim, ' LEVEL=1 MESH=full PURGE=line SOAK=3'), 'soak level mesh purge', 'slicer line over bare')
+    same(sv.get('jks_start_sent'), ['soak', 'level', 'mesh', 'purge'], 'what the slicer sent')
+    sim.out.clear()
+    sim.step('_JKS_START_MENU')
+    sim.require('Bed mesh: off (slicer)', 'slicer mark')
+    run(p, sim, ' MESH=[nothing]')
+    same(sv.get('jks_start_sent'), [], 'an unfilled value is not sent')
+    # a Z offset still to do after a swap stops the print, with every check off
+    sv['jks_swap'] = {'todo': ['z_offset']}
+    p['print_stats']['state'] = 'printing'
+    sim.out.clear(); sim.log.clear()
+    sim.step(line)
+    sim.require('Z offset has not been done since your swap', 'swap check stays on')
+    sim.step('_JKS_PS_RESOLVE ACTION=abort')
+    sv.pop('jks_swap')
+    p['print_stats']['state'] = 'standby'
+    p['gcode_macro _JKS_STATE'].update({'phase': 'idle', 'holding': False})
+    # every step goes through all its choices, comes back, and survives a restart
+    for step, n in (('material', 2), ('abrasive', 2), ('soak', 7), ('level', 3), ('mesh', 4), ('wipe', 2), ('purge', 4),
+                    ('purge_amount', 5), ('purge_change_amount', 5), ('flush_amount', 5)):
+        seen = []
+        for i in range(n + 1):
+            sim.step('_JKS_START_MENU STEP=' + step)
+            seen.append(repr(sorted(cfg.items(), key=str)))
+        if len(set(seen)) != n or seen[0] != seen[-1]:
+            err('[Print start] %s has %d choices, wanted %d' % (step, len(set(seen)), n))
+    keep = dict(sv['jks_settings'])
+    for k in keep:
+        cfg[k] = None
+    sim.step('_JKS_SETTINGS_APPLY')
+    if any(cfg[k] != v or type(cfg[k]) is not type(v) for k, v in keep.items()):
+        err('[Print start] not the same after a restart')
+    sim.out.clear()
+    sim.step('_JKS_SETTINGS_CHECK')
+    sim.require('all good', 'settings check likes them')
+    # a page picks a value itself, without a popup
+    sim.out.clear()
+    for step, val, key, want in (('soak', '10', 'bed_soak_min', 10), ('soak', 'off', 'start_soak', False), ('mesh', 'full', 'mesh_mode', 'full'),
+                                 ('wipe', 'on', 'start_wipe', True), ('wipe', 'off', 'start_wipe', False), ('purge_amount', '40', 'purge_amount', 40.0),
+                                 ('material', 'off', 'material_check', False), ('level', 'off', 'start_level', False)):
+        sim.step('_JKS_START_MENU STEP=%s VALUE=%s QUIET=1' % (step, val))
+        same(cfg[key], want, 'VALUE=%s for %s' % (val, step))
+    if sim.saw('prompt_begin'):
+        err('[Print start] QUIET=1 opened a popup')
+    sim.step('_JKS_START_MENU STEP=mesh VALUE=banana QUIET=1')
+    sim.require("mesh can't be 'banana'", 'a wrong value is refused')
+    same(cfg['mesh_mode'], 'full', 'after a wrong value')
+    # not while a print is starting
+    p['gcode_macro _JKS_STATE']['phase'] = 'starting'
+    sim.step('_JKS_START_MENU PRESET=bare')
+    sim.require('a print is starting right now', 'refused while starting')
+    same(cfg['mesh_mode'], 'full', 'while starting')
+    # steps a printer does not have stay away
+    p, sim, cfg, sv = make({'heater_bed': {'control': 'watermark'}}, ('bltouch', 'quad_gantry_level'))
+    cfg['brush_enabled'] = False
+    p['bed_mesh']['profiles'].clear()
+    sim.out.clear()
+    sim.step('_JKS_START_MENU')
+    for word in ('Level the gantry', 'Wipe the nozzle', 'full bed'):
+        if sim.saw(word):
+            err('[Print start] shows %r without the hardware' % word)
+    sim.require('no saved bed mesh yet', 'says there is no mesh')
+    for i in range(8):
+        sim.step('_JKS_START_MENU STEP=soak')
+        if cfg['smart_soak']:
+            err('[Print start] smart soak without a PID bed')
+    for q in ('everything', 'quick', 'bare'):
+        sim.step('_JKS_START_MENU PRESET=' + q)
+        run(p, sim)
+
+
 def scenario_smart_soak(macros, delayed):
     """Smart soak against real bed power, plus when it must not run or must give up."""
     def begin(control='pid', smart=True, extra='', **sv):
@@ -6475,14 +6622,19 @@ def scenario_extras(macros, delayed):
     p['gcode_macro _JKS_SETTINGS']['mesh_mode'] = 'adaptive'
     # settings popup
     sim.step('_JKS_SETTINGS_MENU')
-    sim.require('Bed mesh: adaptive', 'settings popup shows values')
+    sim.require('Popups: auto', 'settings popup shows values')
+    sim.require('Print start: soak', 'settings popup leads to the print start popup')
     sim.step('_JKS_SETTING_NEXT KEY=mesh_mode')
     if p['gcode_macro _JKS_SETTINGS']['mesh_mode'] != 'full' or sv.get('jks_settings') != {'mesh_mode': 'full'}:
         err('[Extras] setting not changed / saved: %s %s' % (p['gcode_macro _JKS_SETTINGS']['mesh_mode'], sv.get('jks_settings')))
     sim.step('_JKS_SETTING_NEXT KEY=material_check')
     if p['gcode_macro _JKS_SETTINGS']['material_check'] is not False:
         err('[Extras] bool setting did not toggle')
-    sim.require('Bed mesh: full *', 'changed settings marked')
+    sim.step('_JKS_SETTING_NEXT KEY=beeper')
+    sim.step('_JKS_SETTING_NEXT KEY=end_motors_off')
+    sim.require('Motors off after a print: off *', 'changed settings marked')
+    sim.step('_JKS_SETTING_NEXT KEY=end_motors_off')
+    sim.step('_JKS_SETTING_NEXT KEY=beeper')
     p['gcode_macro _JKS_SETTINGS']['mesh_mode'] = 'adaptive'
     sim.step('_JKS_SETTINGS_APPLY')
     if p['gcode_macro _JKS_SETTINGS']['mesh_mode'] != 'full':
@@ -6668,7 +6820,11 @@ def scenario_setup(macros, delayed):
     sim.require('FROM=park', 'park popup offers skip')
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_PARK_SET FOR=both POS=back')
-    sim.require('Setup - Orca G-code', 'slicer step after park')
+    sim.require('Setup - what runs at the start of a print', 'print start step after park')
+    sim.step('_JKS_START_MENU PRESET=quick')
+    sim.require('FROM=start', 'print start popup moves on')
+    sim.step('_JKS_SETUP_NEXT FROM=start')
+    sim.require('Setup - Orca G-code', 'slicer step after print start')
     sim.require('_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single]', 'start line printed')
     sim.require('_JKS_M600', 'M600 box printed')
     if sim.saw('MMU_START_SETUP'):
@@ -6697,7 +6853,7 @@ def scenario_setup(macros, delayed):
     sim.out.clear(); sim.log.clear()
     sim.step('_JKS_SETUP_NEXT FROM=welcome')
     sim.require('Nozzle size (step 1 of 3)', 'MMU skips the material step')
-    sim.step('_JKS_SETUP_NEXT FROM=park')
+    sim.step('_JKS_SETUP_NEXT FROM=start')
     sim.require('MMU_START_SETUP', 'Happy Hare start lines')
     sim.require('MMU_END', 'Happy Hare end line')
     sim.step('_JKS_SETUP_STOP')
@@ -6822,7 +6978,7 @@ def scenario_slicer(macros, delayed):
     sv['jks_slicer_ok'] = False
     p['print_stats']['state'] = 'standby'
     sim.step('JKS_SETUP')
-    sim.step('_JKS_SETUP_NEXT FROM=park')
+    sim.step('_JKS_SETUP_NEXT FROM=start')
     sim.require("Done, G-code pasted", 'wizard slicer step button')
     sim.out.clear()
     sim.step('_JKS_SLICER_OK NEXT=1')
@@ -7163,7 +7319,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_places, scenario_soak_count, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_bdsensor, scenario_faulty_region, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_mmu_cal, scenario_first_check):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_print_start, scenario_smart_soak, scenario_soak_places, scenario_soak_count, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_bdsensor, scenario_faulty_region, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_mmu_cal, scenario_first_check):
         m, d = build(load())
         try:
             fn(m, d)

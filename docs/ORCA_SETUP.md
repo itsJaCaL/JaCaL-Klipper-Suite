@@ -19,7 +19,7 @@ The last line tells Klipper how many layers there are. Without it Klipper ignore
 
 **Optional, build plates:** if you set the plate type in Orca (Plate settings), add `PLATE="[curr_bed_type]"` to the end of that line, quotes included. JKS then uses that plate's saved Z offset. Orca's "Smooth PEI Plate / High Temp Plate" counts as Smooth PEI in JKS. Leave it out if you don't use Orca's plate types, or every print says "Cool Plate".
 
-**Optional, per-print switches** at the end of the same line: `MESH=0` (no mesh), `LEVEL=always|never|auto`, `PURGE=0`, `SOAK=0`. Handy in a second printer profile, e.g. "quick print, no mesh".
+**Optional, per-print switches** at the end of the same line: `MESH=0` (no mesh), `LEVEL=always|never|auto`, `PURGE=0`, `SOAK=0`. Handy in a second printer profile, e.g. "quick print, no mesh". To change a step for every print, use Print start in the JKS menu and leave these out: what stands in this line wins.
 
 ## Before layer change G-code
 
