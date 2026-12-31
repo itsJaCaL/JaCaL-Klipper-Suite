@@ -9358,10 +9358,10 @@ index 8e6cfc3..d8a7a5b 100644
  
          this.$store.dispatch('files/fetchMetadata', this.file.full_filename)
 diff --git a/src/components/dialogs/TheMacroPrompt.vue b/src/components/dialogs/TheMacroPrompt.vue
-index 94a7f18..0ac81a3 100644
+index 94a7f18..ed3b7cf 100644
 --- a/src/components/dialogs/TheMacroPrompt.vue
 +++ b/src/components/dialogs/TheMacroPrompt.vue
-@@ -1,34 +1,35 @@
+@@ -1,34 +1,36 @@
  <template>
 -    <v-dialog :value="showDialog" width="400" persistent :fullscreen="isMobile">
 +    <v-dialog
@@ -9387,6 +9387,7 @@ index 94a7f18..0ac81a3 100644
 -            <v-card-text>
 -                <template v-for="(event, index) in activePromptContent">
 +            <v-card-text class="jks-prompt__body">
++                <jks-soak-clock v-if="showDialog" :title="headline" />
 +                <template v-for="(event, index) in joinedContent">
                      <macro-prompt-text v-if="event.type === 'text'" :key="'prompt_' + index" :event="event" />
                      <macro-prompt-button-group
@@ -9409,7 +9410,7 @@ index 94a7f18..0ac81a3 100644
                  <macro-prompt-footer-button
                      v-for="(button, index) in footerButtons"
                      :key="'prompt_footer_' + index"
-@@ -39,7 +40,7 @@
+@@ -39,7 +41,7 @@
  </template>
  
  <script lang="ts">
@@ -9418,16 +9419,28 @@ index 94a7f18..0ac81a3 100644
  import BaseMixin from '@/components/mixins/base'
  import Panel from '@/components/ui/Panel.vue'
  
-@@ -49,6 +50,8 @@ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButto
+@@ -49,9 +51,19 @@ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButto
  import MacroPromptText from '@/components/dialogs/MacroPromptText.vue'
  import MacroPromptButton from '@/components/dialogs/MacroPromptButton.vue'
  import MacroPromptButtonGroup from '@/components/dialogs/MacroPromptButtonGroup.vue'
++import JksSoakClock from '@/components/jks/JksSoakClock.vue'
 +import { joinButtons } from '@/jks/prompt'
 +import { Settle } from '@/jks/settle'
  
  @Component({
-     components: { MacroPromptButtonGroup, MacroPromptButton, MacroPromptText, MacroPromptFooterButton, Panel },
-@@ -63,6 +66,20 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+-    components: { MacroPromptButtonGroup, MacroPromptButton, MacroPromptText, MacroPromptFooterButton, Panel },
++    components: {
++        JksSoakClock,
++        MacroPromptButtonGroup,
++        MacroPromptButton,
++        MacroPromptText,
++        MacroPromptFooterButton,
++        Panel,
++    },
+ })
+ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+     mdiInformation = mdiInformation
+@@ -63,6 +75,20 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
      // regex that extracts the type and message, omitting the wrapping double quotes of the message (if any)
      private promptMessageExp = /^\/\/ action:prompt_(?<type>[^\s]+) *(?<msg>.*)$/
  
@@ -9448,7 +9461,7 @@ index 94a7f18..0ac81a3 100644
      get events() {
          return this.$store.state.server.events
      }
-@@ -184,6 +201,15 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+@@ -184,6 +210,15 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
          return output
      }
  
@@ -9464,7 +9477,7 @@ index 94a7f18..0ac81a3 100644
      get headline() {
          if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
  
-@@ -206,4 +232,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+@@ -206,4 +241,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
  }
  </script>
  
@@ -9974,6 +9987,78 @@ index 0000000..9e938f7
 +    mdiTableLarge = mdiTableLarge
 +}
 +</script>
+diff --git a/src/components/jks/JksSoakClock.vue b/src/components/jks/JksSoakClock.vue
+new file mode 100644
+index 0000000..2172f59
+--- /dev/null
++++ b/src/components/jks/JksSoakClock.vue
+@@ -0,0 +1,66 @@
++<template>
++    <div v-if="clock" class="jks-soak mb-4" role="timer">
++        <div class="jks-soak__time">
++            {{ shown.time }}
++            <span class="text-body-1">{{ shown.label }}</span>
++        </div>
++        <v-progress-linear v-if="clock.total > 0" :value="percent" height="6" rounded color="primary" />
++        <div v-if="clock.note" class="text-body-2 mt-2">{{ clock.note }}</div>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Prop, Watch } from 'vue-property-decorator'
++import JksMixin from '@/components/mixins/jks'
++import { clockText, soakClock, SoakClock } from '@/jks/soak'
++
++/** A clock that really ticks, on top of the popup of a heat soak */
++@Component
++export default class JksSoakClock extends Mixins(JksMixin) {
++    @Prop({ type: String, required: true }) readonly title!: string
++
++    private heard = Date.now()
++    private now = Date.now()
++    private timer: number | null = null
++
++    get clock(): SoakClock | null {
++        return soakClock(this.title, this.printerState)
++    }
++
++    get since(): number {
++        return (this.now - this.heard) / 1000
++    }
++
++    get shown(): { time: string; label: string } {
++        return this.clock ? clockText(this.clock, this.since) : { time: '', label: '' }
++    }
++
++    get percent(): number {
++        if (!this.clock?.total) return 0
++        return Math.min(100, (100 * (this.clock.gone + Math.min(this.since, this.clock.step))) / this.clock.total)
++    }
++
++    /** The printer said something: count on from there */
++    @Watch('clock.gone')
++    heardIt() {
++        this.heard = this.now = Date.now()
++    }
++
++    mounted() {
++        this.timer = window.setInterval(() => (this.now = Date.now()), 500)
++    }
++
++    beforeDestroy() {
++        if (this.timer !== null) window.clearInterval(this.timer)
++    }
++}
++</script>
++
++<style scoped>
++.jks-soak__time {
++    font-size: 2.5rem;
++    line-height: 1.2;
++    font-weight: 600;
++    font-variant-numeric: tabular-nums;
++}
++</style>
 diff --git a/src/components/jks/JksWaiting.vue b/src/components/jks/JksWaiting.vue
 new file mode 100644
 index 0000000..0661732
@@ -14257,6 +14342,82 @@ index 0000000..1e9401c
 +        }))
 +
 +    return sides.length ? { name: String(macro.name || file), sides, no: `_JKS_SLICE_SIDE FILE=${file} SIDE=-2` } : null
++}
+diff --git a/src/jks/soak.ts b/src/jks/soak.ts
+new file mode 100644
+index 0000000..59e13ea
+--- /dev/null
++++ b/src/jks/soak.ts
+@@ -0,0 +1,70 @@
++/** The clock in JKS's heat soak popups, worked out from what the JKS macros say about themselves */
++import { macroOf } from './calibrate'
++
++type Dict = Record<string, unknown>
++
++export interface SoakClock {
++    /** Seconds gone when the printer last said something */
++    gone: number
++    /** The printer says something again within this many seconds, so the clock may run on that far */
++    step: number
++    /** Seconds the soak takes. 0: it ends when things are steady, so the clock counts up */
++    total: number
++    note: string
++}
++
++const number = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
++const asDict = (value: unknown): Dict =>
++    value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Dict) : {}
++
++function printSoak(printer: Dict): SoakClock | null {
++    const state = macroOf(printer, '_JKS_STATE')
++    if (state.stage !== 'soak' || state.holding !== true) return null
++
++    const job = asDict(state.job)
++    const gone = number(state.soak_ticks) * 10
++    const total = number(job.soak) * 60
++    const notes: string[] = []
++    const chamber = asDict(printer[String(macroOf(printer, '_JKS_HW').chamber_sensor || '-')]).temperature
++    if (number(job.chamber) > 0 && typeof chamber === 'number')
++        notes.push(`Chamber ${chamber.toFixed(1)} of ${number(job.chamber)} °C`)
++    if (job.smart === true) notes.push('Waiting for steady bed power')
++
++    // past its time and still going: something else is not ready yet
++    return { gone, step: 10, total: gone >= total && notes.length ? 0 : total, note: notes.join(' · ') }
++}
++
++function testSoak(printer: Dict): SoakClock | null {
++    const test = macroOf(printer, '_JKS_CAL_SOAK')
++    // JKS 0.7.5 and older keep no times
++    if (test.running !== true || !Array.isArray(test.times)) return null
++
++    const calm = Array.isArray(test.calm) ? test.calm.map(number) : []
++    const edges = calm.slice(1)
++    let note = 'Waiting for the bed to get hot'
++    if (number(test.hot) >= 0) {
++        const say = (steady: boolean) => (steady ? 'steady' : 'still moving')
++        note = `Middle ${say(calm[0] >= 0)}`
++        if (edges.length) note += ` · edges ${say(edges.every((at) => at >= 0))}`
++    }
++
++    // a round takes a minute, or longer with a slow probe
++    return { gone: number(test.times[test.times.length - 1]) * 60, step: 120, total: 0, note }
++}
++
++/** Null for any popup that is not about a soak that runs now */
++export function soakClock(title: string, printer: Dict): SoakClock | null {
++    if (title === 'Heat soaking') return printSoak(printer)
++    if (title === 'Heat soak test running') return testSoak(printer)
++
++    return null
++}
++
++/** What the clock shows, `since` seconds after the printer last said something */
++export function clockText(clock: SoakClock, since: number): { time: string; label: string } {
++    const gone = clock.gone + Math.min(Math.max(since, 0), clock.step)
++    const secs = Math.floor(clock.total > 0 ? Math.max(clock.total - gone, 0) : gone)
++    const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
++
++    return { time, label: clock.total > 0 ? 'left' : 'so far' }
 +}
 diff --git a/src/jks/tables.json b/src/jks/tables.json
 new file mode 100644
@@ -18709,6 +18870,73 @@ index 0000000..9c232a5
 +        expect(sliceSides({ ...asked, pictures: '' })?.sides[0].picture).toBe('')
 +        for (const bad of [{}, { ...asked, file: '' }, { ...asked, file: 'a b;_jks.gcode' }, { ...asked, sides: 'x' }])
 +            expect(sliceSides(bad)).toBeNull()
++    })
++})
+diff --git a/tests/jks/soak.spec.ts b/tests/jks/soak.spec.ts
+new file mode 100644
+index 0000000..35bee70
+--- /dev/null
++++ b/tests/jks/soak.spec.ts
+@@ -0,0 +1,61 @@
++import { describe, expect, it } from 'vitest'
++import { clockText, soakClock } from '@/jks/soak'
++
++const start = (job: object, ticks: number, more: object = {}) => ({
++    'gcode_macro _JKS_STATE': { stage: 'soak', holding: true, soak_ticks: ticks, job },
++    ...more,
++})
++const show = (title: string, printer: Record<string, unknown>, since = 0) => {
++    const clock = soakClock(title, printer)
++    if (!clock) return null
++    const { time, label } = clockText(clock, since)
++    return `${time} ${label}${clock.note ? ` | ${clock.note}` : ''}`
++}
++
++describe('heat soak clock', () => {
++    it('counts down between two reports, but never further than the next one', () => {
++        const printer = start({ soak: 10, chamber: 0, smart: false }, 6)
++        expect(show('Heat soaking', printer)).toBe('9:00 left')
++        expect(show('Heat soaking', printer, 4.2)).toBe('8:55 left')
++        expect(show('Heat soaking', printer, 500)).toBe('8:50 left')
++        expect(show('Heat soaking', printer, -5)).toBe('9:00 left')
++        expect(show('Heat soaking', start({ soak: 1, chamber: 0 }, 9))).toBe('0:00 left')
++    })
++
++    it('counts up when nobody knows how long it takes', () => {
++        expect(show('Heat soaking', start({ soak: 0, chamber: 0, smart: true }, 7), 3)).toBe(
++            '1:13 so far | Waiting for steady bed power'
++        )
++        const chamber = {
++            'gcode_macro _JKS_HW': { chamber_sensor: 'temperature_sensor chamber' },
++            'temperature_sensor chamber': { temperature: 31.62 },
++        }
++        expect(show('Heat soaking', start({ soak: 0, chamber: 45 }, 0, chamber))).toBe(
++            '0:00 so far | Chamber 31.6 of 45 °C'
++        )
++        // the minutes are over, the chamber is not warm yet
++        expect(show('Heat soaking', start({ soak: 1, chamber: 45 }, 12, chamber))).toMatch(/^2:00 so far/)
++    })
++
++    it('says what the soak test waits for', () => {
++        const test = (more: object) => ({
++            'gcode_macro _JKS_CAL_SOAK': { running: true, times: [0.4, 1.4], hot: 1, calm: [-1, -1, -1], ...more },
++        })
++        const title = 'Heat soak test running'
++        expect(show(title, test({ times: [], hot: -1 }), 5)).toBe('0:05 so far | Waiting for the bed to get hot')
++        expect(show(title, test({}))).toBe('1:24 so far | Middle still moving · edges still moving')
++        expect(show(title, test({ calm: [3, 4, -1] }))).toMatch(/Middle steady · edges still moving$/)
++        expect(show(title, test({ calm: [-1] }))).toMatch(/Middle still moving$/)
++    })
++
++    it('stays away from every other popup', () => {
++        const printer = start({ soak: 10 }, 6)
++        expect(show('Heat soak time (PLA)', printer)).toBeNull()
++        expect(show('Heat soak test running', printer)).toBeNull()
++        expect(show('Heat soak test running', { 'gcode_macro _JKS_CAL_SOAK': { running: true, zs: [] } })).toBeNull()
++        expect(show('Heat soaking', {})).toBeNull()
++        expect(
++            show('Heat soaking', { 'gcode_macro _JKS_STATE': { stage: 'mesh', holding: false, soak_ticks: 3 } })
++        ).toBeNull()
 +    })
 +})
 diff --git a/tests/plugins/jsonRpcSocket.spec.ts b/tests/plugins/jsonRpcSocket.spec.ts

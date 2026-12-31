@@ -40,6 +40,7 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - **Circuit, Short Circuit and Boot Level:** the printer stands on a table, with your macros as its drawers. The print files and the console are wide, side by side under that. A camera on its side gets a big, tall place.
 - **The drawing of the printer has depth:** you look into it a bit from above, with a room inside, a thick bed and a top. That goes for every kind of printer and filament unit, in the four looks that draw it with lines.
 - **Less scrolling on a small laptop:** the row with the printer can now get lower, so the dashboard fits on a 1440x900 screen without scrolling, also with 10 macros.
+- **A clock in the heat soak popup** that really ticks, with a bar. In the soak test it says if the middle and the edges are steady. Needs JKS Macro 0.7.6 for the soak test.
 - **A Macros box** with up to 10 buttons. Press **+ Add** to pick them: bed mesh, JKS buttons or your own macros. In a print your own macros ask first.
 - **More in the Move box:** Z tilt or gantry level (with a tick when it is done), home X, Y or Z alone, motors off, and steps of 0.1 mm. Press the pencil to pick which ones you want.
 - **Your six newest print files** are in the Print box. Every print from there asks first, also **Print again**.
@@ -57,6 +58,17 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - Going back from a new look to **Panels** works without a refresh.
 
 JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.
+
+## 0.7.6 (Macro)
+
+Only tested on a PC, with a made-up bed. The soak test moves the probe to the corners now: stay with it the first time.
+
+- **The heat soak popup stays put.** It came back every 30 seconds, also when you had closed it. Now it opens once, and the time counts down on the status line (`M117`) every 10 seconds. A popup in Mainsail or Fluidd can't hold a clock. JKS Deck can, and shows one. Without `[display_status]` the popup still comes back, because there is no other place for the time.
+- **The heat soak test also measures the edges.** It probed only the middle, but the edges warm up last. Now it probes the middle and the four corners of your `[bed_mesh]` area every minute, and is done when all of them are steady. The result says how long the middle took and how long the edges took. On a round bed it takes four places at the edge. A corner in a faulty region is left out. Without a mesh area it still measures only the middle, and says so.
+- **It takes averages now**, so a probe that is not that exact doesn't keep the test going, and it goes by the real time when a round takes longer than a minute.
+- **If a probe goes wrong**, the test tries once more and then stops. Before, it stood there as "running" for ever.
+
+After updating: restart Klipper. Your saved soak times stay. Run the soak test again (JKS_CALIBRATE, More printer checks) to get a time that counts the edges too, it can be longer.
 
 ## 0.7.5 (Macro)
 

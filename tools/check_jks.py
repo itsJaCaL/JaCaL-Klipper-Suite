@@ -276,6 +276,8 @@ class Sim:
                 self.timers[params['ID'].upper()] = d
             else:
                 self.timers.pop(params['ID'].upper(), None)
+        elif cmd == 'PROBE' and self.probing:
+            self.probing()
         elif cmd == 'G28':
             p['toolhead']['homed_axes'] = 'xyz'
         elif cmd in ('PAUSE', '_JKS_BASE_PAUSE', 'PAUSE_BASE'):
@@ -373,6 +375,7 @@ class Sim:
 
     # a print file, read line by line like Klipper's virtual_sdcard
     in_sd, sd_next, sd_loops = False, 0, []
+    probing = None                              # a stand-in for the bed: called at every PROBE
     changer = None                              # a stand-in for Happy Hare: changer(command, params)
 
     def play(self, lines, limit=50):
@@ -1867,7 +1870,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.5-macro', 'version in the link')
+    sim.require('jks_version=0.7.6-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -3983,14 +3986,15 @@ def scenario_cal_more(macros, delayed):
     sim.step('_JKS_CAL_SOAK')
     sim.require('Start at 60C', 'soak at the material bed temp')
     sim.step('_JKS_CAL_SOAK_GO MATERIAL=PLA TEMP=60')
-    zs = [1.0, 1.02, 1.04, 1.05, 1.058, 1.062, 1.064, 1.065, 1.065, 1.066, 1.066]
-    temps = [25, 45, 60, 60, 60, 60, 60, 60, 60, 60, 60]
+    zs = [1.0, 1.02, 1.04, 1.05, 1.058, 1.062, 1.064, 1.065, 1.065, 1.066, 1.066, 1.066]
+    temps = [25, 45, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60]
     for z, t in zip(zs, temps):
         if '_JKS_CAL_SOAK_TICK' not in sim.timers:
             break
         p['probe']['last_z_result'] = z
         p['heater_bed']['temperature'] = t
         sim.fire('_JKS_CAL_SOAK_TICK')
+        p['toolhead']['estimated_print_time'] += 60
     sim.require('Soak done: 3 min', 'soak time found')
     if sv.get('jks_cal_pla_soak') != 3.0:
         err('[Cal more] soak not saved: %s' % sv.get('jks_cal_pla_soak'))
@@ -5037,6 +5041,200 @@ def scenario_speed_auto(macros, delayed):
 # go (real soak tests, 11 Dec 2026). Z had settled 107 s in on Chris, 45 s on Larry.
 SOAK_CHRIS = [(60.81, 0.134), (60.64, 0.203), (60.58, 0.14), (60.44, 0.16), (60.32, 0.246), (60.23, 0.246), (60.14, 0.193), (60.1, 0.282), (60.06, 0.216), (60.02, 0.242), (59.99, 0.192), (59.99, 0.221), (59.98, 0.188), (59.98, 0.166), (59.98, 0.204), (59.98, 0.251), (59.99, 0.231), (60.0, 0.256), (60.01, 0.187), (60.02, 0.196), (60.05, 0.18), (60.05, 0.155), (60.06, 0.183), (60.06, 0.151), (60.06, 0.213), (60.06, 0.109), (60.05, 0.194), (60.05, 0.176), (60.03, 0.134)]
 SOAK_LARRY = [(60.86, 0.0), (60.74, 0.129), (60.63, 0.039), (60.54, 0.111), (60.46, 0.146), (60.42, 0.127), (60.34, 0.101), (60.29, 0.145), (60.23, 0.183), (60.17, 0.253), (60.14, 0.214), (60.12, 0.095), (60.1, 0.014), (60.06, 0.17), (60.07, 0.096), (60.05, 0.048), (60.02, 0.041), (60.03, 0.109), (60.02, 0.164), (60.01, 0.14), (60.0, 0.085), (60.0, 0.107), (60.0, 0.038)]
+
+
+def scenario_soak_places(macros, delayed):
+    """The soak test on a made-up bed whose edges warm up later than its middle."""
+    import math
+    import random
+
+    def begin(mesh, status=True, probe=(0, 0), secs=6.0, edge_tau=6.0, noise=0.0, swing=0.0, creep=0.0, temp=1.0):
+        s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4}, 'heater_bed': {'control': 'pid', 'max_temp': 120},
+             'save_variables': {}, 'pause_resume': {}, 'bltouch': {'x_offset': probe[0], 'y_offset': probe[1]}}
+        if mesh:
+            s['bed_mesh'] = mesh
+        p = printer_base(s)
+        p.setdefault('probe', {})['last_z_result'] = 0.0
+        if status:
+            p['display_status'] = {'message': None, 'progress': 0}
+        sim = Sim(macros, delayed, p, 'Soak places')
+        p['print_stats']['state'] = 'standby'
+        p['save_variables']['variables'].clear()
+        sim.step('_JKS_DETECT')
+        rnd, th, seen = random.Random(4), p['toolhead'], []
+        th['estimated_print_time'] = 500.0
+
+        def bed():
+            """Hot after 3 minutes. Then every place grows 0.1 mm, slowly slower: the middle in tau 2 min, the edges later."""
+            x, y = [float(re.search(a + r'(-?[\d.]+)', next(l for l in reversed(sim.log) if l.startswith('G1 X'))).group(1)) for a in 'XY']
+            seen.append((x, y))
+            m = (th['estimated_print_time'] - 500.0) / 60
+            tau = 2.0 if len(seen) % len(sim_pts()) == 1 or len(sim_pts()) == 1 else edge_tau
+            p['probe']['last_z_result'] = 1 + 0.1 * (1 - math.exp(-m / tau)) + rnd.gauss(0, noise) + (creep * m if tau == edge_tau else 0) + swing * (len(seen) // 5 % 2)
+            th['estimated_print_time'] += secs
+
+        def sim_pts():
+            return p['gcode_macro _JKS_CAL_SOAK']['pts']
+        sim.probing = bed
+
+        def go(most=80):
+            sim.step('_JKS_CAL_SOAK_GO MATERIAL=PLA TEMP=60')
+            n = 0
+            while '_JKS_CAL_SOAK_TICK' in sim.timers and n < most:
+                start = th['estimated_print_time']
+                p['heater_bed']['temperature'] = min(60.0 * temp, 25 + (start - 500) / 60 * 12)
+                sim.fire('_JKS_CAL_SOAK_TICK')
+                n += 1
+                # Klipper counts the wait from the start of the round
+                if '_JKS_CAL_SOAK_TICK' in sim.timers:
+                    left = start + sim.timers['_JKS_CAL_SOAK_TICK'] - th['estimated_print_time']
+                    if left < 0:
+                        err('[soak places] no time between the rounds for the Stop button')
+                    th['estimated_print_time'] += max(left, 0)
+            return n
+        return p, sim, seen, go
+
+    box = {'mesh_min': [20.0, 30.0], 'mesh_max': [280.0, 270.0]}
+    # five places, inside the mesh area once the probe offset is taken off
+    p, sim, seen, go = begin(box, probe=(10, -5))
+    go()
+    if seen[:5] != [(140.0, 155.0), (10.0, 35.0), (270.0, 35.0), (270.0, 275.0), (10.0, 275.0)]:
+        err('[soak places] went to %s' % seen[:5])
+    sv = p['save_variables']['variables']
+    five = sv.get('jks_cal_pla_soak')
+    sim.require('The middle was steady', 'says middle and edges apart')
+    mo = re.search(r'steady (\d+) min after the bed reached 60C, the edges after (\d+) min', '\n'.join(sim.out))
+    if not mo or not int(mo.group(1)) < int(mo.group(2)) == five:
+        err('[soak places] the slowest place must decide: %s, saved %s' % (mo and mo.groups(), five))
+    if sum('action:prompt_begin Heat soak' in o for o in sim.out) != 1:
+        err('[soak places] the popup came back while the test ran')
+    sim.require('M117 Soak: test,', 'status line in the test')
+    sim.require('edges still moving', 'says what it waits for')
+    # what the old test did, only the middle, stops too early on such a bed
+    p, sim, seen, go = begin(None)
+    go()
+    one = p['save_variables']['variables'].get('jks_cal_pla_soak')
+    if len(set(seen)) != 1 or one is None or not one < five:
+        err('[soak places] without a mesh only the middle: %s, %s against %s' % (set(seen), one, five))
+    sim.require('no [bed_mesh] with an area', 'says why it is only the middle')
+    # an ordinary probe is not that exact, and a slow one needs more than a minute a round
+    for kw in ({'noise': 0.0015}, {'secs': 15.0}, {'noise': 0.0015, 'secs': 15.0}):
+        p, sim, seen, go = begin(box, **kw)
+        n = go()
+        got = p['save_variables']['variables'].get('jks_cal_pla_soak')
+        if got is None or abs(got - five) > 8:
+            err('[soak places] %s: %s min, expected about %s (%d rounds)' % (kw, got, five, n))
+    # never steady, and a bed that never gets hot: nothing saved, and it ends
+    for kw, says in (({'swing': 0.05}, 'Still drifting after 45 min'), ({'creep': 0.004}, 'not every edge did'), ({'temp': 0.8}, 'never got to 60C')):
+        p, sim, seen, go = begin(box, **kw)
+        n = go()
+        sim.require(says, str(kw))
+        if n > 50 or 'jks_cal_pla_soak' in p['save_variables']['variables'] or p['gcode_macro _JKS_CAL_SOAK']['running']:
+            err('[soak places] %s: %d rounds, %s' % (kw, n, p['save_variables']['variables']))
+    # a round bed, a spot that must not be probed, a probe that can't get to the corner
+    p, sim, seen, go = begin({'mesh_radius': 100.0, 'mesh_origin': [150.0, 150.0]})
+    go(1)
+    if seen != [(150.0, 150.0), (150.0, 50.0), (250.0, 150.0), (150.0, 250.0), (50.0, 150.0)]:
+        err('[soak places] round bed: %s' % seen)
+    p, sim, seen, go = begin(dict(box, faulty_region_1_min=[270.0, 260.0], faulty_region_1_max=[300.0, 300.0]))
+    go(1)
+    if len(seen) != 4 or (280.0, 270.0) in seen:
+        err('[soak places] probed a faulty region: %s' % seen)
+    p, sim, seen, go = begin(box, probe=(40, 0))
+    go(1)
+    if min(x for x, y in seen) < p['toolhead']['axis_minimum']['x']:
+        err('[soak places] past the end of the axis: %s' % seen)
+    # the probe fails: one more try, then it stops by itself instead of standing there for ever
+    p, sim, seen, go = begin(box)
+    good = sim.probing
+    sim.step('_JKS_CAL_SOAK_GO MATERIAL=PLA TEMP=60')
+
+    def broken():
+        raise Abort('No trigger on probe after full movement')
+    for probing, tries, on in ((broken, 1, True), (good, 0, True), (broken, 1, True), (broken, 2, True), (broken, 2, False)):
+        sim.probing = probing
+        try:
+            sim.fire('_JKS_CAL_SOAK_TICK')
+        except Abort:
+            pass
+        me = p['gcode_macro _JKS_CAL_SOAK']
+        if me['running'] != on or me['fails'] != tries or ('_JKS_CAL_SOAK_TICK' in sim.timers) != on:
+            err('[soak places] failed probe: %s tries, running %s, wanted %s %s' % (me['fails'], me['running'], tries, on))
+    sim.require('Probing went wrong twice', 'says why it stopped')
+    # motors off halfway: no blind moves
+    p, sim, seen, go = begin(box)
+    go(2)
+    p['toolhead']['homed_axes'] = ''
+    n = len(seen)
+    sim.fire('_JKS_CAL_SOAK_TICK')
+    if len(seen) != n or p['gcode_macro _JKS_CAL_SOAK']['running']:
+        err('[soak places] probed without being homed')
+
+
+def scenario_soak_count(macros, delayed):
+    """At print start: one popup, and the status line counts down."""
+    def begin(extra, status=True, smart=False, chamber=None):
+        p = printer_base({'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4},
+                          'heater_bed': {'control': 'pid'}, 'save_variables': {}, 'pause_resume': {}})
+        p['save_variables']['variables'].clear()
+        if status:
+            p['display_status'] = {'message': 'Mine', 'progress': 0}
+        if chamber is not None:
+            p['temperature_sensor chamber'] = {'temperature': chamber}
+            p['configfile']['settings']['temperature_sensor chamber'] = {}
+        sim = Sim(macros, delayed, p, 'Soak count')
+        p['print_stats']['state'] = 'standby'
+        sim.step('_JKS_DETECT')
+        p['gcode_macro _JKS_SETTINGS']['smart_soak'] = smart
+        p['print_stats']['state'] = 'printing'
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 FILAMENT_TYPE=PLA NOZZLE_DIAMETER=0.4' + extra)
+        return p, sim, p['gcode_macro _JKS_STATE']
+
+    def lines(sim):
+        return [x[5:] for x in sim.log if x.startswith('M117 ')]
+
+    def popups(sim):
+        return sum('action:prompt_begin Heat soaking' in o for o in sim.out)
+    p, sim, st = begin(' SOAK=2')
+    for i in range(12):
+        p['display_status']['message'] = lines(sim)[-1]
+        sim.fire('_JKS_SOAK_TICK')
+    if st['stage'] != 'printing' or popups(sim) != 1:
+        err('[soak count] stage %s, %d popups' % (st['stage'], popups(sim)))
+    if lines(sim)[:3] != ['Soak: 2:00 left', 'Soak: 1:50 left', 'Soak: 1:40 left'] or lines(sim)[-1] != 'Soak: 0:10 left':
+        err('[soak count] status line: %s' % lines(sim))
+    if 'M117' not in sim.log:
+        err('[soak count] the status line was not cleaned up')
+    # somebody else's text on the status line stays
+    p, sim, st = begin(' SOAK=2')
+    p['display_status']['message'] = 'Mine'
+    sim.step('_JKS_SOAK_DONE')
+    if 'M117' in sim.log:
+        err('[soak count] cleared a text that is not from JKS')
+    # abort cleans up too
+    p, sim, st = begin(' SOAK=2')
+    p['display_status']['message'] = 'Soak: 2:00 left'
+    sim.step('JKS_CANCEL_PRINT')
+    if 'M117' not in sim.log or '_JKS_SOAK_TICK' in sim.timers:
+        err('[soak count] abort left the time on the status line')
+    # smart soak has no end time, a chamber says its temperature
+    p, sim, st = begin('', smart=True)
+    for i in range(5):
+        sim.fire('_JKS_SOAK_TICK')
+    if lines(sim)[-1] != 'Soak: 0:50, waiting for steady bed power' or popups(sim) != 1:
+        err('[soak count] smart: %s' % lines(sim))
+    p, sim, st = begin(' SOAK=0 CHAMBER=45', chamber=31.6)
+    sim.fire('_JKS_SOAK_TICK')
+    if lines(sim)[-1:] != ['Soak: chamber 31 of 45C'] or sim.saw('Chamber 31.6C of'):
+        err('[soak count] chamber: %s' % lines(sim))
+    # no status line: the popup is still the only place to show the time
+    p, sim, st = begin(' SOAK=2', status=False)
+    for i in range(6):
+        sim.fire('_JKS_SOAK_TICK')
+    if lines(sim) or popups(sim) != 3:
+        err('[soak count] without a status line: %s, %d popups' % (lines(sim), popups(sim)))
+    sim.require('Bed soak 1.0 of 2 min', 'the popup counts')
 
 
 def scenario_smart_soak(macros, delayed):
@@ -6750,7 +6948,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_mmu_cal, scenario_first_check):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_places, scenario_soak_count, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_mmu_cal, scenario_first_check):
         m, d = build(load())
         try:
             fn(m, d)

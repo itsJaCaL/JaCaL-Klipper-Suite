@@ -4,7 +4,7 @@ One set of Klipper macros that works out what your printer has and adapts to it.
 
 By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 
-> **Status: JKS Macro 0.7.5 and JKS Engine 0.6.14, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
+> **Status: JKS Macro 0.7.6 and JKS Engine 0.6.14, public beta - still being built and tested.** Expect bugs. Some tests have only been checked in simulation, not printed on a real printer yet (ROADMAP.md says which). Anything that changes printer.cfg asks twice and keeps a `.bak` copy first, but keep your own backup of your config too. Please report what goes wrong. Everything a macro can do is in JKS Macro: print start and end, pause, filament, safety, nozzles, build plates, parking, Happy Hare and every calibration wizard. JKS Engine (`jks_engine.py`) adds only what needs Python: Spoolman sync, a live flow guard, nozzle wear and reading test results by itself. See [ROADMAP.md](ROADMAP.md). Testing it? Start with [docs/BETA_TESTING.md](docs/BETA_TESTING.md).
 
 **Beta, hardly or never run on a real printer.** Unless it says otherwise, these have only been tested on a PC. Try them on something small, and stay with the printer:
 
@@ -26,7 +26,7 @@ By **JaCaL** (ItsJaCaL / 3D RoyaL Lab).
 - **Print start**: heats, homes, levels the gantry (QGL or Z-tilt), meshes only where the print is, heats to print temperature, then lays a purge line just outside the print.
 - **Nozzle-contact safety**: with a Voron Tap, load cell or Creality PRTouch, the nozzle is held at 150 °C or below whenever it touches the bed.
 - **Checks before anything heats**: if the slicer was set up for PETG and you told JKS that PLA is loaded, or for a 0.6 nozzle when a 0.4 is fitted, a popup asks you which is right. Carbon or glass fibre filament on a brass or stainless nozzle is stopped too. A broken thermistor stops the print before any heater turns on.
-- **Chamber soak**: for ABS, ASA and nylon it waits for the chamber to warm up, with a live popup and a **Skip** button.
+- **Chamber soak**: for ABS, ASA and nylon it waits for the chamber to warm up, with a **Skip** button and the time on the status line.
 - **Per-print switches**: add `MESH=0`, `LEVEL=never`, `PURGE=0`, `SOAK=0` or `PLATE=` to the start line to change one print without touching the config.
 - **Pause**: lifts and parks the head. After 15 minutes it turns the nozzle heater off so the filament doesn't cook, and reheats when you resume. The pause popup has Load, Unload, **Skip a failed part** and Cancel.
 - **Speed now and later**: `JKS_SPEED SPEED=70 UNTIL=2` slows the print now and goes back to 100% at layer 2 - handy when the first layer was sliced too fast. `UP=10` / `DOWN=10`, `UNTIL=+3 BACK=90`, or `PLAN="2:85 3:100 40:80"` for your own layers. Buttons in the JKS menu during a print.
@@ -229,7 +229,7 @@ JKS Orca Sync is an OrcaSlicer plugin that puts your calibration results into yo
    ```
    `[respond]` isn't required by JKS, but you'll want it anyway.
 4. Open `jks_user/jks_user_config.cfg` and set up `[save_variables]`. Instructions are in the file.
-5. Restart Klipper. The console should say `JKS 0.7.5-macro ready - ...` (the number is whatever version you installed).
+5. Restart Klipper. The console should say `JKS 0.7.6-macro ready - ...` (the number is whatever version you installed).
 6. Set up OrcaSlicer: see [docs/ORCA_SETUP.md](docs/ORCA_SETUP.md).
 7. Type **`JKS_SETUP`**. It asks for the material, nozzle, plate and park, and prints the Orca G-code for you. After that, **`JKS`** is the menu.
 
