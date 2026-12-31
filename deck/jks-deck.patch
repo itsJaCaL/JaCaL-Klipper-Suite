@@ -6841,10 +6841,10 @@ index 0000000..b535e6e
 +}
 diff --git a/src/assets/styles/looks/pages.css b/src/assets/styles/looks/pages.css
 new file mode 100644
-index 0000000..0a56f68
+index 0000000..c07bfac
 --- /dev/null
 +++ b/src/assets/styles/looks/pages.css
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,296 @@
 +/* The bars at the top and bottom, and Mainsail's and JKS's own pages, panels and popups in the frame of the theme */
 +.jks-look .topbar.v-app-bar.v-toolbar {
 +    background: var(--t-top) !important;
@@ -7064,6 +7064,12 @@ index 0000000..0a56f68
 +    border-top: var(--t-width) solid var(--t-line);
 +    border-radius: 0 0 var(--t-corner-small) var(--t-corner-small);
 +    background: var(--t-panel);
++}
++
++/* Settings: what is chosen has the color of a main button */
++.jks-look .jks-settings__choices .v-btn.primary {
++    background-color: var(--t-main) !important;
++    color: var(--t-on-main) !important;
 +}
 +
 +/* popups */
@@ -8626,10 +8632,10 @@ index 0000000..228d451
 +</script>
 diff --git a/src/components/deck/DeckMacros.vue b/src/components/deck/DeckMacros.vue
 new file mode 100644
-index 0000000..f971f10
+index 0000000..573c658
 --- /dev/null
 +++ b/src/components/deck/DeckMacros.vue
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +<template>
 +    <deck-box name="macros" title="Macros">
 +        <div class="deck-macros" :class="{ 'is-full': buttons.length > 6 }">
@@ -8722,6 +8728,7 @@ index 0000000..f971f10
 +
 +    run({ command, kind }: DeckChoice): void {
 +        if (kind === 'level') this.runLevel(command)
++        else if (kind === 'jks') this.send(command)
 +        else this.doSend(command)
 +    }
 +}
@@ -9249,7 +9256,7 @@ index f262f17..00f6c03 100644
          this.showDialog = false
      }
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
-index b47553d..f3e9776 100644
+index b47553d..0afc383 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
 +++ b/src/components/dialogs/MacroPromptButton.vue
 @@ -1,5 +1,17 @@
@@ -9271,10 +9278,11 @@ index b47553d..f3e9776 100644
  </template>
  
  <script lang="ts">
-@@ -7,11 +19,29 @@ import { Component, Mixins, Prop } from 'vue-property-decorator'
+@@ -7,11 +19,30 @@ import { Component, Mixins, Prop } from 'vue-property-decorator'
  import { TinyColor } from '@ctrl/tinycolor'
  import BaseMixin from '@/components/mixins/base'
  import { ServerStateEventPrompt } from '@/store/server/types'
++import { settingsRoute } from '@/jks/settingsPage'
 +import { slicedFileToView } from '@/jks/model'
 +import { tickLabel } from '@/jks/prompt'
 +import { mdiCheckboxBlankOutline, mdiCheckboxMarked } from '@mdi/js'
@@ -9301,13 +9309,18 @@ index b47553d..f3e9776 100644
      get splits() {
          return this.event.message.split('|')
      }
-@@ -61,7 +91,36 @@ export default class MacroPromptButton extends Mixins(BaseMixin) {
+@@ -61,7 +92,40 @@ export default class MacroPromptButton extends Mixins(BaseMixin) {
      }
  
      sendCommand() {
+-        this.$store.dispatch('printer/sendGcode', this.command)
 +        this.pressed = true
 +        this.pressedTimer = window.setTimeout(() => (this.pressed = false), 1500)
-         this.$store.dispatch('printer/sendGcode', this.command)
++
++        // JKS Deck: what has a page of its own opens there, and the popup goes away
++        const page = settingsRoute(this.command, this.$store.state.printer as unknown as Record<string, unknown>)
++        this.$store.dispatch('printer/sendGcode', page ? '_JKS_PROMPT_CLOSE' : this.command)
++        if (page) this.$router.push(page).catch(() => {})
 +
 +        // JKS Deck: "Look at it first" goes straight to the G-code viewer
 +        const file = slicedFileToView(this.command)
@@ -12033,10 +12046,10 @@ index 0000000..ba3f444
 +}
 diff --git a/src/components/mixins/jks.ts b/src/components/mixins/jks.ts
 new file mode 100644
-index 0000000..125260d
+index 0000000..d8c5a7d
 --- /dev/null
 +++ b/src/components/mixins/jks.ts
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,64 @@
 +import { Component, Mixins } from 'vue-property-decorator'
 +import BaseMixin from '@/components/mixins/base'
 +import { buildModel, JksModel } from '@/jks/model'
@@ -12051,6 +12064,7 @@ index 0000000..125260d
 +    macroOf,
 +    waitingFor,
 +} from '@/jks/calibrate'
++import { settingsRoute } from '@/jks/settingsPage'
 +
 +/** What JKS on the printer knows, for the JKS and Calibrate pages and the sign in the top bar */
 +@Component
@@ -12090,7 +12104,13 @@ index 0000000..125260d
 +        return !this.klippyIsConnected || !this.klipperReadyForGui || this.printerIsPrinting
 +    }
 +
++    /** What has a page of its own opens there, the rest goes to the printer */
 +    send(command: string): void {
++        const page = settingsRoute(command, this.printerState)
++        if (page) {
++            this.$router.push(page).catch(() => {})
++            return
++        }
 +        this.$store.dispatch('printer/sendGcode', command)
 +    }
 +}
@@ -14413,6 +14433,459 @@ index 0000000..55921e5
 +    if (typeof ui === 'object' && ui !== null) for (const key of look) delete (ui as Record<string, unknown>)[key]
 +    return copy
 +}
+diff --git a/src/jks/settingsPage.ts b/src/jks/settingsPage.ts
+new file mode 100644
+index 0000000..d463070
+--- /dev/null
++++ b/src/jks/settingsPage.ts
+@@ -0,0 +1,447 @@
++/**
++ * The Settings page: every JKS setting with all its choices, and the command that picks one without a popup.
++ * The same steps and choices as _JKS_START_MENU and _JKS_SETTINGS_MENU in JKS Macro. Needs JKS Macro 0.7.9.
++ */
++import { macroOf } from './calibrate'
++
++type Dict = Record<string, unknown>
++const asDict = (value: unknown): Dict =>
++    value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Dict) : {}
++const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
++
++export const SETTINGS_FROM = '0.7.9'
++
++export interface SettingChoice {
++    value: string
++    label: string
++    /** '' for what is set now but can't be picked here, like a number from the config file */
++    command: string
++}
++
++export interface Setting {
++    key: string
++    label: string
++    /** the value of the choice that is on now, '' when nothing is set yet */
++    now: string
++    choices: SettingChoice[]
++    /** the start line of the slicer sets this step itself */
++    slicer?: boolean
++}
++
++export interface SettingPreset {
++    name: string
++    command: string
++    on: boolean
++}
++
++export interface SettingPart {
++    key: string
++    title: string
++    rows: Setting[]
++    presets: SettingPreset[]
++    warnings: string[]
++    note: string
++}
++
++export interface SettingsPage {
++    /** why there is nothing to set, '' when all is well */
++    problem: string
++    /** a print is starting: JKS doesn't take changes now */
++    starting: boolean
++    /** how many settings differ from the config files */
++    changed: number
++    parts: SettingPart[]
++}
++
++/** 0.7.10-macro is newer than 0.7.9 */
++export function isFrom(version: unknown, least: string): boolean {
++    const numbers = (text: string) => (/\d+(\.\d+)*/.exec(text)?.[0] ?? '0').split('.').map(Number)
++    const [a, b] = [numbers(String(version ?? '')), numbers(least)]
++    for (let i = 0; i < Math.max(a.length, b.length); i++)
++        if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
++
++    return true
++}
++
++/** The page can only do its work with a JKS that knows its commands */
++export const hasSettingsPage = (printer: Dict): boolean =>
++    isFrom(macroOf(printer, '_JKS_SETTINGS').version, SETTINGS_FROM)
++
++type Choice = [value: string, label: string]
++const ON_OFF: Choice[] = [
++    ['on', 'On'],
++    ['off', 'Off'],
++]
++const onOff = (value: unknown): string => (value ? 'on' : 'off')
++const mm = (amounts: number[]): Choice[] => amounts.map((amount) => [String(amount), `${amount} mm`])
++
++/** What is set now always has a button, also when it is not one of the usual choices */
++function setting(
++    key: string,
++    label: string,
++    now: unknown,
++    choices: Choice[],
++    command: (value: string) => string,
++    unit = ''
++): Setting {
++    const value = String(now ?? '')
++    const known = choices.map(([choice, text]) => ({ value: choice, label: text, command: command(choice) }))
++    if (value && !known.some((choice) => choice.value === value))
++        known.push({ value, label: `${value}${unit}`, command: '' })
++
++    return { key, label, now: value, choices: known }
++}
++
++const step = (key: string, label: string, now: unknown, choices: Choice[], unit = '') =>
++    setting(key, label, now, choices, (value) => `_JKS_START_MENU STEP=${key} VALUE=${value} QUIET=1`, unit)
++const plain = (key: string, label: string, now: unknown, choices: Choice[], unit = '') =>
++    setting(key, label, now, choices, (value) => `_JKS_SETTING_NEXT KEY=${key} VALUE=${value} QUIET=1`, unit)
++
++const part = (key: string, title: string, rows: Setting[], note = ''): SettingPart => ({
++    key,
++    title,
++    rows,
++    presets: [],
++    warnings: [],
++    note,
++})
++
++function printStart(printer: Dict, cfg: Dict, hw: Dict, saved: Dict): SettingPart {
++    const heater = asDict(asDict(asDict(printer.configfile).settings).heater_bed)
++    const pid = (heater.control ?? 'watermark') !== 'watermark'
++    const profiles = Object.keys(asDict(asDict(printer.bed_mesh).profiles))
++    const meshSaved =
++        profiles.includes(String(cfg.mesh_profile)) || profiles.includes(`jks_plate_${saved.jks_plate ?? ''}`)
++    const tested = Object.entries(saved).some(
++        ([name, value]) => /^jks_cal_.*_soak$/.test(name) && typeof value === 'number' && value > 0
++    )
++    const mmu = hw.delivery === 'mmu'
++    const rect = hw.shape === 'rect'
++    const probe = hw.probe !== 'none'
++    const minutes = Number(cfg.bed_soak_min)
++
++    let soak = 'tested'
++    if (!cfg.start_soak) soak = 'off'
++    else if (cfg.smart_soak && pid) soak = 'smart'
++    else if (minutes > 0) soak = String(minutes)
++
++    let level = cfg.level_every_print ? 'always' : 'auto'
++    if (!cfg.start_level) level = 'off'
++
++    let mesh = String(cfg.mesh_mode)
++    if (mesh === 'adaptive' && !rect) mesh = 'full'
++    if (mesh !== 'off' && !probe) mesh = 'load'
++
++    const purge = mmu && cfg.mmu_skip_purge ? 'none' : String(cfg.purge_mode)
++    const line = ['line', 'both'].includes(purge)
++    const flush = ['flush', 'both'].includes(purge)
++
++    const rows = [
++        step('material', 'Check material and nozzle', onOff(cfg.material_check), ON_OFF),
++        step('abrasive', 'Stop CF / GF on a soft nozzle', onOff(cfg.abrasive_check), ON_OFF),
++    ]
++    if (hw.has_pause) {
++        const choices: Choice[] = [['tested', tested ? 'Soak test time' : 'Soak test time (none yet)']]
++        if (pid) choices.push(['smart', 'Smart'])
++        for (const time of [5, 10, 15, 20]) choices.push([String(time), `${tested ? 'At least ' : ''}${time} min`])
++        rows.push(step('soak', 'Heat soak', soak, [...choices, ['off', 'Off']], ' min'))
++    }
++    if (hw.leveling !== 'none')
++        rows.push(
++            step('level', 'Level the gantry', level, [
++                ['always', 'Every print'],
++                ['auto', 'When needed'],
++                ['off', 'Off'],
++            ])
++        )
++    if (hw.has_mesh) {
++        const choices: Choice[] = [
++            ['load', 'Saved mesh'],
++            ['off', 'Off'],
++        ]
++        if (probe) choices.unshift(['full', 'Full bed'])
++        if (probe && rect) choices.unshift(['adaptive', 'Print area'])
++        rows.push(step('mesh', 'Bed mesh', mesh, choices))
++    }
++    if (cfg.brush_enabled) rows.push(step('wipe', 'Wipe the nozzle', onOff(cfg.start_wipe), ON_OFF))
++    rows.push(
++        step('purge', 'Purge', purge, [
++            ['line', 'Line'],
++            ['flush', 'Flush'],
++            ['both', 'Flush and line'],
++            ['none', 'Off'],
++        ])
++    )
++    if (line) {
++        rows.push(step('purge_amount', 'Purge line, filament', cfg.purge_amount, mm([15, 20, 30, 40, 60]), ' mm'))
++        rows.push(
++            step(
++                'purge_change_amount',
++                'Purge line after a filament change',
++                cfg.purge_change_amount,
++                [['0', 'The same'], ...mm([40, 60, 80, 100])],
++                ' mm'
++            )
++        )
++    }
++    if (flush) rows.push(step('flush_amount', 'Flush, filament', cfg.flush_amount, mm([50, 100, 150, 200, 300]), ' mm'))
++
++    const sent = asList(saved.jks_start_sent)
++    for (const row of rows) row.slicer = sent.includes(row.key)
++
++    // the same presets as the macro
++    let best = rect ? 'adaptive' : 'full'
++    if (!probe) best = 'load'
++    const presets: [name: string, key: string, values: Record<string, string>][] = [
++        [
++            'Everything',
++            'everything',
++            { material: 'on', soak: pid ? 'smart' : 'tested', level: 'always', mesh: best, wipe: 'on', purge: 'line' },
++        ],
++        [
++            'Quick',
++            'quick',
++            {
++                material: 'on',
++                soak: 'off',
++                level: 'auto',
++                mesh: meshSaved ? 'load' : best,
++                wipe: 'on',
++                purge: 'line',
++            },
++        ],
++        [
++            'Bare minimum',
++            'bare',
++            { material: 'off', soak: 'off', level: 'off', mesh: 'off', wipe: 'off', purge: 'none' },
++        ],
++    ]
++
++    const warnings: string[] = []
++    const has = (key: string) => rows.some((row) => row.key === key)
++    if (has('level') && level === 'off')
++        warnings.push(
++            'Leveling is off: a crooked gantry can put the nozzle into the bed. Level it yourself after the motors were off.'
++        )
++    if (has('mesh') && mesh === 'off')
++        warnings.push(
++            "Bed mesh is off: on a bed that is not flat the nozzle can scrape or the first layer won't stick."
++        )
++    if (has('mesh') && mesh === 'load' && !meshSaved)
++        warnings.push('There is no saved bed mesh yet, so prints run without one.')
++    if (rows.some((row) => row.slicer))
++        warnings.push('The start line in your slicer sets the steps marked "slicer" itself, and that wins.')
++
++    return {
++        ...part('start', 'Print start', rows, 'Heating and homing always run. Changes count from the next print.'),
++        presets: presets.map(([name, key, values]) => ({
++            name,
++            command: `_JKS_START_MENU PRESET=${key} QUIET=1`,
++            on: rows.every((row) => !(row.key in values) || values[row.key] === row.now),
++        })),
++        warnings,
++    }
++}
++
++const niceName = (name: string): string =>
++    name
++        .split('_')
++        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
++        .join(' ')
++        .replace('Pei', 'PEI')
++
++/** Types and styles of nozzles, in JKS's own order, the ones the user added at the end */
++function nozzleChoices(names: unknown, order: unknown): Choice[] {
++    const all = asDict(names)
++    const keys = [...new Set([...asList(order), ...Object.keys(all).sort()])].filter((key) => key in all)
++
++    return keys.map((key) => {
++        const label = asList(all[key])[0] ?? key
++        return [key, label.charAt(0).toUpperCase() + label.slice(1)]
++    })
++}
++
++function machine(printer: Dict, cfg: Dict, hw: Dict, saved: Dict): SettingPart {
++    const nozzles = macroOf(printer, '_JKS_NOZZLES')
++    const materials = [
++        ...new Set([
++            ...Object.keys(asDict(macroOf(printer, '_JKS_MATERIALS').db)),
++            ...Object.keys(asDict(macroOf(printer, '_JKS_USER_MATERIALS').db)),
++        ]),
++    ].sort()
++    const plateNames = asDict(cfg.plate_names)
++    const plates = [...new Set([...asList(cfg.plates), ...Object.keys(asDict(saved.jks_plate_offsets))])]
++    const rows = [
++        setting(
++            'nozzle',
++            'Nozzle size',
++            saved.jks_nozzle,
++            ['0.2', '0.25', '0.4', '0.5', '0.6', '0.8', '1'].map((size) => [size, `${size} mm`]),
++            (value) => `_JKS_SET_NOZZLE DIAMETER=${value}`,
++            ' mm'
++        ),
++        setting(
++            'nozzle_type',
++            'Nozzle material',
++            saved.jks_nozzle_type,
++            nozzleChoices(nozzles.types, nozzles.type_order),
++            (value) => `_JKS_SET_NOZZLE TYPE=${value}`
++        ),
++        setting(
++            'nozzle_style',
++            'Nozzle style',
++            saved.jks_nozzle_style,
++            nozzleChoices(nozzles.styles, nozzles.style_order),
++            (value) => `_JKS_SET_NOZZLE STYLE=${value}`
++        ),
++        setting(
++            'plate',
++            'Build plate on the printer',
++            saved.jks_plate,
++            plates.map((name) => [name, String(plateNames[name] ?? niceName(name))]),
++            (value) => `_JKS_PLATE_SET NAME=${value} QUIET=1`
++        ),
++    ]
++    // with a filament unit every gate has its own material
++    if (hw.delivery !== 'mmu')
++        rows.unshift(
++            setting(
++                'loaded',
++                'Loaded material',
++                saved.jks_material,
++                materials.map((name) => [name, name]),
++                (value) => `_JKS_SET_MATERIAL MATERIAL=${value}`
++            )
++        )
++
++    return part('printer', 'Nozzle, plate, material', rows, 'JKS checks these against the slicer before a print.')
++}
++
++const PLACES: Choice[] = [
++    ['back_left', 'Back left'],
++    ['back', 'Back'],
++    ['back_right', 'Back right'],
++    ['front_left', 'Front left'],
++    ['front', 'Front'],
++    ['front_right', 'Front right'],
++    ['center', 'Center'],
++]
++
++function park(printer: Dict, which: 'pause' | 'end', label: string, now: string): Setting {
++    const head = asDict(printer.toolhead)
++    const homed = String(head.homed_axes ?? '')
++    const [x, y] = asList(head.position).map((value) => Math.round(Number(value)))
++    const row = setting(
++        `park_${which}`,
++        label,
++        now,
++        PLACES,
++        (value) => `_JKS_PARK_SET FOR=${which} POS=${value} QUIET=1`
++    )
++    const names: Record<string, string> = { saved: 'Your own spot', custom: 'From the config file', none: "Don't park" }
++    const last = row.choices[row.choices.length - 1]
++    if (last.value in names) last.label = names[last.value]
++    if (last.value === 'here') last.label = 'Stay there'
++    if (homed.includes('x') && homed.includes('y') && Number.isFinite(x) && Number.isFinite(y))
++        row.choices.push({
++            value: 'spot',
++            label: `Where it is now (X${x} Y${y})`,
++            command: `_JKS_PARK_SET FOR=${which} POS=here QUIET=1`,
++        })
++
++    return row
++}
++
++export function buildSettings(printer: Dict): SettingsPage {
++    const cfg = macroOf(printer, '_JKS_SETTINGS')
++    const hw = macroOf(printer, '_JKS_HW')
++    const variables = asDict(printer.save_variables).variables
++    const saved = asDict(variables)
++    const empty = { starting: false, changed: 0, parts: [] }
++    if (!Object.keys(cfg).length) return { ...empty, problem: 'JKS is not on this printer, or Klipper is not ready.' }
++    if (!hasSettingsPage(printer))
++        return {
++            ...empty,
++            problem: `This page needs JKS Macro ${SETTINGS_FROM} or newer. This printer has ${String(cfg.version ?? 'an older one')}.`,
++        }
++    if (!hw.has_save_vars)
++        return {
++            ...empty,
++            problem:
++                'JKS can not remember settings yet. Add [save_variables] to printer.cfg, as in jks_user/jks_user_config.cfg, and restart Klipper.',
++        }
++
++    const parts = [
++        printStart(printer, cfg, hw, saved),
++        machine(printer, cfg, hw, saved),
++        part('end', 'Pause and end', [
++            park(printer, 'pause', 'Park when paused', String(saved.jks_park_pos || cfg.park_pos)),
++            park(printer, 'end', 'Park after a print', String(saved.jks_end_park || cfg.end_park)),
++            plain(
++                'pause_cool_after_min',
++                'Nozzle heater off when paused for',
++                cfg.pause_cool_after_min,
++                [
++                    ['15', '15 min'],
++                    ['30', '30 min'],
++                    ['60', '60 min'],
++                    ['0', 'Never'],
++                ],
++                ' min'
++            ),
++            plain('slow_cooldown', 'Slow bed cooldown (ABS, ASA...)', cfg.slow_cooldown, [
++                ['auto', 'Auto'],
++                ['always', 'Always'],
++                ['off', 'Off'],
++            ]),
++            plain('end_motors_off', 'Motors off after a print', onOff(cfg.end_motors_off), ON_OFF),
++            plain('power_off_after_print', 'Switch off after every print', onOff(cfg.power_off_after_print), ON_OFF),
++        ]),
++        part(
++            'safety',
++            'Speed limit',
++            [plain('flow_guard', 'Flow guard', onOff(cfg.flow_guard), ON_OFF)],
++            'Flow guard keeps a print at the speed your max flow test allows.'
++        ),
++        part(
++            'popups',
++            hw.beeper ? 'Sound and popups' : 'Popups',
++            [
++                ...(hw.beeper ? [plain('beeper', 'Beeps', onOff(cfg.beeper), ON_OFF)] : []),
++                plain('ui_mode', 'When JKS needs you', cfg.ui_mode, [
++                    ['auto', 'Popup and console'],
++                    ['prompt', 'Popup only'],
++                    ['console', 'Console only'],
++                ]),
++            ],
++            'Console only is for old screens that have no popups. In JKS Deck you want a popup.'
++        ),
++    ]
++
++    return {
++        problem: '',
++        starting: macroOf(printer, '_JKS_STATE').phase === 'starting',
++        changed: Object.keys(asDict(saved.jks_settings)).length,
++        parts,
++    }
++}
++
++/** The page that does the same as one of JKS's popups, or '' when the popup has to do it */
++export function settingsRoute(command: string, printer: Dict): string {
++    const parts: Record<string, string> = {
++        _JKS_SETTINGS_MENU: 'start',
++        _JKS_START_MENU: 'start',
++        _JKS_SET_MATERIAL: 'printer',
++        _JKS_SET_NOZZLE: 'printer',
++    }
++    const part = parts[command.trim()]
++    if (!part || !hasSettingsPage(printer)) return ''
++    const hw = macroOf(printer, '_JKS_HW')
++    const saved = asDict(asDict(printer.save_variables).variables)
++    if (!hw.has_save_vars) return ''
++    if (command === '_JKS_SET_MATERIAL' && hw.delivery === 'mmu') return ''
++    // after a swap JKS asks size, material and style one after the other
++    if (command === '_JKS_SET_NOZZLE' && asList(asDict(saved.jks_swap).todo).includes('slicer')) return ''
++
++    return `/settings?part=${part}`
++}
 diff --git a/src/jks/settle.ts b/src/jks/settle.ts
 new file mode 100644
 index 0000000..500f651
@@ -15755,7 +16228,7 @@ index 0000000..965759e
 +`addLook(file)` in `looks.ts` takes a theme from anywhere and does the same check, so a file from the printer's config
 +folder can come in there. Not built yet: loading such files, a page to make a theme, and sharing.
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 0a6b3da..b160acf 100644
+index 0a6b3da..8bb1ebc 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -372,9 +372,9 @@
@@ -15770,7 +16243,7 @@ index 0a6b3da..b160acf 100644
          "InvalidNameAlreadyExists": "Profile name already exists, please choose another profile name.",
          "InvalidNameAscii": "Name is invalid. Only ascii character are allowed.",
          "InvalidNameEmpty": "Input must not be empty!",
-@@ -1108,16 +1108,20 @@
+@@ -1108,16 +1108,21 @@
          "TurnDeviceOn": "Turn {device} on"
      },
      "Router": {
@@ -15792,13 +16265,14 @@ index 0a6b3da..b160acf 100644
          "Printers": "Printers",
 -        "Timelapse": "Timelapse",
 -        "Webcam": "Webcam"
++        "Settings": "Settings",
 +        "Slice": "Slice a model",
 +        "Timelapse": "Timelapses",
 +        "Webcam": "Camera"
      },
      "ScrewsTiltAdjust": {
          "Accept": "accept",
-@@ -1282,7 +1286,7 @@
+@@ -1282,7 +1287,7 @@
              "ColorSchemes": "Color Schemes",
              "DefaultOrientation": "Default Orientation",
              "DefaultOrientationDescription": "Select the default orientation for the bed mesh visualization.",
@@ -15807,7 +16281,7 @@ index 0a6b3da..b160acf 100644
              "IsDefault": "(Default)",
              "Orientations": {
                  "Front": "Front",
-@@ -1519,6 +1523,10 @@
+@@ -1519,6 +1524,10 @@
              "HideSaveConfigButtonForBedMeshDescription": "Hide SAVE_CONFIG, if only bed_mesh changes are pending to be saved in Klipper.",
              "HideUpdateWarnings": "Hide Update Warnings",
              "HideUpdateWarningsDescription": "This option will hide all update warnings in the update manager.",
@@ -16496,6 +16970,209 @@ index 0000000..03f3108
 +    gap: 8px;
 +}
 +</style>
+diff --git a/src/pages/JksSettings.vue b/src/pages/JksSettings.vue
+new file mode 100644
+index 0000000..d863831
+--- /dev/null
++++ b/src/pages/JksSettings.vue
+@@ -0,0 +1,197 @@
++<template>
++    <div class="jks-settings">
++        <panel v-if="page.problem" :icon="mdiCog" title="Settings" card-class="jks-settings-panel">
++            <v-card-text>{{ page.problem }}</v-card-text>
++        </panel>
++        <template v-else>
++            <nav class="jks-settings__parts" aria-label="Settings">
++                <v-btn
++                    v-for="item in page.parts"
++                    :key="item.key"
++                    class="text-none"
++                    :color="item.key === part.key ? 'primary' : ''"
++                    :aria-current="item.key === part.key ? 'true' : null"
++                    @click="open(item.key)">
++                    {{ item.title }}
++                </v-btn>
++            </nav>
++            <panel :icon="mdiCog" :title="part.title" card-class="jks-settings-panel">
++                <v-card-text>
++                    <p v-if="page.starting" class="jks-settings__warning" role="status">
++                        A print is starting right now. You can change things when the start is done.
++                    </p>
++                    <div
++                        v-if="part.presets.length"
++                        class="jks-settings__choices mb-2"
++                        role="group"
++                        aria-label="Presets">
++                        <v-btn
++                            v-for="preset in part.presets"
++                            :key="preset.name"
++                            class="text-none"
++                            :color="preset.on ? 'primary' : ''"
++                            :aria-pressed="String(preset.on)"
++                            :disabled="off"
++                            @click="send(preset.command)">
++                            {{ preset.name }}
++                        </v-btn>
++                    </div>
++                    <p v-for="warning in part.warnings" :key="warning" class="jks-settings__warning">{{ warning }}</p>
++                    <div
++                        v-for="row in part.rows"
++                        :key="row.key"
++                        class="jks-settings__row"
++                        role="group"
++                        :aria-label="row.label">
++                        <div class="jks-settings__label">
++                            {{ row.label }}
++                            <v-chip v-if="row.slicer" x-small outlined>slicer</v-chip>
++                        </div>
++                        <div class="jks-settings__choices">
++                            <v-btn
++                                v-for="choice in row.choices"
++                                :key="choice.value"
++                                small
++                                class="text-none"
++                                :color="choice.value === row.now ? 'primary' : ''"
++                                :class="{
++                                    'jks-settings__asked':
++                                        asked[row.key] === choice.value && !(choice.value === row.now),
++                                }"
++                                :aria-pressed="String(choice.value === row.now)"
++                                :disabled="off"
++                                @click="pick(row, choice)">
++                                {{ choice.label }}
++                            </v-btn>
++                        </div>
++                    </div>
++                    <p v-if="part.note" class="text--secondary mt-4 mb-0">{{ part.note }}</p>
++                </v-card-text>
++            </panel>
++            <div v-if="page.changed" class="jks-settings__undo">
++                <v-btn v-if="!sure" text small class="text-none" :disabled="blocked" @click="sure = true">
++                    Back to my config files
++                </v-btn>
++                <template v-else>
++                    <span>This forgets {{ page.changed }} changed settings and restarts Klipper.</span>
++                    <v-btn small color="error" class="text-none" :disabled="blocked" @click="undo">
++                        Forget and restart
++                    </v-btn>
++                    <v-btn small text class="text-none" @click="sure = false">Keep them</v-btn>
++                </template>
++            </div>
++        </template>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Mixins } from 'vue-property-decorator'
++import { mdiCog } from '@mdi/js'
++import JksMixin from '@/components/mixins/jks'
++import Panel from '@/components/ui/Panel.vue'
++import { buildSettings, Setting, SettingChoice, SettingPart, SettingsPage } from '@/jks/settingsPage'
++
++@Component({ components: { Panel } })
++export default class PageJksSettings extends Mixins(JksMixin) {
++    mdiCog = mdiCog
++
++    /** what was pressed, until the printer says it is so */
++    asked: Record<string, string> = {}
++    sure = false
++
++    get page(): SettingsPage {
++        return buildSettings(this.printerState)
++    }
++
++    get part(): SettingPart {
++        return this.page.parts.find((item) => item.key === this.$route.query.part) ?? this.page.parts[0]
++    }
++
++    get off(): boolean {
++        return !this.klippyIsConnected || !this.klipperReadyForGui || this.page.starting
++    }
++
++    open(key: string): void {
++        this.sure = false
++        if (key !== this.part.key) this.$router.replace({ path: this.$route.path, query: { part: key } })
++    }
++
++    pick(row: Setting, choice: SettingChoice): void {
++        if (!choice.command || choice.value === row.now) return
++        this.asked = { ...this.asked, [row.key]: choice.value }
++        this.send(choice.command)
++    }
++
++    undo(): void {
++        this.sure = false
++        this.asked = {}
++        this.send('_JKS_SETTINGS_RESET')
++    }
++}
++</script>
++
++<style scoped>
++.jks-settings {
++    display: grid;
++    grid-template-columns: 220px minmax(0, 1fr);
++    gap: 16px;
++    align-items: start;
++}
++.jks-settings > :only-child {
++    grid-column: 1 / -1;
++}
++.jks-settings__parts {
++    display: flex;
++    flex-direction: column;
++    gap: 8px;
++}
++.jks-settings__parts .v-btn {
++    justify-content: flex-start;
++}
++.jks-settings__choices {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 8px;
++}
++.jks-settings__choices .v-btn {
++    min-height: 36px;
++}
++.jks-settings__row {
++    display: grid;
++    grid-template-columns: 240px minmax(0, 1fr);
++    gap: 6px 16px;
++    align-items: center;
++    padding: 10px 0;
++    border-top: 1px solid rgba(128, 128, 128, 0.35);
++}
++.jks-settings__warning {
++    margin: 8px 0;
++    font-weight: 500;
++}
++.jks-settings__asked {
++    outline: 2px dashed currentColor;
++}
++.jks-settings__undo {
++    grid-column: 2;
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    gap: 8px;
++}
++@media (max-width: 959px) {
++    .jks-settings {
++        grid-template-columns: minmax(0, 1fr);
++    }
++    .jks-settings__parts {
++        flex-flow: row wrap;
++    }
++    .jks-settings__undo {
++        grid-column: 1;
++    }
++}
++@media (max-width: 699px) {
++    .jks-settings__row {
++        grid-template-columns: minmax(0, 1fr);
++    }
++}
++</style>
 diff --git a/src/pages/Slice.vue b/src/pages/Slice.vue
 new file mode 100644
 index 0000000..ba01994
@@ -17151,19 +17828,20 @@ index bb71844..922607a 100644
              {
                  onOpen: () => this.store.dispatch('socket/onOpen'),
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 211e6fa..4a528e4 100644
+index 211e6fa..9ba5300 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
-@@ -10,6 +10,8 @@ import { AsyncComponent, Component } from 'vue'
+@@ -10,6 +10,9 @@ import { AsyncComponent, Component } from 'vue'
  import { ROUTE_PATHS } from './paths'
  
  import {
 +    mdiClipboardCheckOutline,
++    mdiCog,
 +    mdiPrinter3dNozzleOutline,
      mdiMonitorDashboard,
      mdiWebcam,
      mdiConsoleLine,
-@@ -18,6 +20,8 @@ import {
+@@ -18,6 +21,8 @@ import {
      mdiVideo3d,
      mdiHistory,
      mdiTimelapse,
@@ -17172,7 +17850,7 @@ index 211e6fa..4a528e4 100644
      mdiWrench,
  } from '@mdi/js'
  
-@@ -32,6 +36,50 @@ const routes: AppRoute[] = [
+@@ -32,6 +37,61 @@ const routes: AppRoute[] = [
          showInNavi: true,
          position: 10,
      },
@@ -17196,6 +17874,17 @@ index 211e6fa..4a528e4 100644
 +        alwaysShow: true,
 +        showInNavi: true,
 +        klipperComponent: 'gcode_macro _jks_cal',
++        position: 15,
++    },
++    {
++        name: 'settings',
++        title: 'Settings',
++        path: ROUTE_PATHS.settings,
++        icon: mdiCog,
++        component: () => import('../pages/JksSettings.vue'),
++        alwaysShow: true,
++        showInNavi: true,
++        klipperComponent: 'gcode_macro _jks_settings',
 +        position: 15,
 +    },
 +    {
@@ -17224,15 +17913,16 @@ index 211e6fa..4a528e4 100644
          name: 'farm',
          title: 'Printers',
 diff --git a/src/routes/paths.ts b/src/routes/paths.ts
-index ea07aa2..6d84f7b 100644
+index ea07aa2..a4fbaf5 100644
 --- a/src/routes/paths.ts
 +++ b/src/routes/paths.ts
-@@ -5,6 +5,10 @@
+@@ -5,6 +5,11 @@
   */
  export const ROUTE_PATHS = {
      dashboard: '/',
 +    jks: '/jks',
 +    calibrate: '/calibrate',
++    settings: '/settings',
 +    slice: '/slice',
 +    controls: '/controls',
      farm: '/allPrinters',
@@ -19297,6 +19987,113 @@ index 0000000..a474f97
 +        expect(fromMainsail({ view: {} })).toEqual({ view: {} })
 +    })
 +})
+diff --git a/tests/jks/settingsPage.spec.ts b/tests/jks/settingsPage.spec.ts
+new file mode 100644
+index 0000000..41a5afd
+--- /dev/null
++++ b/tests/jks/settingsPage.spec.ts
+@@ -0,0 +1,101 @@
++import { describe, expect, it } from 'vitest'
++import demo from '../../tools/demo_settings.json'
++import { buildSettings, isFrom, Setting, settingsRoute } from '@/jks/settingsPage'
++
++type Dict = Record<string, unknown>
++const macros = demo as unknown as Record<string, Dict>
++const make = ({ cfg = {}, hw = {}, saved = {}, more = {} }: Record<string, Dict> = {}): Dict => ({
++    ...Object.fromEntries(Object.entries(macros).map(([name, values]) => [`gcode_macro ${name}`, values])),
++    'gcode_macro _JKS_SETTINGS': { ...macros._JKS_SETTINGS, ...cfg },
++    'gcode_macro _JKS_HW': { ...macros._JKS_HW, ...hw },
++    configfile: { settings: { heater_bed: { control: 'pid' } } },
++    save_variables: { variables: { jks_material: 'PETG', jks_nozzle: 0.4, ...saved } },
++    bed_mesh: { profiles: {} },
++    toolhead: { homed_axes: '', position: [0, 0, 0, 0] },
++    ...more,
++})
++const rows = (printer: Dict): Record<string, Setting> =>
++    Object.fromEntries(buildSettings(printer).parts.flatMap((part) => part.rows.map((row) => [row.key, row])))
++const start = (printer: Dict) => buildSettings(printer).parts[0]
++
++describe('JKS settings page', () => {
++    it('compares versions by number', () => {
++        expect(isFrom('0.7.9-macro', '0.7.9')).toBe(true)
++        expect(isFrom('0.7.10-macro', '0.7.9')).toBe(true)
++        expect(isFrom('0.7.8-macro', '0.7.9')).toBe(false)
++        expect(isFrom(undefined, '0.7.9')).toBe(false)
++    })
++
++    it('says why there is nothing to set', () => {
++        expect(buildSettings({}).problem).toContain('not on this printer')
++        expect(buildSettings(make({ cfg: { version: '0.7.6-macro' } })).problem).toContain('0.7.9')
++        expect(buildSettings(make({ hw: { has_save_vars: false } })).problem).toContain('[save_variables]')
++        expect(buildSettings(make()).problem).toBe('')
++    })
++
++    it('never opens a popup, and every choice is there once', () => {
++        for (const row of Object.values(rows(make()))) {
++            expect(new Set(row.choices.map((choice) => choice.value)).size).toBe(row.choices.length)
++            expect(row.choices.length).toBeGreaterThan(1)
++            for (const { command } of row.choices)
++                expect(command).toMatch(/ QUIET=1$|^_JKS_SET_(NOZZLE|MATERIAL) \S+=\S+$/)
++        }
++    })
++
++    it('leaves out what the printer does not have', () => {
++        const some = rows(make({ hw: { leveling: 'none', has_mesh: false, has_pause: false, beeper: '' } }))
++        for (const key of ['level', 'mesh', 'soak', 'wipe', 'beeper']) expect(some[key]).toBeUndefined()
++        expect(rows(make({ cfg: { brush_enabled: true } })).wipe.now).toBe('on')
++        expect(rows(make({ hw: { delivery: 'mmu' } })).loaded).toBeUndefined()
++        expect(rows(make({ hw: { probe: 'none' } })).mesh.choices.map((c) => c.value)).toEqual(['load', 'off'])
++    })
++
++    it('shows a value of the config file that is no usual choice', () => {
++        const row = rows(make({ cfg: { purge_amount: 25 } })).purge_amount
++        expect(row.now).toBe('25')
++        expect(row.choices.find((choice) => choice.value === '25')).toEqual({
++            value: '25',
++            label: '25 mm',
++            command: '',
++        })
++    })
++
++    it('knows the presets, and warns', () => {
++        const bare = make({
++            cfg: {
++                material_check: false,
++                start_soak: false,
++                start_level: false,
++                mesh_mode: 'off',
++                start_wipe: false,
++                purge_mode: 'none',
++            },
++        })
++        expect(
++            start(bare)
++                .presets.filter((preset) => preset.on)
++                .map((preset) => preset.name)
++        ).toEqual(['Bare minimum'])
++        expect(start(bare).warnings).toHaveLength(2)
++        expect(start(make()).presets.some((preset) => preset.on)).toBe(false)
++    })
++
++    it('marks what the slicer sets', () => {
++        const list = rows(make({ saved: { jks_start_sent: ['mesh'] } }))
++        expect([list.mesh.slicer, list.level.slicer]).toEqual([true, false])
++    })
++
++    it('takes no changes while a print is starting', () => {
++        expect(buildSettings(make({ more: { 'gcode_macro _JKS_STATE': { phase: 'starting' } } })).starting).toBe(true)
++    })
++
++    it('opens instead of the popups, with a JKS that is new enough', () => {
++        expect(settingsRoute('_JKS_SETTINGS_MENU', make())).toBe('/settings?part=start')
++        expect(settingsRoute('_JKS_SET_MATERIAL', make())).toBe('/settings?part=printer')
++        expect(settingsRoute('_JKS_SET_MATERIAL MATERIAL=PLA', make())).toBe('')
++        expect(settingsRoute('JKS_LOAD', make())).toBe('')
++        expect(settingsRoute('_JKS_SETTINGS_MENU', make({ cfg: { version: '0.7.8-macro' } }))).toBe('')
++        expect(settingsRoute('_JKS_SET_MATERIAL', make({ hw: { delivery: 'mmu' } }))).toBe('')
++        expect(settingsRoute('_JKS_SET_NOZZLE', make({ saved: { jks_swap: { todo: ['slicer'] } } }))).toBe('')
++    })
++})
 diff --git a/tests/jks/slice.spec.ts b/tests/jks/slice.spec.ts
 new file mode 100644
 index 0000000..9c232a5
@@ -19764,7 +20561,7 @@ index 12814f9..1e413a9 100644
      })
 diff --git a/tools/check_looks.mjs b/tools/check_looks.mjs
 new file mode 100644
-index 0000000..29a6700
+index 0000000..2a189c7
 --- /dev/null
 +++ b/tools/check_looks.mjs
 @@ -0,0 +1,423 @@
@@ -20118,7 +20915,7 @@ index 0000000..29a6700
 +            await chrome.shot(`${theme}-${size}-${state}`.replace(/[ :]/g, '_'))
 +        }
 +        // the other pages, once per size
-+        for (const page of ['/controls', '/calibrate', '/jks', '/slice', '/files', '/config']) {
++        for (const page of ['/controls', '/calibrate', '/settings', '/jks', '/slice', '/files', '/config']) {
 +            await chrome.go(PORT + 1, page)
 +            const where = `${size}, ${page}`
 +            say(where, 'emergency stop is not in its corner, or covered', !(await chrome.look('stop()')))
@@ -21375,12 +22172,416 @@ index 0000000..ef3c25f
 +    methods['printer.print.start'] = () => ((layer = 1), run('printing'), 'ok')
 +    methods['printer.emergency_stop'] = () => (console.log('EMERGENCY STOP'), 'ok')
 +}
+diff --git a/tools/demo_settings.json b/tools/demo_settings.json
+new file mode 100644
+index 0000000..7ebfcbc
+--- /dev/null
++++ b/tools/demo_settings.json
+@@ -0,0 +1,398 @@
++{
++    "_JKS_SETTINGS": {
++        "version": "0.7.9-macro",
++        "ui_mode": "auto",
++        "support_url": "",
++        "park_pos": "back",
++        "park_x": null,
++        "park_y": null,
++        "park_z_lift": 10.0,
++        "end_park": "back",
++        "travel_speed": 150,
++        "z_speed": 10,
++        "edge_margin": 5.0,
++        "cal_accel": 5000,
++        "cal_ringing_max_accel": 4500,
++        "dry_lift": 100,
++        "pause_retract": 1.0,
++        "resume_prime": 0.0,
++        "pause_cool_after_min": 15,
++        "pause_idle_timeout": 43200,
++        "probe_temp": 150,
++        "nozzle_contact_probe": "auto",
++        "level_every_print": true,
++        "start_level": true,
++        "touch_home_cmd": "",
++        "mesh_mode": "adaptive",
++        "mesh_margin": 5.0,
++        "mesh_profile": "default",
++        "adaptive_mesh_profile": "jks_adaptive",
++        "purge_mode": "line",
++        "purge_amount": 30.0,
++        "purge_change_amount": 60.0,
++        "purge_flow": 12.0,
++        "purge_margin": 10.0,
++        "purge_prime": 2.0,
++        "flush_amount": 100.0,
++        "flush_flow": 0.0,
++        "flush_x": -1.0,
++        "flush_y": -1.0,
++        "flush_z": 5.0,
++        "brush_enabled": false,
++        "start_wipe": true,
++        "brush_x": 0.0,
++        "brush_y": 0.0,
++        "brush_z": 2.0,
++        "brush_width": 30.0,
++        "brush_passes": 4,
++        "chamber_sensor": "",
++        "soak_max_min": 30,
++        "bed_soak_min": 0,
++        "smart_soak": false,
++        "start_soak": true,
++        "material_check": true,
++        "slicer_check": true,
++        "abrasive_check": true,
++        "sanity_warnings": true,
++        "flow_guard": false,
++        "wear_warn_km": 5.0,
++        "filament_sensors_guard": true,
++        "load_fast_length": 0.0,
++        "load_fast_speed": 30,
++        "load_length": 50.0,
++        "purge_on_load": 30.0,
++        "unload_length": 60.0,
++        "tip_push": 5.0,
++        "cold_pull_hot": 220,
++        "cold_pull_temp": 95,
++        "mmu_load_cmd": "",
++        "mmu_skip_purge": false,
++        "hh_pause_popup": true,
++        "hh_spoolman_resync": true,
++        "hh_spoolman_mode": "",
++        "gate_material_check": true,
++        "plates": [
++            "smooth_pei",
++            "textured_pei",
++            "cool_plate",
++            "textured_cool_plate",
++            "supertack_plate",
++            "engineering_plate",
++            "glass"
++        ],
++        "plate_aliases": {
++            "high_temp_plate": "smooth_pei",
++            "smooth_high_temp_plate": "smooth_pei",
++            "high_temp": "smooth_pei",
++            "smooth_pei_plate": "smooth_pei",
++            "pei": "smooth_pei",
++            "smooth_cool_plate": "cool_plate",
++            "cool_plate_(supertack)": "supertack_plate",
++            "supertack": "supertack_plate"
++        },
++        "plate_autosave": true,
++        "spool_sets_material": true,
++        "plate_names": {
++            "smooth_pei": "Smooth PEI / High Temp",
++            "textured_pei": "Textured PEI Plate",
++            "cool_plate": "Smooth Cool Plate",
++            "textured_cool_plate": "Textured Cool Plate",
++            "supertack_plate": "Cool Plate (SuperTack)",
++            "engineering_plate": "Engineering Plate",
++            "glass": "Glass"
++        },
++        "end_retract": 2.0,
++        "end_keep_bed_on": false,
++        "end_motors_off": true,
++        "slow_cooldown": "auto",
++        "cooldown_step": 10,
++        "cooldown_every_min": 3,
++        "cooldown_off_below": 50,
++        "scrubber_fan": "",
++        "scrub_post_min": 10,
++        "status_leds": "",
++        "beeper": true,
++        "power_off_after_print": false,
++        "power_device": "printer",
++        "power_off_below_temp": 50,
++        "event_gcode": {}
++    },
++    "_JKS_HW": {
++        "ready": true,
++        "kin": "corexy",
++        "shape": "rect",
++        "probe": "bltouch",
++        "contact": false,
++        "leveling": "qgl",
++        "has_mesh": true,
++        "has_screws": false,
++        "chamber_sensor": "",
++        "chamber_heater": "",
++        "scrubber": "",
++        "leds": [],
++        "beeper": "beeper",
++        "beeper_pwm": true,
++        "has_m300": false,
++        "sensors": [],
++        "has_pause": true,
++        "base_pause": "PAUSE",
++        "base_resume": "RESUME",
++        "base_cancel": "CANCEL_PRINT",
++        "has_save_vars": true,
++        "has_arcs": false,
++        "has_exclude": true,
++        "has_fw_retract": false,
++        "has_accel": false,
++        "has_engine": false,
++        "engine_version": "",
++        "engine_features": ["slice_stl"],
++        "engine_waiting": false,
++        "spool": {},
++        "aliases": false,
++        "delivery": "single",
++        "mmu_type": "",
++        "tools": 1
++    },
++    "_JKS_NOZZLES": {
++        "types": {
++            "brass": ["brass", false],
++            "plated_copper": ["plated copper", false],
++            "stainless_steel": ["stainless steel", false],
++            "hardened_steel": ["hardened steel", true],
++            "tungsten_carbide": ["tungsten carbide", true],
++            "ruby": ["ruby tip", true],
++            "diamond": ["diamond tip", true]
++        },
++        "type_order": [
++            "brass",
++            "hardened_steel",
++            "stainless_steel",
++            "plated_copper",
++            "tungsten_carbide",
++            "ruby",
++            "diamond"
++        ],
++        "styles": {
++            "standard": ["standard", 1.0],
++            "cht": ["CHT", 1.7],
++            "high_flow": ["high flow", 1.5],
++            "volcano": ["Volcano (long)", 2.0]
++        },
++        "style_order": ["standard", "cht", "high_flow", "volcano"],
++        "aliases": {
++            "stainless": "stainless_steel",
++            "ss": "stainless_steel",
++            "hardened": "hardened_steel",
++            "hs": "hardened_steel",
++            "steel": "hardened_steel",
++            "hardened_steel_nozzle": "hardened_steel",
++            "obxidian": "hardened_steel",
++            "tungsten": "tungsten_carbide",
++            "carbide": "tungsten_carbide",
++            "tc": "tungsten_carbide",
++            "ruby_tip": "ruby",
++            "diamond_tip": "diamond",
++            "diamondback": "diamond",
++            "pcd": "diamond",
++            "copper": "plated_copper",
++            "nickel_plated_copper": "plated_copper",
++            "plated": "plated_copper",
++            "normal": "standard",
++            "std": "standard",
++            "v6": "standard",
++            "mk8": "standard",
++            "core_heating": "cht",
++            "bondtech_cht": "cht",
++            "hf": "high_flow",
++            "highflow": "high_flow",
++            "long": "volcano",
++            "volcano_long": "volcano"
++        }
++    },
++    "_JKS_MATERIALS": {
++        "db": {
++            "PLA": {
++                "nozzle": 210,
++                "bed": 60,
++                "chamber": 0,
++                "fan_min": 100,
++                "fan_max": 100,
++                "flow": 15,
++                "scrub": false,
++                "abrasive": false,
++                "dry_temp": 50,
++                "dry_hours": 6
++            },
++            "PLA-CF": {
++                "nozzle": 220,
++                "bed": 60,
++                "chamber": 0,
++                "fan_min": 80,
++                "fan_max": 100,
++                "flow": 12,
++                "scrub": false,
++                "abrasive": true,
++                "dry_temp": 55,
++                "dry_hours": 8
++            },
++            "PETG": {
++                "nozzle": 240,
++                "bed": 80,
++                "chamber": 0,
++                "fan_min": 30,
++                "fan_max": 60,
++                "flow": 12,
++                "scrub": false,
++                "abrasive": false,
++                "dry_temp": 65,
++                "dry_hours": 6
++            },
++            "PETG-CF": {
++                "nozzle": 250,
++                "bed": 80,
++                "chamber": 0,
++                "fan_min": 30,
++                "fan_max": 60,
++                "flow": 10,
++                "scrub": false,
++                "abrasive": true,
++                "dry_temp": 65,
++                "dry_hours": 8
++            },
++            "PCTG": {
++                "nozzle": 250,
++                "bed": 80,
++                "chamber": 0,
++                "fan_min": 30,
++                "fan_max": 60,
++                "flow": 12,
++                "scrub": false,
++                "abrasive": false,
++                "dry_temp": 65,
++                "dry_hours": 6
++            },
++            "ABS": {
++                "nozzle": 250,
++                "bed": 100,
++                "chamber": 45,
++                "fan_min": 0,
++                "fan_max": 30,
++                "flow": 15,
++                "scrub": true,
++                "abrasive": false,
++                "dry_temp": 80,
++                "dry_hours": 6
++            },
++            "ASA": {
++                "nozzle": 255,
++                "bed": 100,
++                "chamber": 45,
++                "fan_min": 0,
++                "fan_max": 30,
++                "flow": 15,
++                "scrub": true,
++                "abrasive": false,
++                "dry_temp": 80,
++                "dry_hours": 6
++            },
++            "HIPS": {
++                "nozzle": 240,
++                "bed": 100,
++                "chamber": 40,
++                "fan_min": 0,
++                "fan_max": 30,
++                "flow": 12,
++                "scrub": true,
++                "abrasive": false,
++                "dry_temp": 70,
++                "dry_hours": 4
++            },
++            "TPU": {
++                "nozzle": 225,
++                "bed": 50,
++                "chamber": 0,
++                "fan_min": 50,
++                "fan_max": 100,
++                "flow": 4,
++                "scrub": false,
++                "abrasive": false,
++                "dry_temp": 55,
++                "dry_hours": 8
++            },
++            "PA": {
++                "nozzle": 265,
++                "bed": 90,
++                "chamber": 50,
++                "fan_min": 0,
++                "fan_max": 20,
++                "flow": 10,
++                "scrub": true,
++                "abrasive": false,
++                "dry_temp": 80,
++                "dry_hours": 12
++            },
++            "PA-CF": {
++                "nozzle": 280,
++                "bed": 90,
++                "chamber": 50,
++                "fan_min": 0,
++                "fan_max": 20,
++                "flow": 10,
++                "scrub": true,
++                "abrasive": true,
++                "dry_temp": 80,
++                "dry_hours": 12
++            },
++            "PC": {
++                "nozzle": 270,
++                "bed": 110,
++                "chamber": 50,
++                "fan_min": 0,
++                "fan_max": 20,
++                "flow": 10,
++                "scrub": true,
++                "abrasive": false,
++                "dry_temp": 80,
++                "dry_hours": 8
++            },
++            "PC-CF": {
++                "nozzle": 280,
++                "bed": 110,
++                "chamber": 50,
++                "fan_min": 0,
++                "fan_max": 20,
++                "flow": 10,
++                "scrub": true,
++                "abrasive": true,
++                "dry_temp": 80,
++                "dry_hours": 8
++            },
++            "PVA": {
++                "nozzle": 200,
++                "bed": 60,
++                "chamber": 0,
++                "fan_min": 50,
++                "fan_max": 100,
++                "flow": 6,
++                "scrub": false,
++                "abrasive": false,
++                "dry_temp": 50,
++                "dry_hours": 8
++            }
++        }
++    },
++    "_JKS_USER_MATERIALS": {
++        "db": {
++            "PCTG": {
++                "nozzle": 255,
++                "bed": 80,
++                "chamber": 0,
++                "fan_min": 30,
++                "fan_max": 50,
++                "flow": 14,
++                "scrub": false,
++                "abrasive": false
++            }
++        }
++    }
++}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..fa1dac3
+index 0000000..a33b8ab
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,692 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -21508,7 +22709,8 @@ index 0000000..fa1dac3
 +            jks_nozzle: 0.4,
 +            jks_nozzle_type: 'hardened_steel',
 +            jks_shaper_auto: { x: 'mzv 52.4', y: 'ei 40.2', accel: 7100 },
-+            jks_plate: 'Textured PEI',
++            jks_plate: 'textured_pei',
++            jks_nozzle_style: 'standard',
 +        },
 +    },
 +    'gcode_macro _JKS_CAL': {
@@ -21518,6 +22720,13 @@ index 0000000..fa1dac3
 +}
 +macros.forEach((m) => (objects[`gcode_macro ${m}`] = {}))
 +objects['gcode_macro _JKS_HW'] = { engine_features: ['slice_stl'] }
++// JKS's settings, as JKS Macro has them after a start (tools/demo_settings.json)
++if (!process.env.OLD_JKS) {
++    const demoSettings = JSON.parse(fs.readFileSync(new URL('./demo_settings.json', import.meta.url), 'utf8'))
++    for (const [name, values] of Object.entries(demoSettings)) objects[`gcode_macro ${name}`] = values
++    settings['gcode_macro _jks_settings'] = {}
++    settings.heater_bed.control = 'pid'
++}
 +
 +// JKS's own test list and popups, as JKS Macro makes them (tools/demo_jks.json)
 +const demo = JSON.parse(fs.readFileSync(new URL('./demo_jks.json', import.meta.url), 'utf8'))
@@ -21720,6 +22929,7 @@ index 0000000..fa1dac3
 +            if (Number(picked[2]) >= 0) sliceIt(Number(picked[2]))
 +        }
 +        if (script === 'JKS_SLICE_STOP') slicer?.kill()
++        if (settingsPage(script)) return 'ok'
 +        testList(script)
 +        return 'ok'
 +    },
@@ -21733,6 +22943,51 @@ index 0000000..fa1dac3
 +const save = (values) => {
 +    objects.save_variables = { variables: { ...objects.save_variables.variables, ...values } }
 +    tell({ save_variables: objects.save_variables })
++}
++/** Just enough of JKS's settings to click through the Settings page */
++const settingsPage = (script) => {
++    const at = (name) => new RegExp(` ${name}=(\\S+)`).exec(script)?.[1]
++    const [name] = script.split(' ')
++    const put = (values) => {
++        set('_JKS_SETTINGS', values)
++        save({ jks_settings: { ...objects.save_variables.variables.jks_settings, ...values } })
++    }
++    const real = (value) => ({ on: true, off: false })[value] ?? (isNaN(value) ? value : Number(value))
++    const step = (key, value) => {
++        const on = value !== 'off'
++        if (key === 'material') return { material_check: on }
++        if (key === 'abrasive') return { abrasive_check: on }
++        if (key === 'wipe') return { start_wipe: on }
++        if (key === 'mesh') return { mesh_mode: value }
++        if (key === 'purge') return { purge_mode: value }
++        if (key === 'level')
++            return on ? { start_level: true, level_every_print: value === 'always' } : { start_level: false }
++        if (key === 'soak')
++            return on
++                ? { start_soak: true, smart_soak: value === 'smart', bed_soak_min: Number(value) || 0 }
++                : { start_soak: false }
++        return { [key]: Number(value) }
++    }
++    const presets = {
++        everything: 'material on soak smart level always mesh adaptive wipe on purge line',
++        quick: 'material on soak off level auto mesh adaptive wipe on purge line',
++        bare: 'material off soak off level off mesh off wipe off purge none',
++    }
++    if (name === '_JKS_START_MENU' && at('STEP')) put(step(at('STEP'), at('VALUE')))
++    else if (name === '_JKS_START_MENU' && at('PRESET')) {
++        const words = presets[at('PRESET')].split(' ')
++        put(Object.assign({}, ...words.flatMap((word, i) => (i % 2 ? [] : [step(word, words[i + 1])]))))
++    } else if (name === '_JKS_SETTING_NEXT' && at('VALUE'))
++        put({ [at('KEY')]: at('KEY') === 'slow_cooldown' ? at('VALUE') : real(at('VALUE')) })
++    else if (name === '_JKS_PLATE_SET' && at('NAME')) save({ jks_plate: at('NAME') })
++    else if (name === '_JKS_PARK_SET')
++        save({ [at('FOR') === 'end' ? 'jks_end_park' : 'jks_park_pos']: at('POS') === 'here' ? 'saved' : at('POS') })
++    else if (name === '_JKS_SET_MATERIAL' && at('MATERIAL')) save({ jks_material: at('MATERIAL') })
++    else if (name === '_JKS_SET_NOZZLE' && at('DIAMETER')) save({ jks_nozzle: Number(at('DIAMETER')) })
++    else if (name === '_JKS_SET_NOZZLE' && at('TYPE')) save({ jks_nozzle_type: at('TYPE') })
++    else if (name === '_JKS_SET_NOZZLE' && at('STYLE')) save({ jks_nozzle_style: at('STYLE') })
++    else return false
++    return true
 +}
 +/** Just enough of the test list to click through it. A test "runs" for 4 seconds. */
 +const testList = (script) => {

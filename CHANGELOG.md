@@ -2,6 +2,15 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.9 (Macro) and JKS Deck
+
+Only tested on a PC with made-up printers.
+
+- **JKS Deck has a Settings page.** Print start, nozzle, plate and material, parking, pause and end, flow guard, sound: every choice is a button, with no popup and no console. The Settings, Set material and Set nozzle buttons open that page now.
+- The page needs JKS Macro 0.7.9. With an older one it says so, and the buttons open the popups as before.
+- For the page, `_JKS_START_MENU`, `_JKS_SETTING_NEXT`, `_JKS_PARK_SET` and `_JKS_PLATE_SET` can pick a value without opening a popup (`QUIET=1`). In Mainsail and Fluidd nothing changes.
+- Update: get the new files and restart Klipper, then update JKS Deck.
+
 ## 0.7.8 (Macro)
 
 Only tested on a PC, no print has run with it yet: stay with the printer for the first one.

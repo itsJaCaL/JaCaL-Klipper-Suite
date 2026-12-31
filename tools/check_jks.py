@@ -1870,7 +1870,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.8-macro', 'version in the link')
+    sim.require('jks_version=0.7.9-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -5575,6 +5575,25 @@ def scenario_print_start(macros, delayed):
     sim.step('_JKS_START_MENU STEP=mesh VALUE=banana QUIET=1')
     sim.require("mesh can't be 'banana'", 'a wrong value is refused')
     same(cfg['mesh_mode'], 'full', 'after a wrong value')
+    # the other settings and picks of the page in JKS Deck: no popup either
+    sim.out.clear()
+    for key, val, want in (('slow_cooldown', 'off', 'off'), ('end_motors_off', 'off', False), ('end_motors_off', 'on', True),
+                           ('pause_cool_after_min', '0', 0), ('ui_mode', 'prompt', 'prompt'), ('power_off_after_print', 'on', True), ('beeper', 'off', False)):
+        sim.step('_JKS_SETTING_NEXT KEY=%s VALUE=%s QUIET=1' % (key, val))
+        same(cfg[key], want, 'VALUE=%s for %s' % (val, key))
+    sim.step('_JKS_SETTING_NEXT KEY=slow_cooldown VALUE=banana QUIET=1')
+    sim.require("slow_cooldown can't be 'banana'", 'a wrong setting is refused')
+    same(cfg['slow_cooldown'], 'off', 'after a wrong setting')
+    sim.step('_JKS_PLATE_SET NAME=glass QUIET=1')
+    sim.step('_JKS_PARK_SET FOR=end POS=front QUIET=1')
+    sim.step('_JKS_SET_MATERIAL MATERIAL=PETG')
+    sim.step('_JKS_SET_NOZZLE DIAMETER=0.6')
+    sim.step('_JKS_SET_NOZZLE TYPE=brass')
+    sim.step('_JKS_SET_NOZZLE STYLE=cht')
+    same([sv.get(k) for k in ('jks_plate', 'jks_end_park', 'jks_material', 'jks_nozzle', 'jks_nozzle_type', 'jks_nozzle_style')],
+         ['glass', 'front', 'PETG', 0.6, 'brass', 'cht'], 'picks of the page')
+    if sim.saw('prompt_begin'):
+        err('[Print start] a pick of the page opened a popup')
     # not while a print is starting
     p['gcode_macro _JKS_STATE']['phase'] = 'starting'
     sim.step('_JKS_START_MENU PRESET=bare')
