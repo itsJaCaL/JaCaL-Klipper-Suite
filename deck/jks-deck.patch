@@ -3886,6 +3886,119 @@ index fef98b0..30f9953 100644
      themeCssChanged(newVal: string | null): void {
          // remove linked CSS file if it exists
          const style = document.getElementById('theme-css')
+diff --git a/src/assets/styles/jksPages.css b/src/assets/styles/jksPages.css
+new file mode 100644
+index 0000000..92870ef
+--- /dev/null
++++ b/src/assets/styles/jksPages.css
+@@ -0,0 +1,107 @@
++/* The Settings page and the JKS page: parts on the left, on a phone on top */
++.jks-settings {
++    display: grid;
++    grid-template-columns: 220px minmax(0, 1fr);
++    gap: 16px;
++    align-items: start;
++}
++.jks-settings > :only-child {
++    grid-column: 1 / -1;
++}
++.jks-settings__parts {
++    display: flex;
++    flex-direction: column;
++    gap: 8px;
++}
++.jks-settings__parts .v-btn {
++    justify-content: flex-start;
++}
++.jks-settings__choices {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 8px;
++}
++.jks-settings__choices .v-btn {
++    min-height: 36px;
++}
++.jks-settings__row {
++    display: grid;
++    grid-template-columns: 240px minmax(0, 1fr);
++    gap: 6px 16px;
++    align-items: center;
++    padding: 10px 0;
++    border-top: 1px solid rgba(128, 128, 128, 0.35);
++}
++.jks-settings__warning {
++    margin: 8px 0;
++    font-weight: 500;
++}
++.jks-settings__asked {
++    outline: 2px dashed currentColor;
++}
++.jks-settings__undo {
++    grid-column: 2;
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    gap: 8px;
++}
++@media (max-width: 959px) {
++    .jks-settings {
++        grid-template-columns: minmax(0, 1fr);
++    }
++    .jks-settings__parts {
++        flex-flow: row wrap;
++    }
++    .jks-settings__undo {
++        grid-column: 1;
++    }
++}
++@media (max-width: 699px) {
++    .jks-settings__row {
++        grid-template-columns: minmax(0, 1fr);
++    }
++}
++.jks-settings__block + .jks-settings__block {
++    margin-top: 20px;
++}
++.jks-settings__line {
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    justify-content: space-between;
++    gap: 8px 16px;
++    padding: 10px 0;
++    border-top: 1px solid rgba(128, 128, 128, 0.35);
++}
++.jks-settings__line > :first-child {
++    flex: 1 1 220px;
++    min-width: 0;
++}
++.jks-settings__code {
++    margin: 6px 0 0;
++    padding: 10px;
++    border: 1px solid rgba(128, 128, 128, 0.35);
++    border-radius: 4px;
++    font-family: 'Roboto Mono', monospace;
++    font-size: 13px;
++    white-space: pre-wrap;
++    overflow-wrap: anywhere;
++}
++.jks-settings__bar {
++    height: 14px;
++    margin: 10px 0;
++    border-radius: 4px;
++    overflow: hidden;
++    background: rgba(128, 128, 128, 0.35);
++}
++.jks-settings__bar > div {
++    height: 100%;
++    background: var(--t-main, var(--v-primary-base));
++}
++.jks-next {
++    gap: 12px;
++}
++.jks-macro-buttons {
++    gap: 8px;
++}
 diff --git a/src/assets/styles/looks/base.css b/src/assets/styles/looks/base.css
 new file mode 100644
 index 0000000..6333f47
@@ -6841,10 +6954,10 @@ index 0000000..b535e6e
 +}
 diff --git a/src/assets/styles/looks/pages.css b/src/assets/styles/looks/pages.css
 new file mode 100644
-index 0000000..c07bfac
+index 0000000..a01c644
 --- /dev/null
 +++ b/src/assets/styles/looks/pages.css
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,297 @@
 +/* The bars at the top and bottom, and Mainsail's and JKS's own pages, panels and popups in the frame of the theme */
 +.jks-look .topbar.v-app-bar.v-toolbar {
 +    background: var(--t-top) !important;
@@ -7067,7 +7180,8 @@ index 0000000..c07bfac
 +}
 +
 +/* Settings: what is chosen has the color of a main button */
-+.jks-look .jks-settings__choices .v-btn.primary {
++.jks-look .jks-settings__choices .v-btn.primary,
++.jks-look .jks-settings .panel .v-btn.primary {
 +    background-color: var(--t-main) !important;
 +    color: var(--t-on-main) !important;
 +}
@@ -9256,7 +9370,7 @@ index f262f17..00f6c03 100644
          this.showDialog = false
      }
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
-index b47553d..0afc383 100644
+index b47553d..a546d05 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
 +++ b/src/components/dialogs/MacroPromptButton.vue
 @@ -1,5 +1,17 @@
@@ -9282,7 +9396,7 @@ index b47553d..0afc383 100644
  import { TinyColor } from '@ctrl/tinycolor'
  import BaseMixin from '@/components/mixins/base'
  import { ServerStateEventPrompt } from '@/store/server/types'
-+import { settingsRoute } from '@/jks/settingsPage'
++import { pageFor } from '@/jks/jksPage'
 +import { slicedFileToView } from '@/jks/model'
 +import { tickLabel } from '@/jks/prompt'
 +import { mdiCheckboxBlankOutline, mdiCheckboxMarked } from '@mdi/js'
@@ -9318,7 +9432,7 @@ index b47553d..0afc383 100644
 +        this.pressedTimer = window.setTimeout(() => (this.pressed = false), 1500)
 +
 +        // JKS Deck: what has a page of its own opens there, and the popup goes away
-+        const page = settingsRoute(this.command, this.$store.state.printer as unknown as Record<string, unknown>)
++        const page = pageFor(this.command, this.$store.state.printer as unknown as Record<string, unknown>)
 +        this.$store.dispatch('printer/sendGcode', page ? '_JKS_PROMPT_CLOSE' : this.command)
 +        if (page) this.$router.push(page).catch(() => {})
 +
@@ -11556,10 +11670,10 @@ index ae9b580..7d45b75 100644
          await this.$store.dispatch('socket/removeLoading', { name: loading })
 diff --git a/src/components/mixins/deck.ts b/src/components/mixins/deck.ts
 new file mode 100644
-index 0000000..1b3041c
+index 0000000..f849c72
 --- /dev/null
 +++ b/src/components/mixins/deck.ts
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +import { Component, Mixins } from 'vue-property-decorator'
 +import JksMixin from '@/components/mixins/jks'
 +import MmuMixin from '@/components/mixins/mmu'
@@ -11742,7 +11856,9 @@ index 0000000..1b3041c
 +        const config = this.printerState.configfile as { settings?: unknown } | undefined
 +        const ready = this.klippyIsConnected && this.klipperReadyForGui
 +
-+        return macroGroups(config?.settings, this.printer_state, ready).flatMap((group) => group.buttons)
++        return macroGroups(config?.settings, this.printer_state, ready, this.printerState).flatMap(
++            (group) => group.buttons
++        )
 +    }
 +
 +    /** One of JKS's everyday buttons, or null when this printer doesn't have it */
@@ -12046,7 +12162,7 @@ index 0000000..ba3f444
 +}
 diff --git a/src/components/mixins/jks.ts b/src/components/mixins/jks.ts
 new file mode 100644
-index 0000000..d8c5a7d
+index 0000000..603fcf1
 --- /dev/null
 +++ b/src/components/mixins/jks.ts
 @@ -0,0 +1,64 @@
@@ -12064,7 +12180,7 @@ index 0000000..d8c5a7d
 +    macroOf,
 +    waitingFor,
 +} from '@/jks/calibrate'
-+import { settingsRoute } from '@/jks/settingsPage'
++import { pageFor } from '@/jks/jksPage'
 +
 +/** What JKS on the printer knows, for the JKS and Calibrate pages and the sign in the top bar */
 +@Component
@@ -12106,7 +12222,7 @@ index 0000000..d8c5a7d
 +
 +    /** What has a page of its own opens there, the rest goes to the printer */
 +    send(command: string): void {
-+        const page = settingsRoute(command, this.printerState)
++        const page = pageFor(command, this.printerState)
 +        if (page) {
 +            this.$router.push(page).catch(() => {})
 +            return
@@ -12774,10 +12890,10 @@ index 0000000..8ab087a
 +}
 diff --git a/src/jks/calibrate.ts b/src/jks/calibrate.ts
 new file mode 100644
-index 0000000..02d6691
+index 0000000..c025ae1
 --- /dev/null
 +++ b/src/jks/calibrate.ts
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,147 @@
 +/**
 + * The Calibrate page: which tests there are, what is ticked, what JKS is doing and what it waits for.
 + * Everything comes from Klipper: _JKS_CAL_TESTS (JKS Macro 0.7.0 or newer), _JKS_SWAPS and [save_variables].
@@ -12871,9 +12987,10 @@ index 0000000..02d6691
 +    const left = asList(swap.todo).filter((key) => !done.includes(key))
 +    if (!left.length) return null
 +
-+    const what = asDict(macro.swaps)[String(swap.what ?? '')]
++    const swaps = asDict(macro.swaps)
++    const names = asList(swap.names).filter((key) => Array.isArray(swaps[key]))
 +    return {
-+        title: Array.isArray(what) ? String(what[0]) : '',
++        title: names.map((key) => String((swaps[key] as unknown[])[0])).join(' and '),
 +        left: left.map((key) => ({
 +            key,
 +            label: Array.isArray(steps[key]) ? String((steps[key] as unknown[])[0]) : key,
@@ -13413,6 +13530,420 @@ index 0000000..a890856
 +    contrast('#000000', on) >= contrast('#ffffff', on)
 +        ? readable(mix(on, '#000000', 0.9), on, 5)
 +        : readable('#ffffff', on, 4.5)
+diff --git a/src/jks/jksPage.ts b/src/jks/jksPage.ts
+new file mode 100644
+index 0000000..04d8f07
+--- /dev/null
++++ b/src/jks/jksPage.ts
+@@ -0,0 +1,408 @@
++/**
++ * The JKS page: what JKS's menu, setup, "I changed something", nozzle wear and help popups hold, as parts of one page.
++ * The commands don't open a popup (QUIET=1), which needs JKS Macro 0.7.10. With an older one the popups stay.
++ */
++import { buildList, macroOf } from './calibrate'
++import { buildSettings, isFrom, settingsRoute } from './settingsPage'
++
++type Dict = Record<string, unknown>
++const asDict = (value: unknown): Dict =>
++    value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Dict) : {}
++const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
++const savedOf = (printer: Dict): Dict => asDict(asDict(printer.save_variables).variables)
++const settingsOf = (printer: Dict): Dict => asDict(asDict(printer.configfile).settings)
++
++export const JKS_PAGE_FROM = '0.7.10'
++
++export const JKS_PARTS = [
++    { key: 'next', title: 'Next step' },
++    { key: 'changed', title: 'I changed something' },
++    { key: 'wear', title: 'Nozzle wear' },
++    { key: 'setup', title: 'Setup' },
++    { key: 'help', title: 'Help' },
++]
++
++export const hasJksPage = (printer: Dict): boolean =>
++    isFrom(macroOf(printer, '_JKS_SETTINGS').version, JKS_PAGE_FROM) &&
++    macroOf(printer, '_JKS_HW').has_save_vars === true
++
++const PAGES: Record<string, string> = {
++    JKS: 'next',
++    _JKS_SWAP: 'changed',
++    _JKS_SWAP_LIST: 'changed',
++    _JKS_NOZZLE_WEAR: 'wear',
++    JKS_SETUP: 'setup',
++    '_JKS_SLICER_ASK FORCE=1': 'setup',
++    _JKS_SLICER_SHOW: 'setup',
++    _JKS_SETUP_GCODE: 'setup',
++    '_JKS_MENU_GROUP GROUP=filament': 'next',
++    '_JKS_MENU_GROUP GROUP=bed': 'next',
++    '_JKS_MENU_GROUP GROUP=files': 'next',
++    '_JKS_MENU_GROUP GROUP=setup': 'setup',
++    '_JKS_MENU_GROUP GROUP=help': 'help',
++    _JKS_MENU_HELP: 'help',
++    _JKS_MENU_STATUS: 'help',
++    JKS_HELP: 'help',
++    JKS_BUG_REPORT: 'help',
++}
++
++/** The part of the JKS page that does the same as this command, or '' */
++export const jksPart = (command: string, printer: Dict): string => (hasJksPage(printer) && PAGES[command.trim()]) || ''
++
++/** The page that does the same as one of JKS's popups, or '' when the popup has to do it */
++export function pageFor(command: string, printer: Dict): string {
++    const part = jksPart(command, printer)
++
++    return part ? `/jks?part=${part}` : settingsRoute(command, printer)
++}
++
++export interface Notice {
++    text: string
++    button: string
++    /** a command, or a page when it starts with / */
++    go: string
++}
++
++/** What is going on or waiting, as the top of JKS's own menu shows it */
++export function buildNotices(printer: Dict): Notice[] {
++    const cfg = macroOf(printer, '_JKS_SETTINGS')
++    const dry = macroOf(printer, 'JKS_DRY')
++    const printing = ['printing', 'paused'].includes(String(asDict(printer.print_stats).state ?? ''))
++    const cooling = Math.round(Number(macroOf(printer, '_JKS_COOLDOWN').target ?? 0))
++    const left = Math.round(Number(dry.left ?? 0))
++    const tests = buildList(printer)?.todo.length ?? 0
++    const swap = buildChanged(printer).left.length
++    const more = savedOf(printer).jks_purge_more === true
++    const purge = Number(cfg.purge_change_amount ?? 0)
++    const list: Notice[] = []
++    if (dry.running === true)
++        list.push({
++            text: `Drying ${dry.material}, ${Math.floor(left / 60)} h ${left % 60} min left`,
++            button: 'Look or stop',
++            go: 'JKS_DRY',
++        })
++    if (cooling > 0)
++        list.push({
++            text: `The bed cools down slowly, now going to ${cooling}°C`,
++            button: 'Stop that',
++            go: '_JKS_COOLDOWN STOP=1',
++        })
++    if (printing) return list
++    if (swap)
++        list.push({
++            text: `After what you changed, ${swap} left to test again`,
++            button: 'Carry on',
++            go: '/jks?part=changed',
++        })
++    if (tests) list.push({ text: `Your test list, ${tests} left`, button: 'Carry on', go: '/calibrate' })
++    if (purge > Number(cfg.purge_amount ?? 0))
++        // without ASKED=1, because that opens the menu again
++        list.push({
++            text: more ? `The next print purges ${purge.toFixed(0)} mm first` : 'Changed the filament by hand?',
++            button: more ? 'Back to normal' : 'Purge more next print',
++            go: `_JKS_FILAMENT_CHANGED VALUE=${more ? 0 : 1}`,
++        })
++
++    return list
++}
++
++export interface SwapStep {
++    key: string
++    label: string
++    /** how to do it, when JKS can't tick it off by itself */
++    help: string
++    /** '' when there is nothing to open */
++    open: string
++}
++
++export interface SwapChoice {
++    key: string
++    label: string
++    must: string[]
++    check: string[]
++    look: string
++    start: string
++    startAll: string
++}
++
++export interface ChangedPart {
++    choices: SwapChoice[]
++    names: string[]
++    left: SwapStep[]
++    canUndo: boolean
++}
++
++/** The steps that make no sense on this printer, by the same rules as _JKS_SWAP */
++function notHere(printer: Dict): string[] {
++    const hw = macroOf(printer, '_JKS_HW')
++    const s = settingsOf(printer)
++    const sensorless = ['stepper_x', 'stepper_y'].some((name) =>
++        String(asDict(s[name]).endstop_pin ?? '').includes('virtual_endstop')
++    )
++    const adaptive = macroOf(printer, '_JKS_SETTINGS').adaptive_mesh_profile ?? ''
++    const meshes = hw.has_mesh
++        ? Object.keys(asDict(asDict(printer.bed_mesh).profiles)).filter((name) => name !== adaptive)
++        : []
++    const none: string[] = []
++    if (!sensorless) none.push('sensorless')
++    if (hw.probe === 'none') none.push('probe_xy', 'soak')
++    if (hw.probe === 'none' && !('screws_tilt_adjust' in s) && !('bed_screws' in s)) none.push('level')
++    if (!['cartographer', 'beacon', 'eddy', 'bdsensor'].includes(String(hw.probe))) none.push('eddy')
++    if (!('axis_twist_compensation' in s)) none.push('twist')
++    if (!('skew_correction' in s)) none.push('skew')
++    if (!meshes.length) none.push('mesh')
++
++    return none
++}
++
++export function buildChanged(printer: Dict): ChangedPart {
++    const data = macroOf(printer, '_JKS_SWAPS')
++    const hw = macroOf(printer, '_JKS_HW')
++    const saved = savedOf(printer)
++    const swaps = asDict(data.swaps)
++    const steps = asDict(data.steps)
++    const swap = asDict(saved.jks_swap)
++    const done = asList(saved.jks_cal_done)
++    const none = notHere(printer)
++    const label = (key: string): string => asList(steps[key])[0] ?? key
++    const name = (key: string): string =>
++        key === 'mmu' && hw.delivery === 'mmu' ? 'MMU changed' : String((swaps[key] as unknown[])[0])
++    const pick = (keys: unknown): string[] => {
++        const wanted = asList(keys)
++
++        return asList(data.step_order)
++            .filter((key) => wanted.includes(key) && !none.includes(key))
++            .map(label)
++    }
++    const open = (key: string): string => {
++        if (key === 'shaper')
++            return hw.has_accel && 'resonance_tester' in settingsOf(printer)
++                ? '_JKS_CAL_DO ACTION=shaper'
++                : '_JKS_CAL_RINGING'
++        if (key === 'mmu' && hw.mmu_type === 'happy_hare') return '_JKS_CAL_MMU'
++
++        return asList(steps[key])[1] ?? ''
++    }
++
++    return {
++        choices: asList(data.order)
++            .filter((key) => Array.isArray(swaps[key]))
++            .map((key) => {
++                const [, must, check, look] = swaps[key] as unknown[]
++                // the first line looks at the printer, so JKS leaves out what it doesn't have
++                const start = `_JKS_SWAP QUIET=1\n_JKS_SWAP_GO WHAT=${key} QUIET=1`
++
++                return {
++                    key,
++                    label: name(key),
++                    must: pick(must),
++                    check: pick(check),
++                    look: String(look ?? ''),
++                    start,
++                    startAll: `${start} ALL=1`,
++                }
++            }),
++        names: asList(swap.names)
++            .filter((key) => Array.isArray(swaps[key]))
++            .map(name),
++        left: asList(swap.todo)
++            .filter((key) => !done.includes(key))
++            .map((key) => ({ key, label: label(key), help: asList(steps[key])[2] ?? '', open: open(key) })),
++        canUndo: 'undo' in swap,
++    }
++}
++
++export interface WearRow {
++    name: string
++    text: string
++}
++
++export interface WearPart {
++    now: WearRow
++    /** 0 to 100, null when JKS doesn't warn */
++    used: number | null
++    others: WearRow[]
++    /** this print is still being counted, so it can't go back to 0 */
++    counting: boolean
++}
++
++export function buildWear(printer: Dict): WearPart {
++    const saved = savedOf(printer)
++    const nozzles = macroOf(printer, '_JKS_NOZZLES')
++    const all = asDict(saved.jks_wear)
++    // Klipper writes 1 mm as 1.0, in JSON that is a plain 1
++    const size = (value: unknown): string => (Number.isInteger(value) ? `${value}.0` : String(value ?? '?'))
++    const rest = `${saved.jks_nozzle_type ?? 'unknown'} ${saved.jks_nozzle_style ?? 'standard'}`
++    const key = [`${size(saved.jks_nozzle)} ${rest}`, `${saved.jks_nozzle ?? '?'} ${rest}`].find((k) => k in all)
++    const name = (text: string): string => {
++        const [d, type, style] = text.split(' ')
++        const say = (names: unknown, k: string): string => asList(asDict(names)[k])[0] ?? String(k).replace(/_/g, ' ')
++
++        return `${d === '?' ? 'Size not set' : `${Number(d)} mm`}, ${say(nozzles.types, type)}, ${say(nozzles.styles, style)}`
++    }
++    const row = (text: string, value: unknown): WearRow => {
++        const { mm, abr, secs } = asDict(value)
++        const meters = (length: unknown): string => Math.round(Number(length ?? 0) / 1000).toLocaleString('en')
++        const rough = Number(abr ?? 0) > 0 ? `, ${meters(abr)} m of it CF or GF` : ''
++
++        return {
++            name: name(text),
++            text: `${meters(mm)} m of filament in ${(Number(secs ?? 0) / 3600).toFixed(1)} hours${rough}`,
++        }
++    }
++
++    // the same sum as _JKS_WEAR_SAVE
++    const now = asDict(all[key ?? ''])
++    const hard = (asDict(nozzles.types)[String(saved.jks_nozzle_type)] as unknown[] | undefined)?.[1] === true
++    const limit = Number(macroOf(printer, '_JKS_SETTINGS').wear_warn_km ?? 5) * (hard ? 5 : 1)
++    const [mm, abr] = [Number(now.mm ?? 0), Number(now.abr ?? 0)]
++    const load = (mm - abr + abr * (hard ? 4 : 20)) / 1e6
++
++    return {
++        now: row(key ?? `${size(saved.jks_nozzle)} ${rest}`, now),
++        used: limit > 0 ? Math.min(100, Math.round((load / limit) * 100)) : null,
++        others: Object.keys(all)
++            .filter((other) => other !== key)
++            .sort()
++            .map((other) => row(other, all[other])),
++        counting: macroOf(printer, '_JKS_WEAR').on === true,
++    }
++}
++
++export interface SetupRow {
++    label: string
++    /** what is set now, '' when nothing is */
++    now: string
++    to: string
++}
++
++export interface SetupPart {
++    rows: SetupRow[]
++    gcode: { box: string; text: string }[]
++    slicerOk: boolean
++    canCheck: boolean
++    done: boolean
++    missing: string[]
++}
++
++export function buildSetup(printer: Dict): SetupPart {
++    const hw = macroOf(printer, '_JKS_HW')
++    const setup = macroOf(printer, '_JKS_SETUP')
++    const saved = savedOf(printer)
++    const parts = buildSettings(printer).parts
++    const now = (part: string, key: string): string => {
++        const row = parts.find((item) => item.key === part)?.rows.find((item) => item.key === key)
++
++        return row?.choices.find((choice) => choice.value === row.now)?.label ?? ''
++    }
++    const nozzle = ['nozzle', 'nozzle_type', 'nozzle_style'].map((key) => now('printer', key))
++    const rows: SetupRow[] = [
++        { label: 'Loaded material', now: now('printer', 'loaded'), to: '/settings?part=printer' },
++        { label: 'Nozzle', now: nozzle.every(Boolean) ? nozzle.join(', ') : '', to: '/settings?part=printer' },
++        { label: 'Build plate', now: now('printer', 'plate'), to: '/settings?part=printer' },
++        {
++            label: 'Where to park',
++            now: `Paused: ${now('end', 'park_pause')}. After a print: ${now('end', 'park_end')}`,
++            to: '/settings?part=end',
++        },
++        {
++            label: 'What runs at the start of a print',
++            now:
++                parts.find((item) => item.key === 'start')?.presets.find((preset) => preset.on)?.name ??
++                'Your own choice',
++            to: '/settings?part=start',
++        },
++    ]
++    // with a filament unit every gate has its own material
++    if (hw.delivery === 'mmu') rows.shift()
++
++    const missing: string[] = []
++    if (!hw.has_exclude) missing.push('[exclude_object], to skip a failed part and to mesh only under the print')
++    if (hw.probe === 'none') missing.push('no probe found, so JKS uses your saved mesh or none')
++
++    const mmu = Boolean(hw.mmu_type)
++
++    return {
++        rows,
++        gcode: [
++            { box: 'Machine start G-code', text: asList(mmu ? setup.orca_mmu_start : setup.orca_start).join('\n') },
++            { box: 'Before layer change G-code', text: asList(setup.orca_layer).join('\n') },
++            { box: 'Machine end G-code', text: mmu ? 'MMU_END\n_JKS_PRINT_END' : '_JKS_PRINT_END' },
++            { box: 'Change filament G-code', text: mmu ? 'T[next_extruder]' : '_JKS_M600' },
++        ],
++        slicerOk: saved.jks_slicer_ok === true,
++        canCheck: asList(hw.engine_features).includes('slicer'),
++        done: saved.jks_setup_done === true,
++        missing,
++    }
++}
++
++/** What JKS found on this printer */
++export function buildHardware(printer: Dict): { label: string; value: string }[] {
++    const hw = macroOf(printer, '_JKS_HW')
++    const yes = (value: unknown): string => (value ? 'yes' : 'no')
++    const some = (value: unknown): string =>
++        asList(value).join(', ') || (value && !Array.isArray(value) ? `${value}` : '') || 'none'
++
++    const spool = asDict(hw.spool)
++    const spools: unknown[][] = asList(hw.engine_features).includes('spoolman')
++        ? [['Spool on the printer', spool.name ? `${spool.name}, ${spool.left} g left` : 'none set in Spoolman']]
++        : []
++
++    return [
++        ['JKS Macro', macroOf(printer, '_JKS_SETTINGS').version],
++        ['JKS Engine', hw.has_engine ? `${hw.engine_version}, running` : 'not running'],
++        ['Printer', `${hw.kin}, ${hw.shape} bed`],
++        ['Probe', hw.probe],
++        ['Leveling', hw.leveling],
++        ['Bed mesh', yes(hw.has_mesh)],
++        ['Filament', `${hw.delivery}${hw.mmu_type ? ` (${hw.mmu_type})` : ''}`],
++        ...spools,
++        ['Runout sensors', some(hw.sensors)],
++        ['Chamber sensor', some(hw.chamber_sensor)],
++        ['Lights', some(hw.leds)],
++        ['Accelerometer', yes(hw.has_accel)],
++        ['Skip a failed part', yes(hw.has_exclude)],
++    ].map(([label, value]) => ({ label: String(label), value: String(value ?? '?').replace(/_/g, ' ') }))
++}
++
++const NO_HELP = /^(Internal|Marker|G-Code macro$|$)/
++
++/** The commands JKS_HELP ALL=1 lists */
++export function buildCommands(printer: Dict): { name: string; text: string }[] {
++    return Object.entries(settingsOf(printer))
++        .filter(([key]) => /^gcode_macro _?jks/i.test(key) && !/^gcode_macro _jks_(base|engine)/i.test(key))
++        .map(([key, value]) => ({
++            name: key.slice(12).toUpperCase(),
++            text: String(asDict(value).description ?? ''),
++        }))
++        .filter(({ text }) => !NO_HELP.test(text))
++        .sort((a, b) => a.name.localeCompare(b.name))
++}
++
++const REPORT = /https:\/\/github\.com\/itsJaCaL\/JaCaL-Klipper-Suite\/issues\/new\?\S+/
++const FILE = /saved ([\w.-]+\.txt)\./
++
++export interface JksAnswer {
++    /** the newest thing JKS said, without the line about the diagnostics file */
++    check: string
++    /** the page of the bug report, with the versions filled in */
++    report: string
++    /** the diagnostics file JKS Engine saved */
++    file: string
++    /** the block to copy for a support question */
++    diagnostics: string
++}
++
++/** What the printer said in the console, after a button of the page was pressed */
++export function readAnswer(messages: string[]): JksAnswer {
++    const clean = messages.map((message) => message.replace(/^(\/\/|!!) ?/gm, '').trim())
++    const all = clean.join('\n')
++
++    return {
++        check: clean.filter((text) => /^(JKS|Unknown command)/.test(text) && !FILE.test(text)).pop() ?? '',
++        report: REPORT.exec(all)?.[0] ?? '',
++        file: FILE.exec(all)?.[1] ?? '',
++        diagnostics: clean.find((text) => text.startsWith('==== JKS diagnostics')) ?? '',
++    }
++}
 diff --git a/src/jks/layouts.ts b/src/jks/layouts.ts
 new file mode 100644
 index 0000000..11163c8
@@ -13885,14 +14416,16 @@ index 0000000..40e42e4
 +    choices.find(({ value }) => value === choice)?.value ?? guess
 diff --git a/src/jks/macros.ts b/src/jks/macros.ts
 new file mode 100644
-index 0000000..99a58f1
+index 0000000..ecf629c
 --- /dev/null
 +++ b/src/jks/macros.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,110 @@
 +/**
 + * The JKS commands for everyday use, as buttons on the JKS page. The same names and commands as the menu that the
 + * JKS macro opens, so a button does what it does there.
 + */
++import { macroOf } from './calibrate'
++
 +export type JksWhen = 'any' | 'idle' | 'not printing' | 'printing' | 'paused' | 'print'
 +
 +export interface JksButton {
@@ -13923,6 +14456,15 @@ index 0000000..99a58f1
 +            ['Unload', 'JKS_UNLOAD', 'not printing'],
 +            ['Set material', '_JKS_SET_MATERIAL', 'any'],
 +            ['Dry a spool', 'JKS_DRY', 'idle'],
++            ['Pick the spool', '_JKS_SPOOL_SET', 'not printing'],
++            ['Check the spool again', '_JKS_SPOOLMAN_SYNC', 'not printing'],
++        ],
++    },
++    {
++        title: 'Files',
++        buttons: [
++            ['Print in another filament', 'JKS_CHANGE_FILE', 'idle'],
++            ['Add a brim', 'JKS_ADD_BRIM', 'idle'],
 +        ],
 +    },
 +    {
@@ -13934,6 +14476,8 @@ index 0000000..99a58f1
 +            ['Cold pull', 'JKS_COLD_PULL', 'idle'],
 +            ['Build plate', '_JKS_PLATE', 'idle'],
 +            ['Park toolhead', '_JKS_PARK_MENU', 'idle'],
++            ['Clean nozzle on brush', '_JKS_CLEAN_NOZZLE', 'idle'],
++            ['Break in the axes', '_JKS_EXERCISE_AXES', 'idle'],
 +        ],
 +    },
 +    {
@@ -13958,18 +14502,31 @@ index 0000000..99a58f1
 +    print: (state) => ['printing', 'paused'].includes(state),
 +}
 +
++/** What JKS's own menu also leaves out when the printer doesn't have it. hw and cfg: what JKS found, and its settings */
++const NEEDS: Record<string, (hw: Record<string, unknown>, cfg: Record<string, unknown>) => boolean> = {
++    _JKS_SPOOL_SET: (hw) => String(hw.engine_features ?? '').includes('spoolman'),
++    _JKS_SPOOLMAN_SYNC: (hw) => String(hw.engine_features ?? '').includes('spoolman'),
++    JKS_CHANGE_FILE: (hw) => String(hw.engine_features ?? '').includes('change_file'),
++    JKS_ADD_BRIM: (hw) => String(hw.engine_features ?? '').includes('add_brim'),
++    _JKS_CLEAN_NOZZLE: (_, cfg) => cfg.brush_enabled === true,
++}
++
 +/** settings: Klipper's own list of config sections. A command this version of JKS doesn't have gets no button. */
 +export function macroGroups(
 +    settings: unknown,
 +    state: string,
-+    ready: boolean
++    ready: boolean,
++    printer: Record<string, unknown> = {}
 +): { title: string; buttons: JksButton[] }[] {
 +    const known = new Set(Object.keys((settings as object | null | undefined) ?? {}).map((name) => name.toLowerCase()))
++
++    const [hw, cfg] = [macroOf(printer, '_JKS_HW'), macroOf(printer, '_JKS_SETTINGS')]
 +
 +    return GROUPS.map(({ title, buttons }) => ({
 +        title,
 +        buttons: buttons
 +            .filter(([, command]) => known.has(`gcode_macro ${command.toLowerCase()}`))
++            .filter(([, command]) => NEEDS[command]?.(hw, cfg) ?? true)
 +            .map(([label, command, when]) => ({ label, command, when, enabled: ready && STATES[when](state) })),
 +    })).filter((group) => group.buttons.length)
 +}
@@ -16849,86 +17406,520 @@ index 7327676..9f7357c 100644
  </script>
 diff --git a/src/pages/Jks.vue b/src/pages/Jks.vue
 new file mode 100644
-index 0000000..03f3108
+index 0000000..3b93bf5
 --- /dev/null
 +++ b/src/pages/Jks.vue
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,584 @@
 +<template>
-+    <div>
-+        <v-row>
-+            <v-col>
-+                <panel :icon="mdiArrowRightCircleOutline" title="Next step" card-class="jks-next-panel">
-+                    <v-card-text class="d-flex flex-wrap align-center jks-next">
-+                        <div class="flex-grow-1">
-+                            <div class="text-h6">{{ nextTitle }}</div>
-+                            <div class="text--secondary">{{ nextText }}</div>
++    <div class="jks-settings">
++        <nav v-if="hasParts" class="jks-settings__parts" aria-label="JKS">
++            <v-btn
++                v-for="item in parts"
++                :key="item.key"
++                class="text-none"
++                :color="item.key === part ? 'primary' : ''"
++                :aria-current="item.key === part ? 'true' : null"
++                @click="open(item.key)">
++                {{ item.title }}
++            </v-btn>
++        </nav>
++
++        <panel v-if="part === 'next'" :icon="mdiArrowRightCircleOutline" title="Next step" card-class="jks-next-panel">
++            <v-card-text>
++                <div class="d-flex flex-wrap align-center jks-next">
++                    <div class="flex-grow-1">
++                        <div class="text-h6">{{ nextTitle }}</div>
++                        <div class="text--secondary">{{ nextText }}</div>
++                    </div>
++                    <v-btn color="primary" class="text-none" :disabled="blocked" @click="send(nextCommand)">
++                        {{ nextButton }}
++                    </v-btn>
++                    <v-btn class="text-none" to="/calibrate">All tests and results</v-btn>
++                    <v-btn v-if="!hasParts" class="text-none" :disabled="!klippyIsConnected" @click="send('JKS')">
++                        JKS menu
++                    </v-btn>
++                </div>
++                <div v-if="notices.length" class="mt-4">
++                    <div v-for="notice in notices" :key="notice.go" class="jks-settings__line">
++                        <div>{{ notice.text }}</div>
++                        <v-btn small class="text-none" :disabled="!klipperReadyForGui" @click="follow(notice.go)">
++                            {{ notice.button }}
++                        </v-btn>
++                    </div>
++                </div>
++                <div v-for="group in macros" :key="group.title" class="mt-5">
++                    <div class="text--secondary mb-2">{{ group.title }}</div>
++                    <div class="d-flex flex-wrap jks-macro-buttons">
++                        <v-btn
++                            v-for="button in group.buttons"
++                            :key="button.command"
++                            small
++                            class="text-none"
++                            :disabled="!button.enabled"
++                            @click="send(button.command)">
++                            {{ button.label }}
++                        </v-btn>
++                    </div>
++                </div>
++                <v-simple-table v-if="!hasParts && model.printer.length" dense class="mt-5">
++                    <tbody>
++                        <tr v-for="row in model.printer" :key="row.label">
++                            <td class="text--secondary">{{ row.label }}</td>
++                            <td>{{ row.value }}</td>
++                        </tr>
++                    </tbody>
++                </v-simple-table>
++            </v-card-text>
++        </panel>
++
++        <panel
++            v-else-if="part === 'changed'"
++            :icon="mdiSwapHorizontal"
++            title="I changed something"
++            card-class="jks-changed-panel">
++            <v-card-text>
++                <div v-if="changed.left.length" class="jks-settings__block">
++                    <div class="mb-3">
++                        Changed: {{ changed.names.join(' and ') }}. Work down the list. You can stop any time and carry
++                        on later, even after a restart.
++                    </div>
++                    <div v-for="(step, i) in changed.left" :key="step.key" class="jks-settings__line">
++                        <div>
++                            {{ i + 1 }}. {{ step.label }}
++                            <div v-if="step.help" class="text--secondary">{{ step.help }}</div>
 +                        </div>
-+                        <v-btn color="primary" :disabled="blocked" @click="send(nextCommand)">{{ nextButton }}</v-btn>
-+                        <v-btn outlined to="/calibrate">All tests and results</v-btn>
-+                        <v-btn outlined :disabled="!klippyIsConnected" @click="send('JKS')">JKS menu</v-btn>
-+                    </v-card-text>
-+                </panel>
-+            </v-col>
-+        </v-row>
-+        <v-row v-if="macros.length" class="mt-0">
-+            <v-col>
-+                <panel
-+                    :icon="mdiButtonPointer"
-+                    title="Everyday buttons"
-+                    card-class="jks-macros-panel"
-+                    :collapsible="true">
-+                    <v-card-text class="jks-macros">
-+                        <div v-for="group in macros" :key="group.title">
-+                            <div class="text--secondary mb-2">{{ group.title }}</div>
-+                            <div class="d-flex flex-wrap jks-macro-buttons">
-+                                <v-btn
-+                                    v-for="button in group.buttons"
-+                                    :key="button.command"
-+                                    small
-+                                    outlined
-+                                    :disabled="!button.enabled"
-+                                    @click="send(button.command)">
-+                                    {{ button.label }}
-+                                </v-btn>
++                        <div class="jks-settings__choices">
++                            <v-btn
++                                v-if="step.open"
++                                small
++                                class="text-none"
++                                :color="i === 0 ? 'primary' : ''"
++                                :disabled="blocked"
++                                @click="send(step.open)">
++                                Open
++                            </v-btn>
++                            <v-btn
++                                small
++                                class="text-none"
++                                :disabled="blocked"
++                                @click="send(`_JKS_SWAP_STEP KEY=${step.key} DONE=1 QUIET=1`)">
++                                Done
++                            </v-btn>
++                            <v-btn
++                                small
++                                class="text-none"
++                                :disabled="blocked"
++                                @click="send(`_JKS_SWAP_LIST SKIP=${step.key} QUIET=1`)">
++                                Skip
++                            </v-btn>
++                        </div>
++                    </div>
++                    <div class="jks-settings__line">
++                        <div class="text--secondary">
++                            Wrong button? This brings your old values back. What you tested since is kept.
++                        </div>
++                        <v-btn small class="text-none" :disabled="blocked" @click="send('_JKS_SWAP_UNDO QUIET=1')">
++                            Undo
++                        </v-btn>
++                    </div>
++                </div>
++                <div class="jks-settings__block">
++                    <div class="mb-3">
++                        {{ changed.left.length ? 'Changed something else too?' : 'What did you change?' }}
++                    </div>
++                    <div class="jks-settings__choices" role="group" aria-label="What did you change?">
++                        <v-btn
++                            v-for="item in changed.choices"
++                            :key="item.key"
++                            small
++                            class="text-none"
++                            :color="choice && item.key === choice.key ? 'primary' : ''"
++                            :aria-pressed="String(!!choice && item.key === choice.key)"
++                            @click="picked = item.key">
++                            {{ item.label }}
++                        </v-btn>
++                    </div>
++                    <div v-if="choice" class="mt-4">
++                        <p v-if="choice.look" class="jks-settings__warning">
++                            First look at printer.cfg: {{ choice.look }}
++                        </p>
++                        <p v-if="choice.key === 'surface'">
++                            Only swapping between plates you already use? Then there is nothing to redo.
++                            <router-link to="/settings?part=printer">Pick the plate in Settings</router-link>
++                        </p>
++                        <p>Do again: {{ choice.must.join(', ') || 'nothing' }}.</p>
++                        <p v-if="choice.check.length">Worth checking: {{ choice.check.join(', ') }}.</p>
++                        <p class="text--secondary">
++                            Old filament results stay in use until you test again. Plate Z offsets, saved meshes and
++                            soak times that no longer fit are put aside.
++                        </p>
++                        <div class="jks-settings__choices">
++                            <v-btn
++                                v-if="choice.must.length"
++                                color="primary"
++                                class="text-none"
++                                :disabled="blocked"
++                                @click="start(choice.start)">
++                                Make my list
++                            </v-btn>
++                            <v-btn
++                                v-if="choice.check.length"
++                                class="text-none"
++                                :disabled="blocked"
++                                @click="start(choice.startAll)">
++                                With the worth checking ones too
++                            </v-btn>
++                        </div>
++                    </div>
++                </div>
++            </v-card-text>
++        </panel>
++
++        <panel v-else-if="part === 'wear'" :icon="mdiPrinter3dNozzle" title="Nozzle wear" card-class="jks-wear-panel">
++            <v-card-text>
++                <div class="text--secondary">Fitted now</div>
++                <div class="text-h6">{{ wear.now.name }}</div>
++                <template v-if="wear.used !== null">
++                    <div
++                        class="jks-settings__bar"
++                        role="progressbar"
++                        aria-label="Nozzle wear"
++                        aria-valuemin="0"
++                        aria-valuemax="100"
++                        :aria-valuenow="wear.used">
++                        <div :style="{ width: `${wear.used}%` }" />
++                    </div>
++                    <div>{{ wear.used }}% used. JKS tells you to check the nozzle at 100%.</div>
++                </template>
++                <div class="text--secondary mb-4">
++                    {{ wear.now.text }}{{ wear.counting ? '. This print is added when it ends' : '' }}
++                </div>
++                <div v-for="row in wear.others" :key="row.name" class="jks-settings__line">
++                    <div>{{ row.name }}</div>
++                    <div class="text--secondary">{{ row.text }}</div>
++                </div>
++                <div class="jks-settings__line">
++                    <div>I fitted a new one of the same kind</div>
++                    <v-btn
++                        v-if="!sure"
++                        small
++                        class="text-none"
++                        :disabled="blocked || wear.counting"
++                        @click="sure = true">
++                        Start at 0
++                    </v-btn>
++                    <div v-else class="jks-settings__choices">
++                        <v-btn small color="primary" class="text-none" :disabled="blocked" @click="resetWear">
++                            Yes, back to 0
++                        </v-btn>
++                        <v-btn small class="text-none" @click="sure = false">No</v-btn>
++                    </div>
++                </div>
++                <div class="jks-settings__line">
++                    <div>I fitted a different one</div>
++                    <v-btn small class="text-none" to="/settings?part=printer">Pick it in Settings</v-btn>
++                </div>
++            </v-card-text>
++        </panel>
++
++        <panel v-else-if="part === 'setup'" :icon="mdiClipboardCheckOutline" title="Setup" card-class="jks-setup-panel">
++            <v-card-text>
++                <p v-for="text in setup.missing" :key="text" class="jks-settings__warning">
++                    Worth a look in printer.cfg: {{ text }}
++                </p>
++                <div v-for="(row, i) in setup.rows" :key="row.label" class="jks-settings__line">
++                    <div>
++                        {{ i + 1 }}. {{ row.label }}
++                        <div class="text--secondary">{{ row.now || 'Not set yet' }}</div>
++                    </div>
++                    <v-btn small class="text-none" :color="row.now ? '' : 'primary'" :to="row.to">
++                        {{ row.now ? 'Change' : 'Set it' }}
++                    </v-btn>
++                </div>
++                <div class="jks-settings__line">
++                    <div>
++                        {{ setup.rows.length + 1 }}. Slicer G-code
++                        <div class="text--secondary">
++                            {{ setup.slicerOk ? 'Done.' : 'Not done yet.' }} In Orca: Printer settings, Machine G-code.
++                            Copy each block into its box, and keep the long start line on one line.
++                        </div>
++                    </div>
++                    <div class="jks-settings__choices">
++                        <v-btn
++                            v-if="setup.canCheck"
++                            small
++                            class="text-none"
++                            :disabled="!klipperReadyForGui"
++                            @click="ask('check', '_JKS_SLICER_CHECK QUIET=1')">
++                            Check my newest file
++                        </v-btn>
++                        <v-btn
++                            v-if="!setup.slicerOk"
++                            small
++                            color="primary"
++                            class="text-none"
++                            :disabled="!klipperReadyForGui"
++                            @click="send('_JKS_SLICER_OK')">
++                            I pasted it
++                        </v-btn>
++                    </div>
++                </div>
++                <pre
++                    v-if="asking === 'check'"
++                    class="jks-settings__code"
++                    role="status"
++                    v-text="answer.check || 'Reading the file...'" />
++                <div v-for="block in setup.gcode" :key="block.box" class="mt-4">
++                    <div class="d-flex align-center justify-space-between">
++                        <div>{{ block.box }}</div>
++                        <v-btn small class="text-none" @click="copy(block.box, block.text)">
++                            {{ copied === block.box ? 'Copied' : 'Copy' }}
++                        </v-btn>
++                    </div>
++                    <pre class="jks-settings__code">{{ block.text }}</pre>
++                </div>
++                <p class="text--secondary mt-4 mb-0">
++                    Leave the box "After layer change G-code" empty, and turn on Label objects in Orca.
++                </p>
++                <div v-if="!setup.done" class="jks-settings__line mt-4">
++                    <div>All set up?</div>
++                    <v-btn
++                        color="primary"
++                        class="text-none"
++                        :disabled="blocked"
++                        @click="send('_JKS_SETUP_DONE QUIET=1')">
++                        Yes, stop asking
++                    </v-btn>
++                </div>
++            </v-card-text>
++        </panel>
++
++        <panel v-else :icon="mdiHelpCircleOutline" title="Help" card-class="jks-help-panel">
++            <v-card-text>
++                <div class="jks-settings__block">
++                    <div class="jks-settings__line">
++                        <div>
++                            Report a bug
++                            <div class="text--secondary">
++                                Makes a page with your versions filled in. Nothing is sent until you post it yourself.
 +                            </div>
 +                        </div>
-+                    </v-card-text>
-+                </panel>
-+            </v-col>
-+        </v-row>
-+        <v-row v-if="model.printer.length" class="mt-0">
-+            <v-col>
-+                <panel :icon="mdiPrinter3d" title="This printer" card-class="jks-printer-panel">
++                        <v-btn
++                            small
++                            color="primary"
++                            class="text-none"
++                            :disabled="!klipperReadyForGui"
++                            @click="ask('report', 'JKS_BUG_REPORT')">
++                            Make the report
++                        </v-btn>
++                    </div>
++                    <div v-if="asking === 'report'" role="status" class="pb-3">
++                        <div v-if="!answer.report">Asking the printer...</div>
++                        <div v-else class="jks-settings__choices">
++                            <v-btn small class="text-none" :href="answer.report" target="_blank" rel="noopener">
++                                1. Open the report page
++                            </v-btn>
++                            <v-btn
++                                v-if="answer.file"
++                                small
++                                class="text-none"
++                                :href="fileUrl"
++                                target="_blank"
++                                rel="noopener">
++                                2. Get the file to attach
++                            </v-btn>
++                            <v-btn v-else-if="answer.diagnostics" small class="text-none" @click="copyDiagnostics">
++                                {{ copied === 'diagnostics' ? 'Copied' : '2. Copy the printer details' }}
++                            </v-btn>
++                        </div>
++                        <div v-if="answer.report" class="text--secondary mt-2">
++                            Have a quick look at the file before you post it. Addresses and passwords are taken out, but
++                            check anyway.
++                        </div>
++                    </div>
++                    <div class="jks-settings__line">
++                        <div>Printer details for a support question</div>
++                        <v-btn
++                            v-if="asking === 'details' && answer.diagnostics"
++                            small
++                            color="primary"
++                            class="text-none"
++                            @click="copyDiagnostics">
++                            {{ copied === 'diagnostics' ? 'Copied' : 'Copy them' }}
++                        </v-btn>
++                        <v-btn
++                            v-else
++                            small
++                            class="text-none"
++                            :disabled="!klipperReadyForGui"
++                            @click="ask('details', '_JKS_EXPORT_DIAGNOSTICS')">
++                            Get them
++                        </v-btn>
++                    </div>
++                </div>
++                <div class="jks-settings__block">
++                    <div class="text-h6 mb-2">What JKS found on this printer</div>
 +                    <v-simple-table dense>
 +                        <tbody>
-+                            <tr v-for="row in model.printer" :key="row.label">
++                            <tr v-for="row in hardware" :key="row.label">
 +                                <td class="text--secondary">{{ row.label }}</td>
 +                                <td>{{ row.value }}</td>
 +                            </tr>
 +                        </tbody>
 +                    </v-simple-table>
-+                </panel>
-+            </v-col>
-+        </v-row>
++                </div>
++                <div class="jks-settings__block">
++                    <div class="text-h6 mb-2">All commands</div>
++                    <v-text-field
++                        v-model="find"
++                        outlined
++                        dense
++                        clearable
++                        hide-details
++                        label="Search, for example load"
++                        class="mb-2" />
++                    <div v-for="command in commands" :key="command.name" class="jks-settings__line">
++                        <div>
++                            <strong>{{ command.name }}</strong>
++                            <div class="text--secondary">{{ command.text }}</div>
++                        </div>
++                    </div>
++                    <p v-if="!commands.length" class="mb-0">Nothing found.</p>
++                    <v-btn v-if="more" small class="text-none mt-3" @click="showAll = true">Show all {{ more }}</v-btn>
++                </div>
++            </v-card-text>
++        </panel>
 +    </div>
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins } from 'vue-property-decorator'
-+import { mdiArrowRightCircleOutline, mdiButtonPointer, mdiPrinter3d } from '@mdi/js'
++import { Component, Mixins, Watch } from 'vue-property-decorator'
++import {
++    mdiArrowRightCircleOutline,
++    mdiClipboardCheckOutline,
++    mdiHelpCircleOutline,
++    mdiPrinter3dNozzle,
++    mdiSwapHorizontal,
++} from '@mdi/js'
 +import JksMixin from '@/components/mixins/jks'
 +import Panel from '@/components/ui/Panel.vue'
 +import { JksButton, macroGroups } from '@/jks/macros'
++import {
++    buildChanged,
++    buildCommands,
++    buildHardware,
++    buildNotices,
++    buildSetup,
++    buildWear,
++    ChangedPart,
++    hasJksPage,
++    JKS_PARTS,
++    JksAnswer,
++    jksPart,
++    Notice,
++    readAnswer,
++    SetupPart,
++    SwapChoice,
++    WearPart,
++} from '@/jks/jksPage'
++import { copyToClipboard } from '@/plugins/helpers'
++import { ServerStateEvent } from '@/store/server/types'
++
++const FIRST_COMMANDS = 8
 +
 +@Component({ components: { Panel } })
 +export default class PageJks extends Mixins(JksMixin) {
 +    mdiArrowRightCircleOutline = mdiArrowRightCircleOutline
-+    mdiButtonPointer = mdiButtonPointer
-+    mdiPrinter3d = mdiPrinter3d
++    mdiClipboardCheckOutline = mdiClipboardCheckOutline
++    mdiHelpCircleOutline = mdiHelpCircleOutline
++    mdiPrinter3dNozzle = mdiPrinter3dNozzle
++    mdiSwapHorizontal = mdiSwapHorizontal
++
++    readonly parts = JKS_PARTS
++
++    /** what you changed, picked but not started yet */
++    picked = ''
++    sure = false
++    copied = ''
++    find: string | null = ''
++    showAll = false
++
++    /** which button waits for an answer of the printer, and the last thing in the console before it was pressed */
++    asking: '' | 'check' | 'report' | 'details' = ''
++    askedAfter = ''
++
++    get hasParts(): boolean {
++        return hasJksPage(this.printerState)
++    }
++
++    get part(): string {
++        const part = String(this.$route.query.part ?? '')
++
++        return this.hasParts && JKS_PARTS.some((item) => item.key === part) ? part : 'next'
++    }
 +
 +    get macros(): { title: string; buttons: JksButton[] }[] {
 +        const config = this.printerState.configfile as { settings?: unknown } | undefined
-+        return macroGroups(config?.settings, this.printer_state, this.klippyIsConnected && this.klipperReadyForGui)
++        const ready = this.klippyIsConnected && this.klipperReadyForGui
++
++        // what is a part of this page needs no button on it
++        return macroGroups(config?.settings, this.printer_state, ready, this.printerState)
++            .map(({ title, buttons }) => ({
++                title,
++                buttons: buttons.filter(({ command }) => !jksPart(command, this.printerState)),
++            }))
++            .filter((group) => group.buttons.length)
++    }
++
++    get notices(): Notice[] {
++        return this.hasParts ? buildNotices(this.printerState) : []
++    }
++
++    get changed(): ChangedPart {
++        return buildChanged(this.printerState)
++    }
++
++    get choice(): SwapChoice | null {
++        return this.changed.choices.find((item) => item.key === this.picked) ?? null
++    }
++
++    get wear(): WearPart {
++        return buildWear(this.printerState)
++    }
++
++    get setup(): SetupPart {
++        return buildSetup(this.printerState)
++    }
++
++    get hardware(): { label: string; value: string }[] {
++        return buildHardware(this.printerState)
++    }
++
++    get found(): { name: string; text: string }[] {
++        const words = (this.find ?? '').toLowerCase().split(/\s+/)
++
++        return buildCommands(this.printerState).filter(({ name, text }) =>
++            words.every((word) => `${name} ${text}`.toLowerCase().includes(word))
++        )
++    }
++
++    get commands(): { name: string; text: string }[] {
++        return this.showAll || this.find ? this.found : this.found.slice(0, FIRST_COMMANDS)
++    }
++
++    get more(): number {
++        return this.commands.length < this.found.length ? this.found.length : 0
++    }
++
++    get answer(): JksAnswer {
++        const events: ServerStateEvent[] = this.$store.state.server.events
++        const from = events.findIndex((event) => event.id === this.askedAfter) + 1
++
++        return readAnswer(events.slice(from).flatMap(({ type, message }) => (type === 'response' ? [message] : [])))
++    }
++
++    get fileUrl(): string {
++        return `${this.apiUrl}/server/files/logs/diagnostics/${encodeURIComponent(this.answer.file)}`
 +    }
 +
 +    get nextTitle(): string {
@@ -16954,28 +17945,61 @@ index 0000000..03f3108
 +        if (this.model.pending) return 'Pick result'
 +        return this.model.next ? 'Start' : 'Calibrate'
 +    }
++
++    @Watch('part')
++    partChanged(): void {
++        this.picked = ''
++        this.sure = false
++        this.asking = ''
++        this.copied = ''
++    }
++
++    open(key: string): void {
++        if (key !== this.part) this.$router.replace({ path: this.$route.path, query: { part: key } })
++    }
++
++    follow(go: string): void {
++        if (go.startsWith('/')) this.$router.push(go)
++        else this.send(go)
++    }
++
++    start(command: string): void {
++        this.picked = ''
++        this.send(command)
++    }
++
++    resetWear(): void {
++        this.sure = false
++        this.send('_JKS_NOZZLE_WEAR RESET=1')
++    }
++
++    /** The answer comes in the console. The page shows it here, so nobody has to go and look for it. */
++    ask(what: 'check' | 'report' | 'details', command: string): void {
++        const events: ServerStateEvent[] = this.$store.state.server.events
++        this.askedAfter = events[events.length - 1]?.id ?? ''
++        this.asking = what
++        this.copied = ''
++        this.$store.dispatch('printer/sendGcode', command)
++    }
++
++    copy(what: string, text: string): void {
++        copyToClipboard(text)
++        this.copied = what
++    }
++
++    copyDiagnostics(): void {
++        this.copy('diagnostics', this.answer.diagnostics)
++    }
 +}
 +</script>
 +
-+<style scoped>
-+.jks-next {
-+    gap: 12px;
-+}
-+.jks-macros {
-+    display: grid;
-+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-+    gap: 20px;
-+}
-+.jks-macro-buttons {
-+    gap: 8px;
-+}
-+</style>
++<style src="@/assets/styles/jksPages.css"></style>
 diff --git a/src/pages/JksSettings.vue b/src/pages/JksSettings.vue
 new file mode 100644
-index 0000000..d863831
+index 0000000..7dd2a7e
 --- /dev/null
 +++ b/src/pages/JksSettings.vue
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,133 @@
 +<template>
 +    <div class="jks-settings">
 +        <panel v-if="page.problem" :icon="mdiCog" title="Settings" card-class="jks-settings-panel">
@@ -17108,71 +18132,7 @@ index 0000000..d863831
 +}
 +</script>
 +
-+<style scoped>
-+.jks-settings {
-+    display: grid;
-+    grid-template-columns: 220px minmax(0, 1fr);
-+    gap: 16px;
-+    align-items: start;
-+}
-+.jks-settings > :only-child {
-+    grid-column: 1 / -1;
-+}
-+.jks-settings__parts {
-+    display: flex;
-+    flex-direction: column;
-+    gap: 8px;
-+}
-+.jks-settings__parts .v-btn {
-+    justify-content: flex-start;
-+}
-+.jks-settings__choices {
-+    display: flex;
-+    flex-wrap: wrap;
-+    gap: 8px;
-+}
-+.jks-settings__choices .v-btn {
-+    min-height: 36px;
-+}
-+.jks-settings__row {
-+    display: grid;
-+    grid-template-columns: 240px minmax(0, 1fr);
-+    gap: 6px 16px;
-+    align-items: center;
-+    padding: 10px 0;
-+    border-top: 1px solid rgba(128, 128, 128, 0.35);
-+}
-+.jks-settings__warning {
-+    margin: 8px 0;
-+    font-weight: 500;
-+}
-+.jks-settings__asked {
-+    outline: 2px dashed currentColor;
-+}
-+.jks-settings__undo {
-+    grid-column: 2;
-+    display: flex;
-+    flex-wrap: wrap;
-+    align-items: center;
-+    gap: 8px;
-+}
-+@media (max-width: 959px) {
-+    .jks-settings {
-+        grid-template-columns: minmax(0, 1fr);
-+    }
-+    .jks-settings__parts {
-+        flex-flow: row wrap;
-+    }
-+    .jks-settings__undo {
-+        grid-column: 1;
-+    }
-+}
-+@media (max-width: 699px) {
-+    .jks-settings__row {
-+        grid-template-columns: minmax(0, 1fr);
-+    }
-+}
-+</style>
++<style src="@/assets/styles/jksPages.css"></style>
 diff --git a/src/pages/Slice.vue b/src/pages/Slice.vue
 new file mode 100644
 index 0000000..ba01994
@@ -18874,7 +19834,7 @@ index 0000000..43c296c
 +})
 diff --git a/tests/jks/calibrate.spec.ts b/tests/jks/calibrate.spec.ts
 new file mode 100644
-index 0000000..ebd9042
+index 0000000..5ddf222
 --- /dev/null
 +++ b/tests/jks/calibrate.spec.ts
 @@ -0,0 +1,80 @@
@@ -18947,7 +19907,7 @@ index 0000000..ebd9042
 +    })
 +
 +    it('shows what is left after a swap', () => {
-+        const swap = buildSwap(printer({ jks_swap: { what: 'bed', todo: ['pid', 'eddy', 'soak'] } }))
++        const swap = buildSwap(printer({ jks_swap: { names: ['bed'], todo: ['pid', 'eddy', 'soak'] } }))
 +        expect(swap).toEqual({
 +            title: 'Bed',
 +            left: [
@@ -18955,7 +19915,7 @@ index 0000000..ebd9042
 +                { key: 'soak', label: 'Heat soak time', command: '_JKS_SWAP_STEP KEY=soak' },
 +            ],
 +        })
-+        expect(buildSwap(printer({ jks_swap: { what: 'bed', todo: ['pid'] } }))).toBeNull()
++        expect(buildSwap(printer({ jks_swap: { names: ['bed'], todo: ['pid'] } }))).toBeNull()
 +    })
 +})
 diff --git a/tests/jks/colors.spec.ts b/tests/jks/colors.spec.ts
@@ -19188,6 +20148,162 @@ index 0000000..2b55547
 +        expect(command).toBe(
 +            'MMU_GATE_MAP GATE=2 SPOOLID=5 NAME="RedM112" MATERIAL="PLA" COLOR="aa0011" TEMP=-1 QUIET=1'
 +        )
++    })
++})
+diff --git a/tests/jks/jksPage.spec.ts b/tests/jks/jksPage.spec.ts
+new file mode 100644
+index 0000000..92ea1cb
+--- /dev/null
++++ b/tests/jks/jksPage.spec.ts
+@@ -0,0 +1,150 @@
++import { describe, expect, it } from 'vitest'
++import demo from '../../tools/demo_settings.json'
++import lists from '../../tools/demo_jks.json'
++import {
++    buildChanged,
++    buildCommands,
++    buildHardware,
++    buildNotices,
++    buildSetup,
++    buildWear,
++    JKS_PARTS,
++    jksPart,
++    pageFor,
++    readAnswer,
++} from '@/jks/jksPage'
++
++type Dict = Record<string, unknown>
++const macros = demo as unknown as Record<string, Dict>
++const make = ({ cfg = {}, hw = {}, saved = {}, settings = {}, more = {} }: Record<string, Dict> = {}): Dict => ({
++    ...Object.fromEntries(Object.entries(macros).map(([name, values]) => [`gcode_macro ${name}`, values])),
++    'gcode_macro _JKS_SWAPS': lists.swaps,
++    'gcode_macro _JKS_SETTINGS': { ...macros._JKS_SETTINGS, ...cfg },
++    'gcode_macro _JKS_HW': { ...macros._JKS_HW, ...hw },
++    configfile: { settings: { heater_bed: { control: 'pid' }, ...settings } },
++    save_variables: {
++        variables: { jks_nozzle: 0.4, jks_nozzle_type: 'hardened_steel', jks_nozzle_style: 'standard', ...saved },
++    },
++    bed_mesh: { profiles: {} },
++    toolhead: { homed_axes: '', position: [0, 0, 0, 0] },
++    ...more,
++})
++const old = make({ cfg: { version: '0.7.9-macro' } })
++const choice = (printer: Dict, key: string) => buildChanged(printer).choices.find((item) => item.key === key)!
++
++describe('JKS page', () => {
++    it('opens instead of the popups, with a JKS that is new enough', () => {
++        expect(pageFor('JKS', make())).toBe('/jks?part=next')
++        expect(pageFor('_JKS_SWAP', make())).toBe('/jks?part=changed')
++        expect(pageFor('_JKS_SETTINGS_MENU', make())).toBe('/settings?part=start')
++        expect(pageFor('JKS_LOAD', make())).toBe('')
++        expect(pageFor('_JKS_SWAP WHAT=bed', make())).toBe('')
++        expect(pageFor('JKS', old)).toBe('')
++        expect(pageFor('_JKS_SETTINGS_MENU', old)).toBe('/settings?part=start')
++        expect(jksPart('JKS', make({ hw: { has_save_vars: false } }))).toBe('')
++        expect(JKS_PARTS.map((part) => part.key)).toContain(jksPart('JKS_SETUP', make()))
++    })
++
++    it('only asks for tests this printer can do', () => {
++        const plain = choice(make({ hw: { probe: 'bltouch' } }), 'bed')
++        expect(plain.must).not.toContain('Calibrate the probe itself')
++        expect(plain.must).toContain('Heat soak time')
++        expect(choice(make({ hw: { probe: 'bdsensor' } }), 'bed').must).toContain('Calibrate the probe itself')
++        expect(choice(make({ hw: { probe: 'none' } }), 'bed').must).not.toContain('Heat soak time')
++        expect(choice(make({ more: { bed_mesh: { profiles: { default: {} } } } }), 'bed').must).toContain(
++            'Saved bed mesh'
++        )
++        for (const { start, startAll } of buildChanged(make()).choices)
++            for (const line of `${start}\n${startAll}`.split('\n')) expect(line).toContain('QUIET=1')
++    })
++
++    it('lists what is left, with something to open', () => {
++        const saved = { jks_swap: { names: ['bed'], todo: ['pid', 'mesh', 'shaper'], undo: {} }, jks_cal_done: ['pid'] }
++        const part = buildChanged(make({ saved }))
++        expect(part.names).toEqual(['Bed'])
++        expect(part.canUndo).toBe(true)
++        expect(part.left.map((step) => [step.key, step.open])).toEqual([
++            ['mesh', '_JKS_PLATE'],
++            ['shaper', '_JKS_CAL_RINGING'],
++        ])
++        const fast = make({ saved, hw: { has_accel: true }, settings: { resonance_tester: {} } })
++        expect(buildChanged(fast).left[1].open).toBe('_JKS_CAL_DO ACTION=shaper')
++    })
++
++    it('counts nozzle wear like JKS does', () => {
++        const wear = (mm: number, abr: number, more: Dict = {}) =>
++            buildWear(
++                make({ saved: { jks_wear: { '0.4 hardened_steel standard': { mm, abr, secs: 7200 } }, ...more } })
++            )
++        // a hard nozzle lasts 5 times 5 km, and CF counts 4 times
++        expect(wear(5e6, 0).used).toBe(20)
++        expect(wear(5e6, 5e6).used).toBe(80)
++        expect(wear(9e7, 0).used).toBe(100)
++        expect(wear(5e6, 5e6).now.text).toBe('5,000 m of filament in 2.0 hours, 5,000 m of it CF or GF')
++        expect(wear(1, 0, { jks_nozzle: 0.6 }).now.text).toContain('0 m of filament')
++        expect(wear(1, 0, { jks_nozzle: 0.6 }).others).toHaveLength(1)
++        // Klipper writes 1.0, which is 1 in JSON
++        const whole = { jks_nozzle: 1, jks_wear: { '1.0 hardened_steel standard': { mm: 5e6, abr: 0, secs: 0 } } }
++        expect(buildWear(make({ saved: whole })).used).toBe(20)
++        expect(buildWear(make({ cfg: { wear_warn_km: 0 } })).used).toBeNull()
++    })
++
++    it('shows what is going on, like the top of the JKS menu', () => {
++        const cfg = { purge_amount: 30, purge_change_amount: 90 }
++        const go = (more: Record<string, Dict>) => buildNotices(make(more)).map((notice) => notice.go)
++        expect(go({ cfg: { purge_amount: 30, purge_change_amount: 30 } })).toEqual([])
++        expect(go({ cfg })).toEqual(['_JKS_FILAMENT_CHANGED VALUE=1'])
++        expect(go({ cfg, saved: { jks_purge_more: true } })).toEqual(['_JKS_FILAMENT_CHANGED VALUE=0'])
++        const busy = {
++            cfg,
++            saved: { jks_cal_list: { todo: ['pa'] }, jks_swap: { names: ['bed'], todo: ['pid'] } },
++            more: {
++                'gcode_macro JKS_DRY': { running: true, material: 'PLA', left: 125 },
++                'gcode_macro _JKS_COOLDOWN': { target: 60 },
++            },
++        }
++        expect(buildNotices(make(busy))[0].text).toBe('Drying PLA, 2 h 5 min left')
++        expect(go(busy)).toHaveLength(5)
++        const printing = { ...busy, more: { ...busy.more, print_stats: { state: 'printing' } } }
++        expect(go(printing)).toEqual(['JKS_DRY', '_JKS_COOLDOWN STOP=1'])
++    })
++
++    it('gives the right G-code for the slicer', () => {
++        const [start, , end] = buildSetup(make()).gcode
++        expect(start.text).toContain('_JKS_PRINT_START')
++        expect(end.text).toBe('_JKS_PRINT_END')
++        const mmu = buildSetup(make({ hw: { mmu_type: 'happy_hare', delivery: 'mmu' } }))
++        expect(mmu.gcode[0].text).toContain('MMU_START_SETUP')
++        expect(mmu.gcode[2].text).toBe('MMU_END\n_JKS_PRINT_END')
++        expect(mmu.rows.map((row) => row.label)).not.toContain('Loaded material')
++        expect(buildSetup(make({ hw: { has_exclude: false } })).missing[0]).toContain('[exclude_object]')
++    })
++
++    it('lists the commands, without the internal ones', () => {
++        const settings = {
++            'gcode_macro JKS_LOAD': { description: 'Load filament' },
++            'gcode_macro _jks_swap_go': { description: 'Internal - x' },
++            'gcode_macro JKS_ODD': {},
++            'gcode_macro MINE': { description: 'Mine' },
++        }
++        expect(buildCommands(make({ settings }))).toEqual([{ name: 'JKS_LOAD', text: 'Load filament' }])
++        expect(buildHardware(make()).find((row) => row.label === 'JKS Engine')?.value).toContain('running')
++    })
++
++    it('reads the answers of the printer, and only links to the JKS page on GitHub', () => {
++        const link = 'https://github.com/itsJaCaL/JaCaL-Klipper-Suite/issues/new?template=bug_report.yml&title=a'
++        const answer = readAnswer([
++            '// ==== JKS diagnostics - copy from here ====\n// JKS 1',
++            `// ==== JKS bug report ====\n// 1. Open\n// ${link}\n// 2. Attach`,
++            '// JKS Engine: saved demo-1.txt. In Mainsail',
++        ])
++        expect(answer.report).toBe(link)
++        expect(answer.file).toBe('demo-1.txt')
++        expect(answer.diagnostics).toBe('==== JKS diagnostics - copy from here ====\nJKS 1')
++        expect(answer.check).toBe('')
++        const check = ['// JKS: other', '// JKS Engine: a.gcode - No start line.', '// JKS Engine: saved a.txt.']
++        expect(readAnswer(check).check).toBe('JKS Engine: a.gcode - No start line.')
++        expect(readAnswer(['// https://example.com/issues/new?x', '// saved ../../a.txt.']).report).toBe('')
++        expect(readAnswer(['// saved ../../a.txt.']).file).toBe('')
 +    })
 +})
 diff --git a/tests/jks/life.spec.ts b/tests/jks/life.spec.ts
@@ -19677,10 +20793,10 @@ index 0000000..05420c0
 +})
 diff --git a/tests/jks/macros.spec.ts b/tests/jks/macros.spec.ts
 new file mode 100644
-index 0000000..453c08a
+index 0000000..e7e3816
 --- /dev/null
 +++ b/tests/jks/macros.spec.ts
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,63 @@
 +import { describe, expect, it } from 'vitest'
 +import { macroGroups } from '@/jks/macros'
 +
@@ -19688,10 +20804,15 @@ index 0000000..453c08a
 +    'JKS_SLICE JKS_PAUSE JKS_RESUME _JKS_CONFIRM_CANCEL _JKS_EXCLUDE_MENU _JKS_TUNE_MENU JKS_SPEED _JKS_LAYER_MENU',
 +    'JKS_LOAD JKS_UNLOAD _JKS_SET_MATERIAL JKS_DRY _JKS_SET_NOZZLE _JKS_NOZZLE_SWAP _JKS_NOZZLE_WEAR JKS_COLD_PULL',
 +    '_JKS_PLATE _JKS_PARK_MENU _JKS_SWAP JKS_SPEED_TEST JKS_FIND_SIZE _JKS_SETTINGS_MENU JKS_SETUP JKS_BUG_REPORT',
++    '_JKS_SPOOL_SET _JKS_SPOOLMAN_SYNC JKS_CHANGE_FILE JKS_ADD_BRIM _JKS_CLEAN_NOZZLE _JKS_EXERCISE_AXES',
 +]
 +    .join(' ')
 +    .split(' ')
 +const settings = Object.fromEntries(ALL.map((name) => [`gcode_macro ${name.toLowerCase()}`, {}]))
++const printer = {
++    'gcode_macro _JKS_HW': { engine_features: ['spoolman', 'change_file', 'add_brim'] },
++    'gcode_macro _JKS_SETTINGS': { brush_enabled: true },
++}
 +const on = (state: string, ready = true) =>
 +    macroGroups(settings, state, ready)
 +        .flatMap((group) => group.buttons)
@@ -19700,7 +20821,7 @@ index 0000000..453c08a
 +
 +describe('JKS macro buttons', () => {
 +    it('has a button for every command, once', () => {
-+        const all = macroGroups(settings, 'standby', true).flatMap((group) => group.buttons.map((b) => b.command))
++        const all = macroGroups(settings, 'standby', true, printer).flatMap((g) => g.buttons.map((b) => b.command))
 +        expect([...all].sort()).toEqual([...ALL].sort())
 +    })
 +
@@ -19733,6 +20854,10 @@ index 0000000..453c08a
 +        expect(groups.map((group) => group.title)).toEqual(['Filament'])
 +        expect(groups[0].buttons).toHaveLength(1)
 +        expect(macroGroups(undefined, 'standby', true)).toEqual([])
++        // no brush and no Engine: no buttons for them
++        const few = macroGroups(settings, 'standby', true).flatMap((g) => g.buttons.map((b) => b.command))
++        expect(few).not.toContain('_JKS_CLEAN_NOZZLE')
++        expect(few).not.toContain('JKS_ADD_BRIM')
 +    })
 +})
 diff --git a/tests/jks/model.spec.ts b/tests/jks/model.spec.ts
@@ -21143,10 +22268,10 @@ HcmV?d00001
 
 diff --git a/tools/demo_jks.json b/tools/demo_jks.json
 new file mode 100644
-index 0000000..82323c3
+index 0000000..d5b54ee
 --- /dev/null
 +++ b/tools/demo_jks.json
-@@ -0,0 +1,600 @@
+@@ -0,0 +1,641 @@
 +{
 +    "tests": {
 +        "tests": {
@@ -21310,6 +22435,19 @@ index 0000000..82323c3
 +                "the mcu serial or canbus_uuid, every pin, and the driver sections."
 +            ]
 +        },
++        "order": [
++            "nozzle",
++            "nozzle_type",
++            "hotend",
++            "extruder",
++            "probe",
++            "bed",
++            "surface",
++            "mmu",
++            "toolhead",
++            "belts",
++            "board"
++        ],
 +        "steps": {
 +            "slicer": [
 +                "Slicer nozzle size",
@@ -21353,7 +22491,35 @@ index 0000000..82323c3
 +            "retract": ["Retraction", "_JKS_CAL_RETRACT", ""],
 +            "overhang": ["Overhangs and fan", "_JKS_CAL_OVERHANG", ""],
 +            "min_layer": ["Minimum layer time", "_JKS_CAL_MIN_LAYER", ""]
-+        }
++        },
++        "step_order": [
++            "slicer",
++            "probe_xy",
++            "hardware",
++            "pid",
++            "extruder",
++            "eddy",
++            "level",
++            "sensorless",
++            "z_offset",
++            "twist",
++            "mesh",
++            "soak",
++            "shaper",
++            "speed",
++            "skew",
++            "mmu",
++            "load",
++            "plate_z",
++            "first_layer",
++            "temp",
++            "max_flow",
++            "pa",
++            "flow",
++            "retract",
++            "overhang",
++            "min_layer"
++        ]
 +    },
 +    "popups": {
 +        "JKS": [
@@ -22174,13 +23340,13 @@ index 0000000..ef3c25f
 +}
 diff --git a/tools/demo_settings.json b/tools/demo_settings.json
 new file mode 100644
-index 0000000..7ebfcbc
+index 0000000..21f274e
 --- /dev/null
 +++ b/tools/demo_settings.json
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,429 @@
 +{
 +    "_JKS_SETTINGS": {
-+        "version": "0.7.9-macro",
++        "version": "0.7.10-macro",
 +        "ui_mode": "auto",
 +        "support_url": "",
 +        "park_pos": "back",
@@ -22323,9 +23489,9 @@ index 0000000..7ebfcbc
 +        "has_exclude": true,
 +        "has_fw_retract": false,
 +        "has_accel": false,
-+        "has_engine": false,
-+        "engine_version": "",
-+        "engine_features": ["slice_stl"],
++        "has_engine": true,
++        "engine_version": "0.6.14",
++        "engine_features": ["slice_stl", "slicer", "diagnostics"],
 +        "engine_waiting": false,
 +        "spool": {},
 +        "aliases": false,
@@ -22574,14 +23740,45 @@ index 0000000..7ebfcbc
 +                "abrasive": false
 +            }
 +        }
++    },
++    "_JKS_SETUP": {
++        "active": false,
++        "slicer_warned": false,
++        "check_quiet": false,
++        "steps": ["welcome", "material", "nozzle", "plate", "park", "start", "slicer", "done"],
++        "orca_start": [
++            "_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP=[nozzle_temperature_initial_layer] CHAMBER_TEMP=[chamber_temperature] FILAMENT_TYPE=[filament_type] NOZZLE_DIAMETER=[nozzle_diameter] NOZZLE_TYPE=[nozzle_type] LAYER_HEIGHT=[layer_height] LINE_WIDTH=[line_width] INITIAL_TOOL=[initial_tool] MESH_MIN={first_layer_print_min[0]},{first_layer_print_min[1]} MESH_MAX={first_layer_print_max[0]},{first_layer_print_max[1]} WAIT=1",
++            "_JKS_START_WAIT",
++            "_JKS_START_WAIT",
++            "SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]"
++        ],
++        "orca_mmu_start": [
++            "MMU_START_SETUP INITIAL_TOOL={initial_tool} TOTAL_TOOLCHANGES=!total_toolchanges! REFERENCED_TOOLS=!referenced_tools! TOOL_COLORS=!colors! TOOL_TEMPS=!temperatures! TOOL_MATERIALS=!materials! FILAMENT_NAMES=!filament_names!",
++            "MMU_START_CHECK",
++            "_JKS_PRINT_START BED_TEMP=[bed_temperature_initial_layer_single] EXTRUDER_TEMP={nozzle_temperature_initial_layer[initial_tool]} CHAMBER_TEMP=[chamber_temperature] FILAMENT_TYPE={filament_type[initial_tool]} NOZZLE_DIAMETER=[nozzle_diameter] NOZZLE_TYPE=[nozzle_type] LAYER_HEIGHT=[layer_height] LINE_WIDTH=[line_width] INITIAL_TOOL=[initial_tool] MESH_MIN={first_layer_print_min[0]},{first_layer_print_min[1]} MESH_MAX={first_layer_print_max[0]},{first_layer_print_max[1]} WAIT=1",
++            "_JKS_START_WAIT",
++            "_JKS_START_WAIT",
++            "SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]"
++        ],
++        "orca_layer": ["SET_PRINT_STATS_INFO CURRENT_LAYER={layer_num + 1}", "_JKS_LAYER_HOOK LAYER={layer_num + 1}"]
++    },
++    "_JKS_WEAR": {
++        "on": false,
++        "key": "",
++        "abrasive": false,
++        "mm": 0.0,
++        "secs": 0.0
++    },
++    "_JKS_COOLDOWN": {
++        "target": 0
 +    }
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..a33b8ab
+index 0000000..562f581
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,692 @@
+@@ -0,0 +1,736 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -22711,6 +23908,10 @@ index 0000000..a33b8ab
 +            jks_shaper_auto: { x: 'mzv 52.4', y: 'ei 40.2', accel: 7100 },
 +            jks_plate: 'textured_pei',
 +            jks_nozzle_style: 'standard',
++            jks_wear: {
++                '0.4 hardened_steel standard': { mm: 8400000, abr: 310000, secs: 763200, warned: false },
++                '0.6 brass standard': { mm: 1150000, abr: 0, secs: 75600, warned: false },
++            },
 +        },
 +    },
 +    'gcode_macro _JKS_CAL': {
@@ -22944,6 +24145,46 @@ index 0000000..a33b8ab
 +    objects.save_variables = { variables: { ...objects.save_variables.variables, ...values } }
 +    tell({ save_variables: objects.save_variables })
 +}
++/** Just enough of JKS's own page: what you changed, nozzle wear, setup, and answers in the console */
++const jksPage = (script) => {
++    const at = (name) => new RegExp(` ${name}=(\\S+)`).exec(script)?.[1]
++    const name = script.split('\n').pop().split(' ')[0]
++    const vars = objects.save_variables.variables
++    const swap = vars.jks_swap ?? {}
++    const { swaps, steps, step_order } = demo.swaps
++    const without = (key) => ({ jks_swap: { ...swap, todo: swap.todo.filter((step) => step !== key) } })
++    if (name === '_JKS_SWAP_GO') {
++        const [, must, check] = swaps[at('WHAT')]
++        const wanted = [...must, ...(at('ALL') ? check : []), ...(swap.todo ?? [])]
++        const order = step_order ?? Object.keys(steps)
++        const todo = order.filter((key) => wanted.includes(key))
++        save({
++            jks_cal_done: vars.jks_cal_done.filter((key) => !todo.includes(key)),
++            jks_swap: {
++                names: [...new Set([...(swap.names ?? []), at('WHAT')])],
++                todo,
++                undo: swap.undo ?? { done: vars.jks_cal_done },
++            },
++        })
++    } else if (name === '_JKS_SWAP_STEP' && at('DONE'))
++        save({ ...without(at('KEY')), jks_cal_done: [...vars.jks_cal_done, at('KEY')] })
++    else if (name === '_JKS_SWAP_LIST' && at('SKIP')) save(without(at('SKIP')))
++    else if (name === '_JKS_SWAP_UNDO') save({ jks_cal_done: swap.undo.done, jks_swap: {} })
++    else if (name === '_JKS_NOZZLE_WEAR' && at('RESET'))
++        save({ jks_wear: { ...vars.jks_wear, '0.4 hardened_steel standard': { mm: 0, abr: 0, secs: 0 } } })
++    else if (name === '_JKS_SLICER_OK') save({ jks_slicer_ok: true })
++    else if (name === '_JKS_SETUP_DONE') save({ jks_setup_done: true })
++    else if (name === '_JKS_SLICER_CHECK') popup(['JKS Engine: cube.gcode (OrcaSlicer) is set up for JKS.'])
++    else if (name === '_JKS_EXPORT_DIAGNOSTICS' || name === 'JKS_BUG_REPORT') {
++        popup(['==== JKS diagnostics - copy from here ====\n// JKS demo'])
++        if (name === 'JKS_BUG_REPORT')
++            popup([
++                '==== JKS bug report ====\n// https://github.com/itsJaCaL/JaCaL-Klipper-Suite/issues/new?template=bug_report.yml',
++            ])
++        popup(['JKS Engine: saved demo-20270101-120000.txt. In Mainsail open Machine.'])
++    } else return false
++    return true
++}
 +/** Just enough of JKS's settings to click through the Settings page */
 +const settingsPage = (script) => {
 +    const at = (name) => new RegExp(` ${name}=(\\S+)`).exec(script)?.[1]
@@ -22986,7 +24227,7 @@ index 0000000..a33b8ab
 +    else if (name === '_JKS_SET_NOZZLE' && at('DIAMETER')) save({ jks_nozzle: Number(at('DIAMETER')) })
 +    else if (name === '_JKS_SET_NOZZLE' && at('TYPE')) save({ jks_nozzle_type: at('TYPE') })
 +    else if (name === '_JKS_SET_NOZZLE' && at('STYLE')) save({ jks_nozzle_style: at('STYLE') })
-+    else return false
++    else return jksPage(script)
 +    return true
 +}
 +/** Just enough of the test list to click through it. A test "runs" for 4 seconds. */

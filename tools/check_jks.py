@@ -1870,7 +1870,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.9-macro', 'version in the link')
+    sim.require('jks_version=0.7.10-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -4970,6 +4970,36 @@ def scenario_swaps(macros, delayed):
     sim.step('_JKS_SWAP_GO WHAT=bed')
     if {'eddy', 'soak'} & set(sv['jks_swap']['todo']):
         err('[swaps] no probe: %s' % sv['jks_swap']['todo'])
+
+
+    # JKS Deck has its own page for this: the same work, no popup
+    p, sim, sv = fresh()
+    popup = lambda what: sim.saw('prompt_begin') and err('[swaps] %s opened a popup with QUIET=1' % what)
+    sim.out.clear()
+    sim.step('_JKS_SWAP QUIET=1')
+    sim.step('_JKS_SWAP_GO WHAT=bed QUIET=1')
+    popup('the list')
+    if sv['jks_swap']['todo'] != ['pid', 'level', 'z_offset', 'mesh', 'soak', 'first_layer']:
+        err('[swaps] quiet bed list: %s' % sv['jks_swap']['todo'])
+    sim.step('_JKS_SWAP_STEP KEY=pid DONE=1 QUIET=1')
+    sim.step('_JKS_SWAP_LIST SKIP=level QUIET=1')
+    popup('done or skip')
+    if 'pid' not in sv['jks_cal_done'] or 'level' in sv['jks_swap']['todo']:
+        err('[swaps] quiet done or skip did nothing: %s' % sv)
+    sim.step('_JKS_SWAP_UNDO QUIET=1')
+    popup('undo')
+    if sv['jks_swap'] or sv['jks_cal_pla_soak'] != 12.0:
+        err('[swaps] quiet undo: %s' % sv)
+    p['gcode_macro _JKS_HW'].update({'has_engine': True, 'engine_features': ['slicer']})
+    bad = '_JKS_ENGINE_SLICER FILE="a.gcode" SLICER="Orca" WHEN=ask START=0 POPUP=1 BAD="No start line." TIPS=""'
+    sim.out.clear()
+    sim.step('_JKS_SLICER_CHECK QUIET=1')
+    sim.step(bad)
+    popup('the slicer check')
+    sim.require('No start line.', 'quiet slicer check answers in the console')
+    sim.step(bad)
+    if not sim.saw('prompt_begin'):
+        err('[swaps] the next slicer check should have its popup again')
 
 
 def scenario_flow_guard(macros, delayed):

@@ -2,6 +2,20 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.10 (Macro) and JKS Deck
+
+Only tested on a PC with made-up printers.
+
+- **JKS Deck has a JKS page** instead of the JKS menu popup, with five parts: Next step, I changed something, Nozzle wear, Setup and Help. The buttons that opened those popups open the page now.
+- **I changed something:** pick the part, see what to test again, then tick it off, skip it or undo it on the same page.
+- **Setup:** the slicer G-code has a Copy button for each box, and the slicer check shows its answer there.
+- **Help:** a bug report, the printer details for a support question, what JKS found, and a search through all commands. No console needed.
+- Popups stay for what needs you right then, like a wrong filament, or a test that explains itself before it moves.
+- Fixed: the title above "what is left after your swap" on the Calibrate page was missing.
+- The page needs JKS Macro 0.7.10. With an older one the buttons open the popups as before.
+- For the page, `_JKS_SWAP`, `_JKS_SWAP_GO`, `_JKS_SWAP_LIST`, `_JKS_SWAP_STEP`, `_JKS_SWAP_UNDO` and `_JKS_SLICER_CHECK` can work without a popup (`QUIET=1`). In Mainsail and Fluidd nothing changes.
+- Update: get the new files and restart Klipper, then update JKS Deck.
+
 ## 0.7.9 (Macro) and JKS Deck
 
 Only tested on a PC with made-up printers.
