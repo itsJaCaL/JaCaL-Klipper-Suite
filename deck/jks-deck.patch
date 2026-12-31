@@ -6966,10 +6966,10 @@ index 0000000..b535e6e
 +}
 diff --git a/src/assets/styles/looks/pages.css b/src/assets/styles/looks/pages.css
 new file mode 100644
-index 0000000..a01c644
+index 0000000..221071e
 --- /dev/null
 +++ b/src/assets/styles/looks/pages.css
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,298 @@
 +/* The bars at the top and bottom, and Mainsail's and JKS's own pages, panels and popups in the frame of the theme */
 +.jks-look .topbar.v-app-bar.v-toolbar {
 +    background: var(--t-top) !important;
@@ -7035,7 +7035,7 @@ index 0000000..a01c644
 +    border-bottom: var(--t-width) solid var(--t-line) !important;
 +    background: var(--t-caption) !important;
 +}
-+.jks-look.t-titles-band .panel > .panel-toolbar :is(.subheading, .v-icon, .v-btn) {
++.jks-look.t-titles-band .panel > .panel-toolbar :is(.subheading, .v-icon, .v-btn, .jks-test-panel__stage) {
 +    color: var(--t-on-caption) !important;
 +}
 +.jks-look.t-titles-caption .panel-toolbar .subheading {
@@ -7154,6 +7154,7 @@ index 0000000..a01c644
 +
 +/* Calibrate: with wires, a trace runs through the tests you tick */
 +.jks-look .jks-now-panel,
++.jks-look .jks-test-panel,
 +.jks-look .jks-pick-panel {
 +    border-color: var(--t-line) !important;
 +}
@@ -9381,6 +9382,43 @@ index f262f17..00f6c03 100644
          this.$emit('action')
          this.showDialog = false
      }
+diff --git a/src/components/dialogs/MacroPromptBody.vue b/src/components/dialogs/MacroPromptBody.vue
+new file mode 100644
+index 0000000..27089ce
+--- /dev/null
++++ b/src/components/dialogs/MacroPromptBody.vue
+@@ -0,0 +1,31 @@
++<template>
++    <div>
++        <jks-soak-clock :title="title" />
++        <template v-for="(event, index) in content">
++            <macro-prompt-text v-if="event.type === 'text'" :key="popupId + index" :event="event" />
++            <macro-prompt-button-group
++                v-if="event.type === 'button_group'"
++                :key="popupId + index"
++                :group-index="index"
++                :row="event.row === true"
++                :children="event.children ?? []" />
++        </template>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Prop, Vue } from 'vue-property-decorator'
++import MacroPromptButtonGroup from '@/components/dialogs/MacroPromptButtonGroup.vue'
++import MacroPromptText from '@/components/dialogs/MacroPromptText.vue'
++import JksSoakClock from '@/components/jks/JksSoakClock.vue'
++import { ServerStateEventPrompt } from '@/store/server/types'
++
++/** The middle of a popup: the same in the popup and on the Calibrate page */
++@Component({ components: { JksSoakClock, MacroPromptButtonGroup, MacroPromptText } })
++export default class MacroPromptBody extends Vue {
++    @Prop({ type: Array, required: true }) readonly content!: (ServerStateEventPrompt & { row?: boolean })[]
++    /** another popup starts with empty boxes */
++    @Prop({ type: String, required: true }) readonly popupId!: string
++    @Prop({ type: String, default: '' }) readonly title!: string
++}
++</script>
 diff --git a/src/components/dialogs/MacroPromptButton.vue b/src/components/dialogs/MacroPromptButton.vue
 index b47553d..a546d05 100644
 --- a/src/components/dialogs/MacroPromptButton.vue
@@ -9520,7 +9558,7 @@ index a2cbf68..32af51e 100644
 +}
 +</style>
 diff --git a/src/components/dialogs/MacroPromptFooterButton.vue b/src/components/dialogs/MacroPromptFooterButton.vue
-index 6a153ac..90b9780 100644
+index 6a153ac..a049887 100644
 --- a/src/components/dialogs/MacroPromptFooterButton.vue
 +++ b/src/components/dialogs/MacroPromptFooterButton.vue
 @@ -1,5 +1,5 @@
@@ -9530,6 +9568,26 @@ index 6a153ac..90b9780 100644
          {{ text }}
      </v-btn>
  </template>
+@@ -7,6 +7,7 @@
+ <script lang="ts">
+ import { Component, Mixins, Prop } from 'vue-property-decorator'
+ import BaseMixin from '@/components/mixins/base'
++import { pageFor } from '@/jks/jksPage'
+ import { ServerStateEventPrompt } from '@/store/server/types'
+ 
+ @Component({})
+@@ -30,7 +31,10 @@ export default class MacroPromptActionButton extends Mixins(BaseMixin) {
+     }
+ 
+     clickButton() {
+-        this.$store.dispatch('printer/sendGcode', this.command)
++        // JKS Deck: what has a page of its own opens there, and the popup goes away
++        const page = pageFor(this.command, this.$store.state.printer as unknown as Record<string, unknown>)
++        this.$store.dispatch('printer/sendGcode', page ? '_JKS_PROMPT_CLOSE' : this.command)
++        if (page) this.$router.push(page).catch(() => {})
+     }
+ }
+ </script>
 diff --git a/src/components/dialogs/MacroPromptText.vue b/src/components/dialogs/MacroPromptText.vue
 index 08d7b6a..5579d9b 100644
 --- a/src/components/dialogs/MacroPromptText.vue
@@ -9666,14 +9724,24 @@ index 8e6cfc3..d8a7a5b 100644
  
          this.$store.dispatch('files/fetchMetadata', this.file.full_filename)
 diff --git a/src/components/dialogs/TheMacroPrompt.vue b/src/components/dialogs/TheMacroPrompt.vue
-index 94a7f18..c5c8975 100644
+index 94a7f18..c3b69b1 100644
 --- a/src/components/dialogs/TheMacroPrompt.vue
 +++ b/src/components/dialogs/TheMacroPrompt.vue
-@@ -1,34 +1,36 @@
+@@ -1,34 +1,37 @@
  <template>
 -    <v-dialog :value="showDialog" width="400" persistent :fullscreen="isMobile">
++    <v-snackbar v-if="line" :value="true" :timeout="-1" app top role="status" class="jks-notice jks-test-notice">
++        Your test: {{ headline.replace(/^\d+\. /, '') }}
++        <template #action="{ attrs }">
++            <v-btn text color="primary" class="text-none" v-bind="attrs" @click="toPage">Open</v-btn>
++            <v-btn icon v-bind="attrs" aria-label="Close" @click="later">
++                <v-icon>{{ mdiCloseThick }}</v-icon>
++            </v-btn>
++        </template>
++    </v-snackbar>
 +    <v-dialog
-+        :value="showDialog"
++        v-else
++        :value="showDialog && !onPage && !elsewhere"
 +        :width="wide ? 720 : 480"
 +        persistent
 +        :fullscreen="isMobile"
@@ -9695,23 +9763,19 @@ index 94a7f18..c5c8975 100644
 -            <v-card-text>
 -                <template v-for="(event, index) in activePromptContent">
 -                    <macro-prompt-text v-if="event.type === 'text'" :key="'prompt_' + index" :event="event" />
-+            <v-card-text class="jks-prompt__body">
-+                <jks-soak-clock v-if="showDialog" :title="headline" />
-+                <template v-for="(event, index) in joinedContent">
-+                    <macro-prompt-text v-if="event.type === 'text'" :key="popupId + index" :event="event" />
-                     <macro-prompt-button-group
-                         v-if="event.type === 'button_group'"
+-                    <macro-prompt-button-group
+-                        v-if="event.type === 'button_group'"
 -                        :key="'prompt_' + index"
-+                        :key="popupId + index"
-                         :group-index="index"
-+                        :row="event.row === true"
-                         :children="event.children ?? []" />
+-                        :group-index="index"
+-                        :children="event.children ?? []" />
 -                    <macro-prompt-button-group
 -                        v-if="event.type === 'button'"
 -                        :key="'prompt_' + index"
 -                        :group-index="index"
 -                        :children="[event]" />
-                 </template>
+-                </template>
++            <v-card-text class="jks-prompt__body">
++                <macro-prompt-body v-if="showDialog" :content="joinedContent" :popup-id="popupId" :title="headline" />
              </v-card-text>
 -            <v-card-actions v-if="footerButtons.length">
 +            <v-card-actions class="jks-prompt__footer">
@@ -9720,85 +9784,210 @@ index 94a7f18..c5c8975 100644
                  <macro-prompt-footer-button
                      v-for="(button, index) in footerButtons"
                      :key="'prompt_footer_' + index"
-@@ -39,7 +41,7 @@
+@@ -39,171 +42,104 @@
  </template>
  
  <script lang="ts">
 -import { Component, Mixins } from 'vue-property-decorator'
 +import { Component, Mixins, Watch } from 'vue-property-decorator'
++import PromptMixin, { closedPrompt } from '@/components/mixins/prompt'
  import BaseMixin from '@/components/mixins/base'
  import Panel from '@/components/ui/Panel.vue'
  
-@@ -49,9 +51,19 @@ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButto
- import MacroPromptText from '@/components/dialogs/MacroPromptText.vue'
- import MacroPromptButton from '@/components/dialogs/MacroPromptButton.vue'
- import MacroPromptButtonGroup from '@/components/dialogs/MacroPromptButtonGroup.vue'
-+import JksSoakClock from '@/components/jks/JksSoakClock.vue'
-+import { joinButtons } from '@/jks/prompt'
+ import { mdiCloseThick, mdiInformation } from '@mdi/js'
+-import { ServerStateEvent, ServerStateEventPrompt } from '@/store/server/types'
++import MacroPromptBody from '@/components/dialogs/MacroPromptBody.vue'
+ import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButton.vue'
+-import MacroPromptText from '@/components/dialogs/MacroPromptText.vue'
+-import MacroPromptButton from '@/components/dialogs/MacroPromptButton.vue'
+-import MacroPromptButtonGroup from '@/components/dialogs/MacroPromptButtonGroup.vue'
++import { belongsOnPage, isCalibration, runningTest } from '@/jks/calibrate'
 +import { Settle } from '@/jks/settle'
  
- @Component({
+-@Component({
 -    components: { MacroPromptButtonGroup, MacroPromptButton, MacroPromptText, MacroPromptFooterButton, Panel },
-+    components: {
-+        JksSoakClock,
-+        MacroPromptButtonGroup,
-+        MacroPromptButton,
-+        MacroPromptText,
-+        MacroPromptFooterButton,
-+        Panel,
-+    },
- })
- export default class TheMacroPrompt extends Mixins(BaseMixin) {
+-})
+-export default class TheMacroPrompt extends Mixins(BaseMixin) {
++@Component({ components: { MacroPromptBody, MacroPromptFooterButton, Panel } })
++export default class TheMacroPrompt extends Mixins(BaseMixin, PromptMixin) {
      mdiInformation = mdiInformation
-@@ -63,6 +75,20 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
-     // regex that extracts the type and message, omitting the wrapping double quotes of the message (if any)
-     private promptMessageExp = /^\/\/ action:prompt_(?<type>[^\s]+) *(?<msg>.*)$/
+     mdiCloseThick = mdiCloseThick
  
+-    private internalCloseCommand: number | null = null
+-    private checkpointEvent: ServerStateEvent | null = null
+-    private currentPrompt: ServerStateEventPrompt[] = []
+-    // regex that extracts the type and message, omitting the wrapping double quotes of the message (if any)
+-    private promptMessageExp = /^\/\/ action:prompt_(?<type>[^\s]+) *(?<msg>.*)$/
 +    private settle = new Settle()
-+
+ 
+-    get events() {
+-        return this.$store.state.server.events
 +    /** Another popup: presses that were meant for the one before it (or for the page) don't count as its answer */
 +    @Watch('headline')
 +    otherPopup() {
 +        this.settle.start()
-+    }
-+
+     }
+ 
+-    get macroPromptEvents() {
+-        const events: ServerStateEvent[] = this.events
+-        const promptEvents: ServerStateEventPrompt[] = []
+-        // process events from most recent (end of array) to oldest (beginning of array) event until we reach
+-        // the events we have already processed
+-        for (let i = events.length - 1; i >= 0; i--) {
+-            const event = events[i]
+-            // if we've reached the checkpoint event (i.e. the point where we know there are no earlier prompts to process)
+-            if (event === this.checkpointEvent) {
+-                // break the loop
+-                break
+-            }
+-
+-            // not a prompt action, skip it
+-            if (event.type !== 'action' || !event.message?.startsWith('// action:prompt_')) {
+-                continue
+-            }
+-
+-            const match = event.message.match(this.promptMessageExp)
+-            const type = match?.groups?.type ?? ''
+-
+-            // stop processing and clear events once we find an end action
+-            if (type === 'end') {
+-                this.currentPrompt = []
+-                break
+-            }
+-
+-            const message = (match?.groups?.msg || '').trim()
+-
+-            // prepend the event to prompt events found in this chunk
+-            promptEvents.unshift({
+-                date: event.date,
+-                type,
+-                message,
+-            })
+-
+-            // stop processing events once we find a begin action
+-            if (type === 'begin') {
+-                this.currentPrompt = []
+-                break
+-            }
+-        }
+-
+-        // save our checkpoint event...we'll never have to look at messages prior to the checkpoint again
+-        this.checkpointEvent = events[events.length - 1]
+-
+-        // if we found new prompt events in this chunk, let's append them
+-        if (promptEvents.length > 0) {
+-            this.currentPrompt = [...this.currentPrompt, ...promptEvents]
+-        }
+-
+-        return this.currentPrompt
+-    }
+-
+-    get lastPromptBeginPos() {
+-        if (this.lastPromptShowPos === -1) return -1
+-
+-        return this.macroPromptEvents.findLastIndex(
+-            (event: ServerStateEventPrompt) => event.type === 'begin',
+-            this.lastPromptShowPos
++    /** JKS Deck: the Calibrate page shows it itself */
++    get onPage(): boolean {
++        return (
++            this.$route.path === '/calibrate' &&
++            this.tests.length > 0 &&
++            belongsOnPage(this.promptCommands, this.printerIsPrinting && !runningTest(this.printerState))
+         )
+     }
+ 
+-    get lastPromptShowPos() {
+-        return this.macroPromptEvents.findLastIndex((event: ServerStateEventPrompt) => event.type === 'show')
++    /** JKS Deck: a test asks something while you are on another page. A line with a button, not a popup over your work. */
++    get line(): boolean {
++        return this.elsewhere && this.promptAt !== closedPrompt.seen
+     }
+ 
+-    get lastPromptClosePos() {
+-        return this.macroPromptEvents.findLastIndex((event: ServerStateEventPrompt) => event.type === 'end')
+-    }
+-
+-    get showDialog() {
+-        if (this.lastPromptBeginPos === -1) return false
+-
+-        const lastBeginEvent = this.macroPromptEvents[this.lastPromptBeginPos] ?? null
+-        if (
+-            this.internalCloseCommand !== null &&
+-            this.internalCloseCommand == (lastBeginEvent?.date?.getTime() ?? null)
++    get elsewhere(): boolean {
++        return (
++            this.showDialog &&
++            this.$route.path !== '/calibrate' &&
++            this.tests.length > 0 &&
++            // what you have seen on the page doesn't come after you when you leave it
++            (this.promptAt === closedPrompt.seen || isCalibration(this.promptCommands, this.headline))
+         )
+-            return false
+-
+-        return this.lastPromptBeginPos > this.lastPromptClosePos && this.activePromptContent.length > 0
+-    }
+-
+-    get activePrompt() {
+-        if (this.lastPromptShowPos === -1) return []
+-
+-        return this.macroPromptEvents.slice(this.lastPromptBeginPos, this.lastPromptShowPos)
+     }
+ 
+-    get activePromptContent(): ServerStateEventPrompt[] {
+-        const allowedTypes = ['button', 'text', 'button_group_start', 'button_group_end']
+-
+-        const output = this.activePrompt.filter((event: ServerStateEventPrompt) => allowedTypes.includes(event.type))
+-
+-        while (
+-            output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_start') !== -1 &&
+-            output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_end') !== -1
+-        ) {
+-            const start = output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_start')
+-            const end = output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_end')
+-
+-            const buttons = output.slice(start + 1, end)
+-
+-            output[start] = {
+-                date: buttons[0].date,
+-                type: 'button_group',
+-                message: '',
+-                children: buttons.filter((event: ServerStateEventPrompt) => event.type === 'button'),
+-            }
+-
+-            output.splice(start + 1, buttons.length + 1)
+-        }
+-
+-        return output
++    toPage() {
++        this.$router.push('/calibrate').catch(() => {})
+     }
+ 
+-    get headline() {
+-        if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
+-
+-        return this.macroPromptEvents[this.lastPromptBeginPos]?.message ?? ''
++    later() {
++        closedPrompt.seen = this.promptAt
+     }
+ 
+-    get footerButtons() {
+-        if (!this.showDialog || this.lastPromptBeginPos === -1) return []
+-
+-        return this.activePrompt.filter((event: ServerStateEventPrompt) => event.type === 'footer_button')
+-    }
+-
+-    closePrompt() {
+-        // close prompt immediately, because klipper could be busy
+-        this.internalCloseCommand = this.macroPromptEvents[this.lastPromptBeginPos]?.date?.getTime() ?? null
+-
+-        const gcode = `RESPOND type="command" msg="action:prompt_end"`
+-        this.$store.dispatch('printer/sendGcode', gcode)
 +    tooEarly(event: Event) {
 +        if (!this.settle.early(event)) return
 +        event.stopPropagation()
 +        event.preventDefault()
-+    }
-+
-     get events() {
-         return this.$store.state.server.events
      }
-@@ -184,12 +210,26 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
-         return output
-     }
- 
-+    /** Buttons that follow each other stand side by side */
-+    get joinedContent(): (ServerStateEventPrompt & { row?: boolean })[] {
-+        return joinButtons(this.activePromptContent)
-+    }
-+
-+    get wide(): boolean {
-+        return this.joinedContent.some((event) => (event.children?.length ?? 0) > 5)
-+    }
-+
-     get headline() {
-         if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
- 
-         return this.macroPromptEvents[this.lastPromptBeginPos]?.message ?? ''
-     }
- 
-+    /** Another popup starts with empty boxes */
-+    get popupId(): string {
-+        return `prompt_${this.macroPromptEvents[this.lastPromptBeginPos]?.date?.getTime() ?? 0}_`
-+    }
-+
-     get footerButtons() {
-         if (!this.showDialog || this.lastPromptBeginPos === -1) return []
- 
-@@ -206,4 +246,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
  }
  </script>
  
@@ -10595,6 +10784,235 @@ index 0000000..2172f59
 +    line-height: 1.2;
 +    font-weight: 600;
 +    font-variant-numeric: tabular-nums;
++}
++</style>
+diff --git a/src/components/jks/JksTestPanel.vue b/src/components/jks/JksTestPanel.vue
+new file mode 100644
+index 0000000..648b205
+--- /dev/null
++++ b/src/components/jks/JksTestPanel.vue
+@@ -0,0 +1,223 @@
++<template>
++    <panel :icon="icon" :title="title" card-class="jks-test-panel">
++        <template #buttons>
++            <span v-if="stage" class="text-body-2 mr-4 jks-test-panel__stage">{{ stage }}</span>
++        </template>
++        <v-card-text aria-live="polite">
++            <div v-if="list" class="d-flex flex-wrap align-center jks-test-panel__list mb-4">
++                <span class="flex-grow-1">{{ place }}</span>
++                <template v-if="!asksAboutList">
++                    <v-btn
++                        class="text-none"
++                        :disabled="blocked || !!run"
++                        @click="$emit('command', '_JKS_CAL_LIST_SKIP')">
++                        Skip this one
++                    </v-btn>
++                    <v-btn class="text-none" :disabled="!!run" @click="$emit('command', '_JKS_CAL_LIST_STOP')">
++                        Stop the list
++                    </v-btn>
++                </template>
++            </div>
++
++            <div v-if="run" class="jks-test-panel__run mb-4">
++                <p class="mb-2">{{ runText }}</p>
++                <v-progress-linear
++                    :value="run.percent || 0"
++                    :indeterminate="run.percent === null && !run.paused"
++                    :aria-label="runText"
++                    height="8"
++                    rounded />
++                <p class="mt-2 mb-0 text--secondary">{{ heat }}</p>
++                <div v-if="run.canStop" class="d-flex flex-wrap jks-test-panel__buttons mt-3">
++                    <v-btn large class="text-none" @click="$emit('command', run.paused ? 'JKS_RESUME' : 'JKS_PAUSE')">
++                        {{ run.paused ? 'Go on' : 'Pause' }}
++                    </v-btn>
++                    <v-btn large class="text-none" @click="$emit('command', 'JKS_CANCEL_PRINT')">Stop the test</v-btn>
++                </div>
++            </div>
++
++            <div v-if="prompt" @click.capture="tooEarly">
++                <macro-prompt-body :content="prompt.content" :popup-id="prompt.id" :title="prompt.title" />
++                <div class="d-flex flex-wrap jks-test-panel__buttons mt-4">
++                    <v-btn v-if="over && next && !list" large color="primary" class="text-none" @click="$emit('next')">
++                        Next: {{ next.label }}
++                    </v-btn>
++                    <v-btn v-if="!prompt.footer.length" large text @click="$emit('close')">Close</v-btn>
++                    <macro-prompt-footer-button
++                        v-for="(button, index) in prompt.footer"
++                        :key="prompt.id + 'footer' + index"
++                        :event="button" />
++                </div>
++            </div>
++
++            <template v-else-if="!run">
++                <p v-if="printerIsPrinting" class="mb-0">A print is on. You can calibrate when it has finished.</p>
++                <template v-else-if="waiting">
++                    <p>{{ waiting.text }}</p>
++                    <v-btn
++                        v-if="waiting.command"
++                        large
++                        color="primary"
++                        class="text-none"
++                        :disabled="blocked"
++                        @click="$emit('command', waiting.command)">
++                        {{ waiting.button }}
++                    </v-btn>
++                </template>
++                <template v-else-if="test">
++                    <p v-if="asked">Asking the printer...</p>
++                    <p v-else>{{ intro }}</p>
++                    <div class="d-flex flex-wrap jks-test-panel__buttons">
++                        <v-btn
++                            v-if="test.done && next"
++                            large
++                            color="primary"
++                            class="text-none"
++                            :disabled="blocked"
++                            @click="$emit('next')">
++                            Next: {{ next.label }}
++                        </v-btn>
++                        <v-btn
++                            large
++                            class="text-none"
++                            :color="test.done ? '' : 'primary'"
++                            :disabled="blocked"
++                            :loading="asked"
++                            @click="$emit('start')">
++                            {{ test.done ? 'Do it again' : 'Start' }}
++                        </v-btn>
++                    </div>
++                </template>
++                <p v-else class="mb-0">
++                    Everything is done. Run the filament tests again when you change brand, or pick a test.
++                </p>
++            </template>
++        </v-card-text>
++    </panel>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Prop, Watch } from 'vue-property-decorator'
++import { mdiCheckCircle, mdiHandBackRight, mdiProgressClock, mdiTuneVertical } from '@mdi/js'
++import JksMixin from '@/components/mixins/jks'
++import Panel from '@/components/ui/Panel.vue'
++import MacroPromptBody from '@/components/dialogs/MacroPromptBody.vue'
++import MacroPromptFooterButton from '@/components/dialogs/MacroPromptFooterButton.vue'
++import { ServerStateEventPrompt } from '@/store/server/types'
++import { isLastWord, JksTest, openCommand, runningTest, startsAtOnce, TestRun } from '@/jks/calibrate'
++import { Settle } from '@/jks/settle'
++
++export interface PagePrompt {
++    id: string
++    title: string
++    content: (ServerStateEventPrompt & { row?: boolean })[]
++    footer: ServerStateEventPrompt[]
++    commands: string[]
++}
++
++/** One test on the Calibrate page: what JKS asks, how far it is, and the result */
++@Component({ components: { MacroPromptBody, MacroPromptFooterButton, Panel } })
++export default class JksTestPanel extends Mixins(JksMixin) {
++    @Prop({ type: Object, default: null }) readonly prompt!: PagePrompt | null
++    @Prop({ type: Object, default: null }) readonly test!: JksTest | null
++    @Prop({ type: Object, default: null }) readonly next!: JksTest | null
++    /** the test was sent, and its answer isn't here yet */
++    @Prop({ type: Boolean, default: false }) readonly asked!: boolean
++    /** the first thing the test shows, nothing has moved yet */
++    @Prop({ type: Boolean, default: false }) readonly fresh!: boolean
++
++    private settle = new Settle()
++
++    /** Other buttons stand here now: a press that was meant for the ones before is no answer */
++    @Watch('prompt.id')
++    otherPrompt() {
++        this.settle.start()
++    }
++
++    tooEarly(event: Event) {
++        if (!this.settle.early(event)) return
++        event.stopPropagation()
++        event.preventDefault()
++    }
++
++    get run(): TestRun | null {
++        return this.klipperReadyForGui ? runningTest(this.printerState) : null
++    }
++
++    get title(): string {
++        // JKS numbers its steps for the menu in the console
++        if (this.prompt) return this.prompt.title.replace(/^\d+\. /, '')
++        const name = this.run?.name || this.test?.label || 'Calibrate'
++
++        return name.charAt(0).toUpperCase() + name.slice(1)
++    }
++
++    get over(): boolean {
++        return !!this.prompt && !this.run && !this.model.pending && isLastWord(this.prompt.title, this.prompt.commands)
++    }
++
++    get stage(): string {
++        if (this.run) return this.run.paused ? 'Paused' : 'Running'
++        if (this.model.pending) return 'Your result'
++        if (this.prompt) return this.fresh ? 'Before you start' : ''
++
++        return this.test?.done ? 'Done' : this.test ? 'Not done yet' : ''
++    }
++
++    get icon(): string {
++        if (this.run) return mdiProgressClock
++        if (this.waiting?.who === 'you') return mdiHandBackRight
++
++        return !this.prompt && this.test?.done ? mdiCheckCircle : mdiTuneVertical
++    }
++
++    get place(): string {
++        const { total, todo } = this.list ?? { total: 0, todo: [] }
++
++        return `Your list: test ${total - todo.length + 1} of ${total}`
++    }
++
++    get asksAboutList(): boolean {
++        return this.prompt?.commands.includes('_JKS_CAL_LIST_STOP') ?? false
++    }
++
++    get runText(): string {
++        if (this.run?.paused) return 'The test waits until you go on.'
++        if (this.run?.percent !== null) return `Printing the test, ${this.run?.percent}%`
++
++        return 'The printer is working. Keep your hands clear.'
++    }
++
++    get heat(): string {
++        const state = this.printerState
++        const extruder = String((state.toolhead as { extruder?: string } | undefined)?.extruder ?? 'extruder')
++        const show = (name: string, label: string): string => {
++            const heater = state[name] as { temperature?: number; target?: number } | undefined
++            if (heater?.temperature === undefined) return ''
++            const target = heater.target ? ` of ${Math.round(heater.target)}` : ''
++
++            return `${label} ${Math.round(heater.temperature)}${target}°C`
++        }
++
++        return [show(extruder, 'Nozzle'), show('heater_bed', 'bed')].filter(Boolean).join(', ')
++    }
++
++    get intro(): string {
++        if (!this.test) return ''
++        const moves = startsAtOnce(openCommand(this.test, this.printerState))
++        if (this.test.done) return ['This one is done.', moves && `To do it again: ${moves}`].filter(Boolean).join(' ')
++
++        return moves || 'JKS says what it does and what you need first. Nothing moves yet.'
++    }
++}
++</script>
++
++<style scoped>
++.jks-test-panel__buttons,
++.jks-test-panel__list {
++    gap: 8px;
++}
++.jks-test-panel__stage {
++    white-space: nowrap;
 +}
 +</style>
 diff --git a/src/components/jks/JksWaiting.vue b/src/components/jks/JksWaiting.vue
@@ -12677,6 +13095,192 @@ index 9d69d03..3d4de50 100644
          else if (route.title === 'Webcam' && this.webcamCount === 0) return false
          else if (route.moonrakerComponent && !this.moonrakerComponents.includes(route.moonrakerComponent)) return false
          else if (route.registeredDirectory && !this.registeredDirectories.includes(route.registeredDirectory))
+diff --git a/src/components/mixins/prompt.ts b/src/components/mixins/prompt.ts
+new file mode 100644
+index 0000000..2ae8189
+--- /dev/null
++++ b/src/components/mixins/prompt.ts
+@@ -0,0 +1,180 @@
++import Vue from 'vue'
++import { Component, Mixins } from 'vue-property-decorator'
++import JksMixin from '@/components/mixins/jks'
++import { ServerStateEvent, ServerStateEventPrompt } from '@/store/server/types'
++import { joinButtons } from '@/jks/prompt'
++
++/** Shared by the popup and the Calibrate page: closed in one is closed in the other */
++export const closedPrompt = Vue.observable({ at: null as number | null, seen: null as number | null })
++
++/** Reads the popup that a macro has open, out of the lines of the console */
++@Component
++export default class PromptMixin extends Mixins(JksMixin) {
++    private checkpointEvent: ServerStateEvent | null = null
++    private currentPrompt: ServerStateEventPrompt[] = []
++    // regex that extracts the type and message, omitting the wrapping double quotes of the message (if any)
++    private promptMessageExp = /^\/\/ action:prompt_(?<type>[^\s]+) *(?<msg>.*)$/
++
++    get events() {
++        return this.$store.state.server.events
++    }
++
++    get macroPromptEvents() {
++        const events: ServerStateEvent[] = this.events
++        const promptEvents: ServerStateEventPrompt[] = []
++        // process events from most recent (end of array) to oldest (beginning of array) event until we reach
++        // the events we have already processed
++        for (let i = events.length - 1; i >= 0; i--) {
++            const event = events[i]
++            // if we've reached the checkpoint event (i.e. the point where we know there are no earlier prompts to process)
++            if (event === this.checkpointEvent) {
++                // break the loop
++                break
++            }
++
++            // not a prompt action, skip it
++            if (event.type !== 'action' || !event.message?.startsWith('// action:prompt_')) {
++                continue
++            }
++
++            const match = event.message.match(this.promptMessageExp)
++            const type = match?.groups?.type ?? ''
++
++            // stop processing and clear events once we find an end action
++            if (type === 'end') {
++                this.currentPrompt = []
++                break
++            }
++
++            const message = (match?.groups?.msg || '').trim()
++
++            // prepend the event to prompt events found in this chunk
++            promptEvents.unshift({
++                date: event.date,
++                type,
++                message,
++            })
++
++            // stop processing events once we find a begin action
++            if (type === 'begin') {
++                this.currentPrompt = []
++                break
++            }
++        }
++
++        // save our checkpoint event...we'll never have to look at messages prior to the checkpoint again
++        this.checkpointEvent = events[events.length - 1]
++
++        // if we found new prompt events in this chunk, let's append them
++        if (promptEvents.length > 0) {
++            this.currentPrompt = [...this.currentPrompt, ...promptEvents]
++        }
++
++        return this.currentPrompt
++    }
++
++    get lastPromptBeginPos() {
++        if (this.lastPromptShowPos === -1) return -1
++
++        return this.macroPromptEvents.findLastIndex(
++            (event: ServerStateEventPrompt) => event.type === 'begin',
++            this.lastPromptShowPos
++        )
++    }
++
++    get lastPromptShowPos() {
++        return this.macroPromptEvents.findLastIndex((event: ServerStateEventPrompt) => event.type === 'show')
++    }
++
++    get lastPromptClosePos() {
++        return this.macroPromptEvents.findLastIndex((event: ServerStateEventPrompt) => event.type === 'end')
++    }
++
++    get showDialog() {
++        if (this.lastPromptBeginPos === -1) return false
++
++        const lastBeginEvent = this.macroPromptEvents[this.lastPromptBeginPos] ?? null
++        if (closedPrompt.at !== null && closedPrompt.at == (lastBeginEvent?.date?.getTime() ?? null)) return false
++
++        return this.lastPromptBeginPos > this.lastPromptClosePos && this.activePromptContent.length > 0
++    }
++
++    get activePrompt() {
++        if (this.lastPromptShowPos === -1) return []
++
++        return this.macroPromptEvents.slice(this.lastPromptBeginPos, this.lastPromptShowPos)
++    }
++
++    get activePromptContent(): ServerStateEventPrompt[] {
++        const allowedTypes = ['button', 'text', 'button_group_start', 'button_group_end']
++
++        const output = this.activePrompt.filter((event: ServerStateEventPrompt) => allowedTypes.includes(event.type))
++
++        while (
++            output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_start') !== -1 &&
++            output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_end') !== -1
++        ) {
++            const start = output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_start')
++            const end = output.findIndex((event: ServerStateEventPrompt) => event.type === 'button_group_end')
++
++            const buttons = output.slice(start + 1, end)
++
++            output[start] = {
++                date: buttons[0].date,
++                type: 'button_group',
++                message: '',
++                children: buttons.filter((event: ServerStateEventPrompt) => event.type === 'button'),
++            }
++
++            output.splice(start + 1, buttons.length + 1)
++        }
++
++        return output
++    }
++
++    /** Buttons that follow each other stand side by side */
++    get joinedContent(): (ServerStateEventPrompt & { row?: boolean })[] {
++        return joinButtons(this.activePromptContent)
++    }
++
++    get wide(): boolean {
++        return this.joinedContent.some((event) => (event.children?.length ?? 0) > 5)
++    }
++
++    get headline() {
++        if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
++
++        return this.macroPromptEvents[this.lastPromptBeginPos]?.message ?? ''
++    }
++
++    /** Another popup starts with empty boxes */
++    get popupId(): string {
++        return `prompt_${this.macroPromptEvents[this.lastPromptBeginPos]?.date?.getTime() ?? 0}_`
++    }
++
++    get footerButtons() {
++        if (!this.showDialog || this.lastPromptBeginPos === -1) return []
++
++        return this.activePrompt.filter((event: ServerStateEventPrompt) => event.type === 'footer_button')
++    }
++
++    /** The moment it was opened: another popup has another one */
++    get promptAt(): number {
++        return this.macroPromptEvents[this.lastPromptBeginPos]?.date?.getTime() ?? 0
++    }
++
++    /** What its buttons send */
++    get promptCommands(): string[] {
++        const buttons = this.activePrompt.filter(({ type }) => ['button', 'footer_button'].includes(type))
++
++        return buttons.map(({ message }) => message.split('|')[1] ?? message.split('|')[0])
++    }
++
++    closePrompt() {
++        // close prompt immediately, because klipper could be busy
++        closedPrompt.at = this.macroPromptEvents[this.lastPromptBeginPos]?.date?.getTime() ?? null
++
++        const gcode = `RESPOND type="command" msg="action:prompt_end"`
++        this.$store.dispatch('printer/sendGcode', gcode)
++    }
++}
 diff --git a/src/components/mixins/settingsGeneralDatabase.ts b/src/components/mixins/settingsGeneralDatabase.ts
 index f2e6e57..25e2f7b 100644
 --- a/src/components/mixins/settingsGeneralDatabase.ts
@@ -13316,10 +13920,10 @@ index 0000000..8ab087a
 +}
 diff --git a/src/jks/calibrate.ts b/src/jks/calibrate.ts
 new file mode 100644
-index 0000000..c025ae1
+index 0000000..50410e6
 --- /dev/null
 +++ b/src/jks/calibrate.ts
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,304 @@
 +/**
 + * The Calibrate page: which tests there are, what is ticked, what JKS is doing and what it waits for.
 + * Everything comes from Klipper: _JKS_CAL_TESTS (JKS Macro 0.7.0 or newer), _JKS_SWAPS and [save_variables].
@@ -13466,6 +14070,163 @@ index 0000000..c025ae1
 +export function listCommand(tests: JksTest[], ticked: string[]): string | null {
 +    const keys = tests.filter((test) => ticked.includes(test.key)).map((test) => test.key)
 +    return keys.length ? `_JKS_CAL_LIST KEYS=${keys.join(',')}` : null
++}
++
++/** Klipper's own answer to "which command opens this test", like _JKS_CAL_LIST_NEXT and the menu of JKS_CALIBRATE do it */
++export function openCommand(test: JksTest, printer: Dict): string {
++    if (test.key === 'pid') return '_JKS_CAL_PID_MENU'
++    if (test.key === 'shaper' && !(macroOf(printer, '_JKS_HW').has_accel && 'resonance_tester' in settingsOf(printer)))
++        return '_JKS_CAL_RINGING'
++
++    return test.command
++}
++
++const settingsOf = (printer: Dict): Dict => asDict(asDict(printer.configfile).settings)
++
++/** These have no text first: the printer moves as soon as they are sent. So the page asks first. */
++const AT_ONCE: Record<string, string> = {
++    _JKS_SHAPER:
++        'The printer homes, then buzzes loudly for a minute or two per axis. Clear the bed and keep your hands clear.',
++    '_JKS_CAL_DO ACTION=twist':
++        'The printer homes and probes along the bed, then asks for the paper test in a few places. Clear the bed and have a piece of paper ready.',
++}
++export const startsAtOnce = (command: string): string => AT_ONCE[command] ?? ''
++
++/** The place on the Calibrate page that does the same as this command, or '' */
++export function calibratePage(command: string, printer: Dict): string {
++    const tests = buildTests(printer)
++    const want = command.trim()
++    if (!tests.length) return ''
++    if (/^(JKS_CALIBRATE|_JKS_CAL_SELECT|_JKS_CAL_MENU( GROUP=\w+)?)$/.test(want)) return '/calibrate'
++    const test = tests.find((item) => item.command === want || openCommand(item, printer) === want)
++
++    return test ? `/calibrate?test=${test.key}` : ''
++}
++
++const CLOSE = /^(_JKS_PROMPT_CLOSE|RESPOND)\b/
++const CALIBRATION =
++    /^(JKS_CALIBRATE|_JKS_(CAL|SHAPER|BELTS|SPEED_AUTO|SPEED_CURVE|SPEED_USE|SPEED_CFG|HW_WATCH|SAVE_CALIBRATION|PROBE_ACC|MESH_CHECK|FC_))/
++/** Steps of a test that other popups have too */
++const BESIDE =
++    /^(JKS_DRY|_JKS_DRY|JKS_FIND_SIZE|_JKS_SIZE|_JKS_CFG_CHANGE|_JKS_PLUGIN_INSTALL|_JKS_SET_MATERIAL|_JKS_SWAP|JKS_FIRST_CHECK|JKS_GATE_TEST|_JKS_GATE_SLOW|JKS_SWAP_TEST|MMU_STATUS|M84$)/
++
++/** These only tell how a test went */
++const RESULT =
++    /^(All \d+ tests done|Belt|Extruder result|Heat soak test|Heater tuned|Input shaper|Max flow saved|Motor sync|Probe (accuracy|drift)|Size:|Soak done|Speed test|Still drifting|Test list)/
++
++/** Do these buttons belong to a calibration? Loading, a print, or a popup of somebody else do not. */
++export function isCalibration(commands: string[], title = ''): boolean {
++    const asks = commands.filter((command) => !CLOSE.test(command))
++    if (!asks.length) return RESULT.test(title)
++
++    return (
++        // a way back to Calibrate alone makes no test of it: drying has one too
++        asks.some((command) => CALIBRATION.test(command) && command !== 'JKS_CALIBRATE') &&
++        asks.every((command) => CALIBRATION.test(command) || BESIDE.test(command))
++    )
++}
++
++/** On the Calibrate page itself: also a popup that only says something, as long as no print is on */
++export function belongsOnPage(commands: string[], printing: boolean): boolean {
++    const asks = commands.filter((command) => !CLOSE.test(command))
++    if (!asks.length) return !printing
++
++    return asks.every((command) => CALIBRATION.test(command) || BESIDE.test(command))
++}
++
++/** It says that something is over: time for the next test */
++export const isLastWord = (title: string, commands: string[]): boolean =>
++    !/running/i.test(title) && (/^Saved\b/.test(title) || commands.every((command) => CLOSE.test(command)))
++
++export interface TestRun {
++    /** what is running, '' when the printer is busy with something else of JKS */
++    name: string
++    key: string
++    /** 0 to 100, null while there is nothing to count */
++    percent: number | null
++    paused: boolean
++    /** JKS draws it itself, so JKS can pause and stop it */
++    canStop: boolean
++}
++
++/** Results and drawings that belong to a test with another name */
++const SAME: Record<string, string> = { ringing: 'shaper', pa_tower: 'pa' }
++export const testKey = (name: unknown): string => SAME[String(name ?? '')] ?? String(name ?? '')
++
++/** What the printer is doing for a test, or null */
++export function runningTest(printer: Dict): TestRun | null {
++    const cal = macroOf(printer, '_JKS_CAL')
++    const stats = asDict(printer.print_stats)
++    const state = String(stats.state ?? '')
++    const drawing = cal.running === true
++    const ownFile = String(stats.filename ?? '').startsWith('JKS_tests/')
++    const print = ['printing', 'paused'].includes(state)
++    if (print && !drawing && !ownFile) return null
++    if (!drawing && !print && asDict(printer.idle_timeout).state !== 'Printing') return null
++    // the paper test keeps Klipper busy while it waits for you
++    if (asDict(printer.manual_probe).is_active === true) return null
++
++    const key = drawing ? testKey(cal.test) : buildList(printer)?.now || ''
++    const steps = Number(cal.steps ?? 0)
++    const file = Number(asDict(printer.virtual_sdcard).progress ?? 0)
++    const percent = drawing && steps > 0 ? Number(cal.step ?? 0) / steps : print && file > 0 ? file : null
++
++    return {
++        name: drawing ? String(asDict(cal.names)[String(cal.test)] ?? cal.test ?? '') : '',
++        key,
++        percent: percent === null ? null : Math.min(100, Math.round(percent * 100)),
++        paused: asDict(printer.pause_resume).is_paused === true,
++        canStop: drawing || print,
++    }
++}
++
++export interface Hint {
++    text: string
++    button: string
++    command: string
++}
++
++/** What JKS_CALIBRATE says above its steps: the roll of a filament unit, and an acceleration above what the shaper allows */
++export function buildHints(printer: Dict): Hint[] {
++    const vars = asDict(asDict(printer.save_variables).variables)
++    const cal = macroOf(printer, '_JKS_CAL')
++    const list: Hint[] = []
++    if (macroOf(printer, '_JKS_HW').mmu_type === 'happy_hare' && printer.mmu) {
++        const mmu = asDict(printer.mmu)
++        const [tool, gate] = [Number(mmu.tool ?? -1), Number(mmu.gate ?? -1)]
++        const loaded = String(vars.jks_material || 'PLA').toUpperCase()
++        const there = (gate >= 0 ? (asList(mmu.gate_material)[gate] ?? '') : '').toUpperCase()
++        const name = there.replace(/\+/g, '').replace(/ /g, '-')
++        if (name && name !== loaded && name.split('-')[0] !== loaded)
++            list.push({
++                text: `Gate ${gate} is selected and has ${there}, but the filament tests would use ${loaded}.`,
++                button: `Use ${there}`,
++                command: `_JKS_SET_MATERIAL MATERIAL=${name}`,
++            })
++        const roll = asDict(cal.roll)
++        if ('tool' in roll)
++            list.push({
++                text: `Every test uses T${roll.tool}${roll.mat ? `, ${roll.mat}` : ''} (gate ${roll.gate}).`,
++                button: 'Stop that',
++                command: '_JKS_CAL_ROLL CLEAR=1',
++            })
++        else if (tool >= 0)
++            list.push({
++                text: `T${tool} is selected.`,
++                button: `Use T${tool} for every test, 24 hours`,
++                command: `_JKS_CAL_ROLL TOOL=${tool}`,
++            })
++    }
++    const allowed = Math.trunc(Number(asDict(vars.jks_shaper_auto).accel ?? 0))
++    const now = Math.trunc(Number(asDict(vars.jks_speed_use).a ?? asDict(settingsOf(printer).printer).max_accel ?? 0))
++    if (allowed > 0 && now > allowed * 1.15 && Math.trunc(Number(vars.jks_shaper_cap_no ?? 0)) !== allowed)
++        list.push({
++            text: `The acceleration, ${now} mm/s², is above what the input shaper allows (${allowed}).`,
++            button: 'Look at it',
++            command: '_JKS_SHAPER_CAP',
++        })
++
++    return list
 +}
 diff --git a/src/jks/circuit.ts b/src/jks/circuit.ts
 new file mode 100644
@@ -13958,7 +14719,7 @@ index 0000000..a890856
 +        : readable('#ffffff', on, 4.5)
 diff --git a/src/jks/jksPage.ts b/src/jks/jksPage.ts
 new file mode 100644
-index 0000000..04d8f07
+index 0000000..d9003b8
 --- /dev/null
 +++ b/src/jks/jksPage.ts
 @@ -0,0 +1,408 @@
@@ -13966,7 +14727,7 @@ index 0000000..04d8f07
 + * The JKS page: what JKS's menu, setup, "I changed something", nozzle wear and help popups hold, as parts of one page.
 + * The commands don't open a popup (QUIET=1), which needs JKS Macro 0.7.10. With an older one the popups stay.
 + */
-+import { buildList, macroOf } from './calibrate'
++import { buildList, calibratePage, macroOf } from './calibrate'
 +import { buildSettings, isFrom, settingsRoute } from './settingsPage'
 +
 +type Dict = Record<string, unknown>
@@ -14017,7 +14778,7 @@ index 0000000..04d8f07
 +export function pageFor(command: string, printer: Dict): string {
 +    const part = jksPart(command, printer)
 +
-+    return part ? `/jks?part=${part}` : settingsRoute(command, printer)
++    return part ? `/jks?part=${part}` : calibratePage(command, printer) || settingsRoute(command, printer)
 +}
 +
 +export interface Notice {
@@ -18033,13 +18794,13 @@ index 0a6b3da..8bb1ebc 100644
              "LockSlidersDelayDescription": "Sliders will lock after a given delay. If set to 0 or left blank, sliders will only lock on page change/reload.",
 diff --git a/src/pages/Calibrate.vue b/src/pages/Calibrate.vue
 new file mode 100644
-index 0000000..596ff8b
+index 0000000..3100585
 --- /dev/null
 +++ b/src/pages/Calibrate.vue
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,616 @@
 +<template>
 +    <div class="jks-calibrate">
-+        <v-row>
++        <v-row v-if="!tests.length">
 +            <v-col>
 +                <panel :icon="statusIcon" title="Now" card-class="jks-now-panel">
 +                    <v-card-text class="d-flex flex-wrap align-center jks-now" :class="{ 'jks-now--you': forYou }">
@@ -18082,20 +18843,81 @@ index 0000000..596ff8b
 +                            outlined
 +                            class="text-none"
 +                            :disabled="blocked || busy"
-+                            @click="send(step.command)">
++                            @click="swapStep(step)">
 +                            {{ step.label }}
 +                        </v-btn>
 +                    </v-card-text>
 +                </panel>
 +            </v-col>
 +        </v-row>
-+        <v-row class="mt-0">
-+            <v-col cols="12" lg="7">
-+                <panel
-+                    v-if="tests.length"
-+                    :icon="mdiFormatListChecks"
-+                    title="Pick your tests"
-+                    card-class="jks-pick-panel">
++        <v-row v-if="tests.length" class="mt-0">
++            <v-col cols="12" md="5" lg="4">
++                <panel v-if="!several" :icon="mdiFormatListChecks" title="Tests" card-class="jks-list-panel">
++                    <v-card-text>
++                        <div v-for="group in mainGroups" :key="group.title" class="mb-3">
++                            <div class="text--secondary mb-1">{{ group.title }}</div>
++                            <button
++                                v-for="test in group.tests"
++                                :key="test.key"
++                                type="button"
++                                class="jks-row"
++                                :class="{ 'jks-row--on': current && current.key === test.key }"
++                                :aria-pressed="String(!!current && current.key === test.key)"
++                                :disabled="locked"
++                                @click="open(test)">
++                                <span>{{ test.label }}</span>
++                                <v-icon v-if="test.done" small color="success" aria-label="Done">
++                                    {{ mdiCheckCircle }}
++                                </v-icon>
++                                <span v-else-if="next && next.key === test.key" class="text--secondary">next</span>
++                            </button>
++                            <button
++                                v-if="group.dry"
++                                type="button"
++                                class="jks-row"
++                                :disabled="locked"
++                                @click="other('JKS_DRY')">
++                                <span>Dry the filament</span>
++                                <v-icon v-if="dryDone" small color="success" aria-label="Done">
++                                    {{ mdiCheckCircle }}
++                                </v-icon>
++                            </button>
++                        </div>
++                        <button type="button" class="jks-row" :aria-expanded="String(more)" @click="more = !more">
++                            <span>More tests</span>
++                            <v-icon small>{{ more ? mdiChevronUp : mdiChevronDown }}</v-icon>
++                        </button>
++                        <template v-if="more">
++                            <button
++                                v-for="test in extras"
++                                :key="test.key"
++                                type="button"
++                                class="jks-row"
++                                :class="{ 'jks-row--on': current && current.key === test.key }"
++                                :aria-pressed="String(!!current && current.key === test.key)"
++                                :disabled="locked"
++                                @click="open(test)">
++                                <span>{{ test.label }}</span>
++                                <v-icon v-if="test.done" small color="success" aria-label="Done">
++                                    {{ mdiCheckCircle }}
++                                </v-icon>
++                            </button>
++                            <button
++                                v-for="item in menus"
++                                :key="item.command"
++                                type="button"
++                                class="jks-row"
++                                :disabled="locked"
++                                @click="other(item.command)">
++                                <span>{{ item.label }}</span>
++                            </button>
++                        </template>
++                        <v-btn large outlined block class="text-none mt-4" :disabled="locked" @click="several = true">
++                            Run several in a row
++                        </v-btn>
++                    </v-card-text>
++                </panel>
++                <panel v-else :icon="mdiFormatListChecks" title="Pick your tests" card-class="jks-pick-panel">
 +                    <v-card-text>
 +                        <div v-for="group in groups" :key="group.title" class="mb-4">
 +                            <div class="d-flex align-center mb-1">
@@ -18114,14 +18936,6 @@ index 0000000..596ff8b
 +                                <v-icon v-if="test.done" small color="success" class="mr-2" title="Done">
 +                                    {{ mdiCheckCircle }}
 +                                </v-icon>
-+                                <v-btn
-+                                    small
-+                                    text
-+                                    :disabled="blocked || busy || !!list"
-+                                    :aria-label="`${test.done ? 'Again' : 'Start'}: ${test.label}`"
-+                                    @click="send(`_JKS_CAL_LIST KEYS=${test.key}`)">
-+                                    {{ test.done ? 'Again' : 'Start' }}
-+                                </v-btn>
 +                            </div>
 +                        </div>
 +                    </v-card-text>
@@ -18129,21 +18943,52 @@ index 0000000..596ff8b
 +                        <v-btn
 +                            large
 +                            color="primary"
-+                            :disabled="blocked || busy || !!list || !command"
-+                            @click="send(command)">
++                            class="text-none"
++                            :disabled="locked || !command"
++                            @click="runList(command)">
 +                            {{ runLabel }}
 +                        </v-btn>
 +                        <v-btn
 +                            large
 +                            outlined
-+                            :disabled="blocked || busy || !!list"
-+                            @click="send('_JKS_CAL_LIST ALL=1')">
++                            class="text-none"
++                            :disabled="locked"
++                            @click="runList('_JKS_CAL_LIST ALL=1')">
 +                            Run them all
 +                        </v-btn>
-+                        <v-btn large text :disabled="blocked || busy" @click="send('JKS_DRY')">Dry filament</v-btn>
++                        <v-btn large text class="text-none" @click="several = false">Back</v-btn>
 +                    </v-sheet>
 +                </panel>
-+                <panel v-else :icon="mdiFormatListChecks" title="Calibration steps" card-class="jks-steps-panel">
++            </v-col>
++            <v-col ref="test" cols="12" md="7" lg="8" class="jks-calibrate__test">
++                <jks-test-panel
++                    :prompt="shownPrompt"
++                    :test="current"
++                    :next="following"
++                    :asked="asked"
++                    :fresh="fresh"
++                    @command="press"
++                    @close="closePrompt"
++                    @start="start(current)"
++                    @next="open(following)" />
++                <panel v-if="hints.length" :icon="mdiInformation" title="Good to know" card-class="jks-hints-panel">
++                    <v-card-text>
++                        <div
++                            v-for="hint in hints"
++                            :key="hint.command"
++                            class="d-flex flex-wrap align-center jks-calibrate__hint">
++                            <span class="flex-grow-1">{{ hint.text }}</span>
++                            <v-btn class="text-none" :disabled="locked" @click="press(hint.command)">
++                                {{ hint.button }}
++                            </v-btn>
++                        </div>
++                    </v-card-text>
++                </panel>
++            </v-col>
++        </v-row>
++        <v-row class="mt-0">
++            <v-col v-if="!tests.length" cols="12" lg="7">
++                <panel :icon="mdiFormatListChecks" title="Calibration steps" card-class="jks-steps-panel">
 +                    <v-card-text>
 +                        Update JKS on this printer to version 0.7.0 to run several tests in a row. One at a time works
 +                        now:
@@ -18170,8 +19015,11 @@ index 0000000..596ff8b
 +                    </v-list>
 +                </panel>
 +            </v-col>
-+            <v-col cols="12" lg="5">
++            <v-col cols="12" :lg="tests.length ? 7 : 5">
 +                <jks-results :model="model" />
++                <jks-history v-if="!tests.length" />
++            </v-col>
++            <v-col v-if="tests.length" cols="12" lg="5">
 +                <jks-history />
 +            </v-col>
 +        </v-row>
@@ -18179,24 +19027,45 @@ index 0000000..596ff8b
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins, Watch } from 'vue-property-decorator'
++import { Component, Mixins, Ref, Watch } from 'vue-property-decorator'
 +import {
 +    mdiCheckCircle,
++    mdiChevronDown,
++    mdiChevronUp,
 +    mdiCircleOutline,
 +    mdiFormatListChecks,
 +    mdiHandBackRight,
++    mdiInformation,
 +    mdiProgressClock,
 +    mdiArrowRightCircleOutline,
 +    mdiSwapHorizontal,
 +} from '@mdi/js'
-+import JksMixin from '@/components/mixins/jks'
++import PromptMixin, { closedPrompt } from '@/components/mixins/prompt'
 +import Panel from '@/components/ui/Panel.vue'
 +import JksResults from '@/components/jks/JksResults.vue'
 +import JksHistory from '@/components/jks/JksHistory.vue'
-+import { JksTest, listCommand } from '@/jks/calibrate'
++import JksTestPanel, { PagePrompt } from '@/components/jks/JksTestPanel.vue'
++import {
++    belongsOnPage,
++    buildHints,
++    Hint,
++    JksTest,
++    listCommand,
++    openCommand,
++    runningTest,
++    startsAtOnce,
++    testKey,
++} from '@/jks/calibrate'
 +
-+@Component({ components: { Panel, JksResults, JksHistory } })
-+export default class PageCalibrate extends Mixins(JksMixin) {
++const ANSWER_MS = 6000
++
++@Component({ components: { Panel, JksResults, JksHistory, JksTestPanel } })
++export default class PageCalibrate extends Mixins(PromptMixin) {
++    @Ref('test') readonly testColumn!: HTMLElement | undefined
++
++    mdiChevronDown = mdiChevronDown
++    mdiChevronUp = mdiChevronUp
++    mdiInformation = mdiInformation
 +    mdiCheckCircle = mdiCheckCircle
 +    mdiCircleOutline = mdiCircleOutline
 +    mdiFormatListChecks = mdiFormatListChecks
@@ -18204,6 +19073,186 @@ index 0000000..596ff8b
 +
 +    ticked: string[] = []
 +    touched = false
++    more = false
++    several = false
++    /** the test you picked */
++    picked = ''
++    asked = false
++    /** the popup that was open when a test was asked for */
++    private before = 0
++    /** the first popup of the test you picked */
++    private firstAt = -1
++    private timer: number | null = null
++
++    get running(): boolean {
++        return runningTest(this.printerState) !== null
++    }
++
++    /** While a test or a list is on, another one can't be opened */
++    get locked(): boolean {
++        return this.blocked || this.running || !!this.list
++    }
++
++    get mainGroups(): { title: string; tests: JksTest[]; dry: boolean }[] {
++        return this.groups
++            .filter((group) => group.title !== 'Extra')
++            .map((group) => ({ ...group, dry: group.title !== 'Printer' }))
++    }
++
++    get extras(): JksTest[] {
++        return this.tests.filter((test) => test.group === 'extra')
++    }
++
++    get menus(): { label: string; command: string }[] {
++        const undone = this.tests.some((test) => test.group === 'printer' && !test.done)
++
++        return [
++            { label: 'More filament tests', command: '_JKS_CAL_MORE' },
++            { label: 'More printer checks', command: '_JKS_CAL_MORE_MACHINE' },
++            ...(undone ? [{ label: 'Tick what was done before JKS', command: '_JKS_CAL_MARK_MACHINE' }] : []),
++        ]
++    }
++
++    get dryDone(): boolean {
++        return this.model.steps.some((step) => step.key === 'dry' && step.done)
++    }
++
++    get hints(): Hint[] {
++        return buildHints(this.printerState)
++    }
++
++    get next(): JksTest | null {
++        return this.nextTest
++    }
++
++    get current(): JksTest | null {
++        const vars = this.saved as { jks_cal_pending?: { test?: string } } | undefined
++        const key = [
++            runningTest(this.printerState)?.key,
++            this.list?.now || this.list?.todo[0],
++            this.picked,
++            testKey(vars?.jks_cal_pending?.test),
++        ].find(Boolean)
++        // a popup that belongs to no test in the list has a name of its own
++        if (!key && this.shownPrompt) return null
++
++        return this.tests.find((test) => test.key === key) ?? (key ? null : this.nextTest)
++    }
++
++    /** The one after the test that is open */
++    get following(): JksTest | null {
++        const todo = this.tests.filter((test) => test.group !== 'extra' && !test.done && test !== this.current)
++
++        return todo[0] ?? null
++    }
++
++    get shownPrompt(): PagePrompt | null {
++        const printing = this.printerIsPrinting && !this.running
++        if (!this.showDialog || !belongsOnPage(this.promptCommands, printing)) return null
++
++        return {
++            id: this.popupId,
++            title: this.headline,
++            content: this.joinedContent,
++            footer: this.footerButtons,
++            commands: this.promptCommands,
++        }
++    }
++
++    get fresh(): boolean {
++        return this.picked !== '' && this.firstAt === this.promptAt
++    }
++
++    @Watch('shownPrompt', { immediate: true })
++    newPrompt(prompt: PagePrompt | null): void {
++        if (!prompt) return
++        closedPrompt.seen = this.promptAt
++        if (!this.asked || this.promptAt === this.before) return
++        this.firstAt = this.promptAt
++        this.answered()
++    }
++
++    @Watch('running')
++    nowRunning(running: boolean): void {
++        if (running) this.answered()
++    }
++
++    /** /calibrate?test=pa, from a button on another page or in a popup */
++    @Watch('$route.query.test', { immediate: true })
++    fromLink(key: string | undefined): void {
++        const test = this.tests.find((item) => item.key === key)
++        if (!key) return
++        this.$router.replace('/calibrate').catch(() => {})
++        // in a list, Back goes from a part of the test to its start
++        const own = !this.list || this.list.now === key
++        if (test && own && !this.blocked && !this.running) this.open(test)
++    }
++
++    beforeDestroy(): void {
++        this.answered()
++    }
++
++    answered(): void {
++        this.asked = false
++        if (this.timer !== null) window.clearTimeout(this.timer)
++        this.timer = null
++    }
++
++    /** Pick a test: it says what it does. Those that move at once wait for Start. */
++    open(test: JksTest): void {
++        this.picked = test.key
++        if (startsAtOnce(openCommand(test, this.printerState))) {
++            if (this.showDialog) this.closePrompt()
++        } else this.start(test)
++        this.toTest()
++    }
++
++    start(test: JksTest | null): void {
++        if (!test) return
++        this.picked = test.key
++        this.ask(openCommand(test, this.printerState))
++    }
++
++    /** A menu or a test that has no place in the list */
++    other(command: string): void {
++        this.picked = ''
++        this.ask(command)
++        this.toTest()
++    }
++
++    ask(command: string): void {
++        this.answered()
++        this.before = this.promptAt
++        // what stood here belongs to another test
++        closedPrompt.at = this.promptAt
++        this.asked = true
++        // the printer can have a reason not to answer, that stands at the top of the page then
++        this.timer = window.setTimeout(this.answered, ANSWER_MS)
++        this.$store.dispatch('printer/sendGcode', command)
++    }
++
++    press(command: string): void {
++        this.$store.dispatch('printer/sendGcode', command)
++    }
++
++    runList(command: string): void {
++        this.several = false
++        this.picked = ''
++        this.ask(command)
++        this.toTest()
++    }
++
++    swapStep(step: { key: string; command: string }): void {
++        const test = this.tests.find((item) => item.key === step.key)
++        if (test) this.open(test)
++        else this.send(step.command)
++    }
++
++    /** On a phone the test is under the list */
++    async toTest(): Promise<void> {
++        await this.$nextTick()
++        if (this.$vuetify.breakpoint.smAndDown) this.$vuetify.goTo(this.testColumn as HTMLElement, { offset: 8 })
++    }
 +
 +    get groups(): { title: string; tests: JksTest[] }[] {
 +        const of = (group: string): JksTest[] => this.tests.filter((test) => test.group === group)
@@ -18333,6 +19382,36 @@ index 0000000..596ff8b
 +}
 +.jks-test {
 +    min-height: 44px;
++}
++.jks-row {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    gap: 8px;
++    width: 100%;
++    min-height: 44px;
++    padding: 6px 12px;
++    border: 1px solid transparent;
++    border-radius: 6px;
++    text-align: left;
++    color: inherit;
++}
++.jks-row:hover:not(:disabled) {
++    background: rgba(128, 128, 128, 0.15);
++}
++.jks-row:disabled {
++    cursor: default;
++}
++.jks-row:disabled:not(.jks-row--on) {
++    opacity: 0.55;
++}
++.jks-row--on {
++    border-color: var(--v-primary-base);
++    background: rgba(128, 128, 128, 0.12);
++}
++.jks-calibrate__hint {
++    gap: 8px 16px;
++    min-height: 48px;
 +}
 +</style>
 diff --git a/src/pages/Controls.vue b/src/pages/Controls.vue
@@ -18588,7 +19667,7 @@ index 7327676..9f7357c 100644
  </script>
 diff --git a/src/pages/Jks.vue b/src/pages/Jks.vue
 new file mode 100644
-index 0000000..3b93bf5
+index 0000000..f77d359
 --- /dev/null
 +++ b/src/pages/Jks.vue
 @@ -0,0 +1,584 @@
@@ -19113,9 +20192,9 @@ index 0000000..3b93bf5
 +        if (this.printerIsPrinting) return 'Wait for the print to finish first.'
 +        if (this.model.pending) return 'Look at the print, then choose the best one.'
 +        if (!this.model.next) return 'Run a material step again when you change filament brand.'
-+        return this.model.next.material
-+            ? `For ${this.model.material}, the material that is loaded. A popup explains it before anything moves.`
-+            : 'A popup explains it before anything moves.'
++        const how = `${this.tests.length ? 'The next page' : 'A popup'} explains it before anything moves.`
++
++        return this.model.next.material ? `For ${this.model.material}, the material that is loaded. ${how}` : how
 +    }
 +
 +    get nextCommand(): string {
@@ -21016,13 +22095,28 @@ index 0000000..43c296c
 +})
 diff --git a/tests/jks/calibrate.spec.ts b/tests/jks/calibrate.spec.ts
 new file mode 100644
-index 0000000..5ddf222
+index 0000000..bacf420
 --- /dev/null
 +++ b/tests/jks/calibrate.spec.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,187 @@
 +import { describe, expect, it } from 'vitest'
 +import { buildModel } from '@/jks/model'
-+import { buildList, buildSwap, buildTests, listCommand, macroOf, waitingFor } from '@/jks/calibrate'
++import {
++    belongsOnPage,
++    buildHints,
++    buildList,
++    buildSwap,
++    buildTests,
++    calibratePage,
++    isCalibration,
++    isLastWord,
++    listCommand,
++    macroOf,
++    openCommand,
++    runningTest,
++    startsAtOnce,
++    waitingFor,
++} from '@/jks/calibrate'
 +import demo from '../../tools/demo_jks.json'
 +
 +type Dict = Record<string, unknown>
@@ -21098,6 +22192,98 @@ index 0000000..5ddf222
 +            ],
 +        })
 +        expect(buildSwap(printer({ jks_swap: { names: ['bed'], todo: ['pid'] } }))).toBeNull()
++    })
++})
++
++describe('A test on the page instead of in a popup', () => {
++    const accel = {
++        'gcode_macro _JKS_HW': { has_accel: true },
++        configfile: { settings: { resonance_tester: {}, printer: { max_accel: 9000 } } },
++    }
++    const cal = (more: Dict): Dict => ({ 'gcode_macro _JKS_CAL': { names: { pa: 'pressure advance' }, ...more } })
++    const open = (key: string, state: Dict) =>
++        openCommand(buildTests(state).find((test) => test.key === key) as ReturnType<typeof buildTests>[0], state)
++
++    it('never lets a look at a test move the printer', () => {
++        expect(open('pid', printer())).toBe('_JKS_CAL_PID_MENU')
++        expect(open('shaper', printer())).toBe('_JKS_CAL_RINGING')
++        expect(open('shaper', printer({}, accel))).toBe('_JKS_SHAPER')
++        expect(startsAtOnce('_JKS_SHAPER')).toContain('homes')
++        expect(startsAtOnce('_JKS_CAL_DO ACTION=twist')).toContain('homes')
++        expect(startsAtOnce('_JKS_CAL_PA')).toBe('')
++    })
++
++    it('has a place for the commands that open a test, and for no others', () => {
++        expect(calibratePage('JKS_CALIBRATE', printer())).toBe('/calibrate')
++        expect(calibratePage('_JKS_CAL_MENU GROUP=printer', printer())).toBe('/calibrate')
++        expect(calibratePage('_JKS_CAL_PA', printer())).toBe('/calibrate?test=pa')
++        expect(calibratePage('_JKS_CAL_PID_MENU', printer())).toBe('/calibrate?test=pid')
++        expect(calibratePage('_JKS_CAL_PA GO=1 START=0 STEP=0.01', printer())).toBe('')
++        expect(calibratePage('_JKS_CAL_RESULT', printer())).toBe('')
++        expect(calibratePage('JKS_CALIBRATE', {})).toBe('')
++    })
++
++    it('takes over the popups of a calibration only', () => {
++        const close = '_JKS_PROMPT_CLOSE'
++        expect(isCalibration(['_JKS_CAL_PICK KEY=pa VALUE=0', '_JKS_CAL_FORGET'])).toBe(true)
++        expect(isCalibration(['_JKS_SPEED_USE V=1 A=2', close])).toBe(true)
++        expect(isCalibration([close])).toBe(false)
++        expect(isCalibration([close], 'Filament unloaded')).toBe(false)
++        expect(isCalibration([], 'Input shaper - STILL RUNNING')).toBe(true)
++        expect(isCalibration([close], 'All 4 tests done')).toBe(true)
++        expect(isCalibration(['JKS_LOAD'], 'Test list')).toBe(false)
++        expect(isCalibration(['JKS_LOAD', '_JKS_CAL_Z_MENU', close])).toBe(false)
++        expect(isCalibration(['JKS_DRY', '_JKS_DRY_MARK', 'JKS_CALIBRATE'])).toBe(false)
++        expect(isCalibration(['M84', '_JKS_FC_MOVE AXIS=x', '_JKS_FC_STOP'])).toBe(true)
++        expect(isCalibration(['JKS_FIRST_CHECK', '_JKS_PROBE_ACC', '_JKS_MESH_CHECK', 'JKS_CALIBRATE'])).toBe(true)
++        expect(belongsOnPage(['JKS_UNLOAD', 'MMU_RECOVER'], false)).toBe(false)
++        expect(belongsOnPage(['JKS_DRY', close], false)).toBe(true)
++        expect(belongsOnPage([close], false)).toBe(true)
++        expect(belongsOnPage([close], true)).toBe(false)
++        expect(belongsOnPage(['JKS_RESUME', close], false)).toBe(false)
++        expect(belongsOnPage(['MY_OWN_MACRO'], false)).toBe(false)
++        expect(isLastWord('Max flow saved', [close])).toBe(true)
++        expect(isLastWord('Saved - want it closer?', ['_JKS_CAL_PA GO=1', close])).toBe(true)
++        expect(isLastWord('Input shaper - STILL RUNNING', [])).toBe(false)
++        expect(isLastWord('Pick the sharpest arrow', ['_JKS_CAL_PICK'])).toBe(false)
++    })
++
++    it('knows how far a test is, and leaves a normal print alone', () => {
++        const busy = { idle_timeout: { state: 'Printing' } }
++        expect(runningTest(printer())).toBeNull()
++        expect(
++            runningTest(printer({}, { ...busy, ...cal({ running: true, test: 'pa', step: 3, steps: 12 }) }))
++        ).toEqual({
++            name: 'pressure advance',
++            key: 'pa',
++            percent: 25,
++            paused: false,
++            canStop: true,
++        })
++        expect(runningTest(printer({}, cal({ running: true, test: 'ringing' })))).toMatchObject({ key: 'shaper' })
++        expect(runningTest(printer({}, busy))).toMatchObject({ percent: null, canStop: false })
++        expect(runningTest(printer({}, { ...busy, manual_probe: { is_active: true } }))).toBeNull()
++        const print = (filename: string) => ({ ...busy, print_stats: { state: 'printing', filename } })
++        expect(runningTest(printer({}, print('benchy.gcode')))).toBeNull()
++        expect(runningTest(printer({}, print('JKS_tests/flow.gcode')))).toMatchObject({ canStop: true })
++    })
++
++    it('keeps what the menu of JKS_CALIBRATE says on top', () => {
++        expect(buildHints(printer())).toEqual([])
++        expect(buildHints({})).toEqual([])
++        const vars = { jks_shaper_auto: { accel: 4000 } }
++        expect(buildHints(printer(vars, accel))[0].command).toBe('_JKS_SHAPER_CAP')
++        expect(buildHints(printer({ ...vars, jks_shaper_cap_no: 4000 }, accel))).toEqual([])
++        const mmu = {
++            'gcode_macro _JKS_HW': { mmu_type: 'happy_hare' },
++            mmu: { tool: 1, gate: 1, gate_material: ['PLA', 'ABS+'] },
++        }
++        expect(buildHints(printer({}, mmu)).map((hint) => hint.command)).toEqual([
++            '_JKS_SET_MATERIAL MATERIAL=ABS',
++            '_JKS_CAL_ROLL TOOL=1',
++        ])
++        const ticked = { ...mmu, ...cal({ roll: { tool: 1, gate: 1, mat: 'PETG' } }) }
++        expect(buildHints(printer({ jks_material: 'ABS' }, ticked))[0].command).toBe('_JKS_CAL_ROLL CLEAR=1')
 +    })
 +})
 diff --git a/tests/jks/colors.spec.ts b/tests/jks/colors.spec.ts
@@ -25273,10 +26459,10 @@ index 0000000..21f274e
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..c370852
+index 0000000..caea7c0
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,744 @@
+@@ -0,0 +1,798 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -25425,6 +26611,12 @@ index 0000000..c370852
 +    for (const [name, values] of Object.entries(demoSettings)) objects[`gcode_macro ${name}`] = values
 +    settings['gcode_macro _jks_settings'] = {}
 +    settings.heater_bed.control = 'pid'
++}
++
++// ACCEL=1: with an accelerometer, so the input shaper starts to move as soon as it is asked
++if (process.env.ACCEL) {
++    objects['gcode_macro _JKS_HW'].has_accel = true
++    settings.resonance_tester = {}
 +}
 +
 +// JKS's own test list and popups, as JKS Macro makes them (tools/demo_jks.json)
@@ -25734,6 +26926,31 @@ index 0000000..c370852
 +    else return jksPage(script)
 +    return true
 +}
++/** A test that is drawn: heats, counts its steps, then asks for the result */
++let drawing = null
++const stopTest = () => {
++    clearInterval(drawing)
++    objects.pause_resume = { is_paused: false }
++    tell({
++        pause_resume: objects.pause_resume,
++        idle_timeout: (objects.idle_timeout = { state: 'Ready', printing_time: 0 }),
++    })
++    set('_JKS_CAL', { running: false })
++}
++const drawTest = (test) => {
++    popup(['action:prompt_end'])
++    set('_JKS_CAL', { test, running: true, step: 0, steps: 20 })
++    tell({ idle_timeout: (objects.idle_timeout = { state: 'Printing', printing_time: 1 }) })
++    drawing = setInterval(() => {
++        if (objects.pause_resume.is_paused) return
++        const step = objects['gcode_macro _JKS_CAL'].step + 1
++        set('_JKS_CAL', { step })
++        if (step < 20) return
++        stopTest()
++        save({ jks_cal_pending: { test, material: 'PETG' } })
++        popup(demo.popups._JKS_CAL_RESULT)
++    }, 200)
++}
 +/** Just enough of the test list to click through it. A test "runs" for 4 seconds. */
 +const testList = (script) => {
 +    const { tests, order, here } = demo.tests
@@ -25754,7 +26971,30 @@ index 0000000..c370852
 +    }
 +    const [name] = script.split(' ')
 +    if (demo.popups[script]) popup(demo.popups[script])
-+    else if (/^_JKS_CAL_SIZE X=/.test(script)) popup(['JKS: that is too far off 40 mm to be this box. Measure again.'])
++    else if (/^_JKS_CAL_(PA|FLOW) GO=1/.test(script)) drawTest(/_CAL_(\w+)/.exec(script)[1].toLowerCase())
++    else if (name === 'JKS_PAUSE' || name === 'JKS_RESUME')
++        tell({ pause_resume: (objects.pause_resume = { is_paused: name === 'JKS_PAUSE' }) })
++    else if (name === 'JKS_CANCEL_PRINT') stopTest()
++    else if (name === '_JKS_CAL_FORGET') {
++        save({ jks_cal_pending: {} })
++        popup(['action:prompt_end'])
++    } else if (name === '_JKS_CAL_PICK') {
++        const [, key, value] = / KEY=(\w+) VALUE=(\S+)/.exec(script)
++        save({
++            jks_cal_pending: {},
++            [`jks_cal_petg_${key}`]: Number(value),
++            jks_cal_done: [...new Set([...vars.jks_cal_done, key])],
++        })
++        popup([
++            'action:prompt_end',
++            'action:prompt_begin Saved - want it closer?',
++            'action:prompt_text The fine pass prints the same test with smaller steps around your pick.',
++            `action:prompt_button Print the fine pass|_JKS_CAL_${key.toUpperCase()} GO=1 START=0.03 STEP=0.002|primary`,
++            'action:prompt_footer_button Done|_JKS_PROMPT_CLOSE',
++            'action:prompt_show',
++        ])
++    } else if (/^_JKS_CAL_SIZE X=/.test(script))
++        popup(['JKS: that is too far off 40 mm to be this box. Measure again.'])
 +    else if (/^JKS_SPEED \w/.test(script)) popup(['JKS: speed 70% now, 100% from layer 5.'])
 +    else if (name === '_JKS_PROMPT_CLOSE') popup(['action:prompt_end'])
 +    else if (name === '_JKS_CAL_LIST') {

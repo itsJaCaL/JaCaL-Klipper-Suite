@@ -43,7 +43,7 @@ class Host:
         self.repo, self.data, self.fake = d + '/JKS', d + '/printer_data', d + '/fake'
         self.conf = self.data + '/config'
         os.makedirs(self.repo + '/engine')
-        for f in ('jks', 'jks_user', 'tools/jks_update_entry.py', 'install.sh', 'engine/install.sh', 'engine/jks_engine.py'):
+        for f in ('jks', 'jks_user', 'tools/jks_update_entry.py', 'tools/jks_fill_user.py', 'install.sh', 'engine/install.sh', 'engine/jks_engine.py'):
             os.makedirs(os.path.dirname(self.repo + '/' + f), exist_ok=True)
             (shutil.copytree if os.path.isdir(REPO + '/' + f) else shutil.copy)(REPO + '/' + f, self.repo + '/' + f)
         os.makedirs(self.repo + '/test_files')

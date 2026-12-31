@@ -37,26 +37,11 @@ The guide has only run on fake printers so far, so back up your config and keep 
     git clone https://github.com/itsJaCaL/JaCaL-Klipper-Suite.git
     ~/JaCaL-Klipper-Suite/install.sh
 
-Then:
-
-1. Add `[include jks/jks_loader.cfg]` near the top of `printer.cfg`.
-2. Make sure `printer.cfg` has `[pause_resume]`, `[exclude_object]` and `[respond]`.
-3. Set up `[save_variables]` in `jks_user/jks_user_config.cfg` (instructions are in the file).
-4. Restart Moonraker, then Klipper. The console should say `JKS 0.7.10-macro ready` (or newer).
-5. Set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
-6. Type `JKS_SETUP`. It walks you through material, nozzle, plate and park, and gives you the start G-code to paste. After that, `JKS` opens the menu.
+It asks which parts you want and adds JKS to `printer.cfg` when you say yes. Then press `JKS_SETUP` in your macros and set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 
 Updates then show in Mainsail and Fluidd under the Update Manager as **jks**, and Klipper restarts itself after one. JKS Engine restarts itself too, once no print is running.
 
-### Without SSH
-
-Upload the `jks` and `jks_user` folders into your config folder from Mainsail or Fluidd, then do steps 1 to 6. You won't get updates in the Update Manager this way.
-
-## Add JKS Engine
-
-    ~/JaCaL-Klipper-Suite/engine/install.sh
-
-It asks for your sudo password once to set up the service. Restart Moonraker afterwards. Type `_JKS_STATUS` and it should show `+ Engine` and its version.
+No SSH or no git? See [other ways to install](INSTALL_OTHER_WAYS.md).
 
 ## Your settings
 
@@ -89,13 +74,13 @@ Post in the JaCaL beta channel or open an issue on GitHub with:
 
 All beta. The first two are for printers that already run well with JKS.
 
-- **Slice a small STL on the printer** (Engine): upload it, or use `JKS_SLICE`. See the [README](../README.md#print-a-small-stl-or-3mf-without-a-slicer).
+- **Slice a small STL on the printer** (Engine): upload it, or use `JKS_SLICE`. See the [slicing page](SLICING.md#print-a-small-stl-or-3mf-without-a-slicer).
 - **Speed curve** (Engine): JKS finds how fast your motors can go. In the speed test menu.
-- **JKS look and buttons in Mainsail or Fluidd**: see the [README](../README.md#jks-look-and-buttons-in-mainsail).
+- **JKS look and buttons in Mainsail or Fluidd**: see the [look page](LOOKS.md).
 - **JKS Deck**: a page for your browser with JKS built in, next to your normal Mainsail. See [deck/](../deck/README.md).
 - **JKS Orca Sync**: puts your results into your Orca profiles. See [orca-sync/](../orca-sync/README.md).
 
-The table at the top of the README says what has not run on a real printer yet. Try those only if you can stay with the printer.
+[This table](FEATURES.md#hardly-tested-yet) says what has not run on a real printer yet. Try those only if you can stay with the printer.
 
 ## Coming later
 

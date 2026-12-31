@@ -7,26 +7,19 @@ not made or supported by them, so report problems here, not there. The licence i
 - `jks-deck.zip`: ready to use. The root guide (`tools/jks_root.py`) finds it here by itself.
 - `jks-deck.patch`: every change to Mainsail, so this is the source of the zip.
 
-## Put it on a printer that already has Mainsail
+## Put it on your printer
 
-It goes next to Mainsail on port 7140 and leaves the normal page alone. On the printer:
+Run the installer of JKS and say yes to JKS Deck. It is the same on a Raspberry Pi and on a rooted Creality printer or pad:
 
-    mkdir -p ~/jks-deck && python3 -m zipfile -e ~/JaCaL-Klipper-Suite/deck/jks-deck.zip ~/jks-deck
-    sudo sh ~/JaCaL-Klipper-Suite/deck/deck_site.sh "$HOME"
+    ~/JaCaL-Klipper-Suite/install.sh
 
-The second line asks for the printer's password. It copies Mainsail's nginx site to port 7140, tests it, and takes it
-back out if nginx doesn't accept it. Then open `http://<printer>:7140`. To take it off:
-`sudo sh ~/JaCaL-Klipper-Suite/deck/deck_site.sh --remove`.
+Run it again to update JKS Deck. It goes next to the page you have and leaves that one alone. Then open `http://<printer>:7140`.
 
-## Put it on a rooted Sonic Pad or printer with Creality's own system
+**On a Raspberry Pi** it needs Mainsail there. It copies Mainsail's nginx site to port 7140, tests it, and takes it
+back out if nginx doesn't accept it. To take it off: `sudo sh ~/JaCaL-Klipper-Suite/deck/deck_site.sh --remove`.
 
-There is no Mainsail or systemd there, so the lines above don't work. Run the root guide on your PC instead, and say yes when
-it asks about JKS Deck:
-
-    python tools/jks_root.py YOUR_IP
-
-It runs on port 7140 as a small service of its own and uses the Moonraker that is on the pad. Open it with the pad's IP address,
-not a name. Not run on a real pad yet, and Creality's Moonraker can be too old for some pages. To take it off, on the pad:
+**On a Creality** it works without Mainsail and nginx. It runs on port 7140 as a small service of its own and uses the Moonraker that is on the pad. Open it with the pad's IP address,
+not a name. It has not run on a real pad yet, and Creality's Moonraker can be too old for some pages. To take it off, on the pad:
 `python3 /mnt/UDISK/jks-pad/jks_pad.py remove --service procd`.
 
 ## Build it yourself

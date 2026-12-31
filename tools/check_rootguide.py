@@ -74,6 +74,8 @@ class Moon(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.path == '/server/restart':
+            return self.reply(b'{}')
         if self.path == '/printer/restart':
             on = b'[include jks/' in open(Moon.conf + '/printer.cfg', 'rb').read()
             Moon.klipper = 'error' if on and Moon.breaks else 'ready'
@@ -105,7 +107,7 @@ moon = HTTPServer(('127.0.0.1', 0), Moon)
 threading.Thread(target=moon.serve_forever, daemon=True).start()
 door = socket.socket()
 door.bind(('127.0.0.1', 0))
-door.listen(50)
+door.listen(1000)          # nobody opens it, so every knock stays in the queue
 SSH = door.getsockname()[1]
 SHUT = 1           # nothing listens there
 
@@ -186,6 +188,7 @@ def clear():
 
 # most checks here are about JKS itself, so the guide has no Deck to offer until the part about the Deck
 own_deck, jr.parts.deck_file = jr.parts.deck_file, lambda: ''
+real_real_place, jr.in_place = jr.in_place, lambda remote: False         # not from the folder this test is in
 
 # looking changes nothing
 root, conf = fake('/usr/data/printer_data')
@@ -337,6 +340,32 @@ code, out, _ = run('--check', '--config=' + root + '/mnt/UDISK//printer_config',
 ok('here: looks at the pad without ssh', code == 0 and 'this pad itself, 127.0.0.1' in out and 'config folder:   %s\n' % conf in out)
 code, out, left = run('--config=' + root + '/mnt/UDISK//printer_config', answers=['y', 'y', 'n'], port=SHUT)
 ok('here: backup and install', code == 0 and not left and len(backups()) == 1 and os.path.exists(conf + '/jks/jks_loader.cfg') and 'jks_root.py here --restore' in out)
+# from a git clone on the pad, the way install.sh starts it: that clone is used, not a copy of it
+import subprocess
+real_place, real_repo = jr.in_place, jr.REPO
+jr.in_place, jr.REPO = real_real_place, os.path.join(T, 'clone')
+os.makedirs(jr.REPO)
+for f in jr.SEND:
+    (shutil.copytree if os.path.isdir(os.path.join(real_repo, f)) else shutil.copy)(os.path.join(real_repo, f), os.path.join(jr.REPO, f))
+if os.path.exists(jr.REPO + '/engine/jks_engine.cfg'):
+    os.remove(jr.REPO + '/engine/jks_engine.cfg')
+subprocess.check_call(['git', 'init', '-q', jr.REPO])
+real_mem = jr.in_memory
+root, conf = fake('/usr/data/printer_data')
+a = snap(root)
+code, out, _ = run('--parts', 'ask', answers=['n'], port=SHUT)
+ok('one installer on a pad: no to JKS Macro changes nothing', code == 1 and 'this is what you can install' in out and snap(root) == a)
+jr.in_memory = lambda p: True
+code, out, _ = run('--parts', 'macros', answers=['y'], port=SHUT)
+ok('one installer on a pad: not from a folder in memory', code == 1 and 'power is off' in out and not os.path.exists(conf + '/jks'))
+jr.in_memory = lambda p: False
+code, out, left = run('--parts', 'ask', answers=['', 'n', 'n', 'y'], port=SHUT)
+ok('one installer on a pad: only the macros', code == 0 and not left and os.path.realpath(conf + '/jks/jks_loader.cfg') == os.path.realpath(jr.REPO + '/jks/jks_loader.cfg')
+   and not os.path.exists(root + '/etc/init.d/S99jks_engine') and 'path: ' + jr.REPO in open(conf + '/moonraker.conf').read() and not os.path.exists(root + '/usr/data/JaCaL-Klipper-Suite'))
+ok('one installer on a pad: JKS can remember things without anybody editing', '\n[save_variables]\nfilename: ' in open(conf + '/jks_user/jks_user_config.cfg').read().replace('\r', ''))
+code, out, left = run('--parts', 'ask', answers=['y', 'n', 'y', 'y'], port=SHUT)
+ok('one installer on a pad: again, now with Engine', code == 0 and not left and 'you have it' in out and os.path.exists(root + '/etc/init.d/S99jks_engine'))
+jr.in_memory, jr.in_place, jr.REPO = real_mem, real_place, real_repo
 jr.main = real_main
 os.environ['JKS_SSH'] = json.dumps(['sh', WRAP])
 del os.environ['SSH_CONNECTION']
@@ -354,6 +383,10 @@ def page_pack(deck='', moon=True):
         i = tarfile.TarInfo('jks_pad.py')
         i.size = len(text)
         t.addfile(i, io.BytesIO(text.encode()))
+        if PAD.get('page'):
+            i = tarfile.TarInfo('deck/index.html')
+            i.size = len(PAD['page'])
+            t.addfile(i, io.BytesIO(PAD['page']))
     return buf.getvalue()
 
 
@@ -370,6 +403,17 @@ ok('stock Sonic Pad: its moonraker.conf is as it was', open(conf + '/moonraker.c
 ok('stock Sonic Pad: says what to add when Moonraker keeps the page out', 'cors_domains' in out and 'http://127.0.0.1:7140' in out)
 code, out, _ = run(answers=['y', 'y', 'y'])
 ok('stock Sonic Pad: again: the folder is left alone', code == 0 and 'there already' in out)
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+PAD['page'] = b'first'
+code, out, left = run('--parts', 'deck', answers=['y'])
+ok('one installer: the Deck without asking twice', code == 0 and not left and open(root + '/mnt/UDISK/jks-pad/deck/index.html', 'rb').read() == b'first')
+PAD['page'] = b'second'
+code, out, left = run('--parts', 'deck', answers=['y'])
+ok('one installer: again: the Deck is updated', code == 0 and not left and 'JKS Deck is updated' in out and open(root + '/mnt/UDISK/jks-pad/deck/index.html', 'rb').read() == b'second'
+   and not os.path.exists(root + '/mnt/UDISK/jks-pad/new') and not os.path.exists(root + '/mnt/UDISK/jks-pad/deck.old'))
+PAD['page'] = b''
+code, out, left = run('--parts', 'deck', answers=['y'])
+ok('one installer: a Deck that came over broken: the old one stays', code == 0 and 'as it was' in out and open(root + '/mnt/UDISK/jks-pad/deck/index.html', 'rb').read() == b'second')
 root, conf = fake('/mnt/UDISK', folder='printer_config')
 code, out, _ = run(answers=['y', 'y', 'n'])
 ok('stock Sonic Pad: no to the Deck: JKS is on, no Deck', code == 0 and os.path.exists(conf + '/jks') and not os.path.exists(root + '/mnt/UDISK/jks-pad'))

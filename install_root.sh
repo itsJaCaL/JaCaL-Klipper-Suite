@@ -1,7 +1,7 @@
 #!/bin/sh
 # JKS installer for ROOTED Creality printers and pads: K1 and K2 families, Nebula Pad,
-# Sonic Pad on Creality's firmware, and Sonic Pads with their own Klipper setup.
-# Plain sh, no bash, no sudo. On a Pi or other normal Klipper host use install.sh instead.
+# Sonic Pad on Creality's firmware, and Sonic Pads with their own Klipper setup. Plain sh, no bash, no sudo.
+# You want ./install.sh: it works on every printer and uses this one where it has to.
 #
 #   ./install_root.sh --check       look only: says what it finds, changes nothing
 #   ./install_root.sh               install the macros and JKS Engine
@@ -316,6 +316,7 @@ else
     cp -r "$HERE/jks_user" "$CONF/.jks_user.new" || die "could not copy jks_user."
     # its example path for [save_variables] becomes the right one for this printer
     sed -i "s|^#filename: .*jks_variables.cfg|#filename: ${CONF#"$SYS"}/jks_user/jks_variables.cfg|" "$CONF/.jks_user.new/jks_user_config.cfg" || die "could not write jks_user."
+    if [ -n "$PY" ]; then "$PY" "$HERE/tools/jks_fill_user.py" "$CONF" "$CONF/.jks_user.new/jks_user_config.cfg" "$SYS" || die "could not write jks_user."; fi
     mv "$CONF/.jks_user.new" "$CONF/jks_user" || die "could not write jks_user."
     say "copied jks_user/ into your config folder."
 fi

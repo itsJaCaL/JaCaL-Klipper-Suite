@@ -8,7 +8,7 @@ trap 'rm -rf "$T"' EXIT
 BAD=0; N=0
 ok() { N=$((N+1)); if eval "$2"; then :; else BAD=$((BAD+1)); echo "ERROR: $1"; fi; }
 # a copy of the repo, so engine/jks_engine.cfg is made there
-mkdir "$T/JKS"; (cd "$REPO" && tar cf - install_root.sh jks jks_user test_files engine/*.py engine/root tools/jks_update_entry.py) | (cd "$T/JKS" && tar xf -)
+mkdir "$T/JKS"; (cd "$REPO" && tar cf - install_root.sh jks jks_user test_files engine/*.py engine/root tools/jks_update_entry.py tools/jks_fill_user.py) | (cd "$T/JKS" && tar xf -)
 I="$T/JKS/install_root.sh"
 fake() {  # name datafolder
     R="$T/$1"; D="$R$2"
@@ -130,7 +130,7 @@ ok "Sonic Pad: found from the running Klipper" 'grep -q "from the running Klippe
 ok "Sonic Pad: G-code folder from [virtual_sdcard]" '[ -f "$R/mnt/UDISK/my_gcode/JKS_tests/JKS_menu_test.gcode" ]'
 ok "Sonic Pad: Moonraker port used" 'grep -qx "port: 7126" "$T/JKS/engine/jks_engine.cfg"'
 ok "Sonic Pad: procd service, logs next to klippy.log" 'grep -q -- "--data $R/mnt/UDISK/printer_logs\$" "$R/etc/init.d/jks_engine" && ! grep -q "@[A-Z]*@" "$R/etc/init.d/jks_engine"'
-ok "save path filled in, still off" 'tr -d "\r" < "$D/jks_user/jks_user_config.cfg" | grep -qx "#filename: /mnt/UDISK/printer_config/jks_user/jks_variables.cfg"'
+ok "save path filled in and on" 'tr -d "\r" < "$D/jks_user/jks_user_config.cfg" | grep -qx "filename: /mnt/UDISK/printer_config/jks_user/jks_variables.cfg"'
 run --uninstall
 ok "Sonic Pad: uninstall" '[ $RC = 0 ] && [ ! -e "$D/jks" ] && [ ! -e "$R/etc/init.d/jks_engine" ] && [ ! -e "$R/mnt/UDISK/my_gcode/JKS_tests" ] && [ -d "$D/jks_user" ]'
 # a second printer on the same pad

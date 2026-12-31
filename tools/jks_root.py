@@ -93,6 +93,26 @@ def yes(question):
     return ask(question + ' [y/N]').lower() in ('y', 'yes')
 
 
+def pick(parts_, facts):
+    """Which parts the user wants: the --parts list, or asked here."""
+    if parts_ != 'ask':
+        return set(parts_.split(','))
+    have = lambda on: '  (you have it, this updates it)' if on else ''
+    say()
+    say('this is what you can install:')
+    say('  JKS Macro    calibration, print start, filament, menus. This is JKS itself.%s' % have(facts.get('jks') == '1'))
+    say('  JKS Deck     a web page with JKS built in, next to the page you have.%s' % have(facts.get('deck')))
+    say('  JKS Engine   explains crashes, checks your slicer files, slices small STLs.')
+    say()
+    want = {'macros'}
+    if ask('Install JKS Macro? [Y/n]').lower() not in ('', 'y', 'yes'):
+        raise Stop('the other parts need it, so nothing was changed.')
+    for key, name in (('deck', 'JKS Deck'), ('engine', 'JKS Engine')):
+        if ask('Install %s? [Y/n]' % name).lower() in ('', 'y', 'yes'):
+            want.add(key)
+    return want
+
+
 class Stop(Exception):
     pass
 
@@ -179,7 +199,7 @@ def add_line(host, facts):
         say('added. Klipper is restarting. On a slow pad that can take a few minutes: leave the printer, its cable and its screen alone...')
         why = restart(host, facts, True)
         if not why:
-            say('Klipper is ready, with JKS in it. Type JKS in the console for the menu.')
+            say('Klipper is ready, with JKS in it. Next: press JKS_SETUP in your macros.')
             return True
     say('that did not work: %s' % why)
     try:
@@ -344,7 +364,7 @@ def check_ok(facts):
         raise Stop('no Klipper config found. Is Klipper running? Or say where it is with --config=FOLDER')
     if facts.get('notroot') == '1':
         raise Stop('Klipper runs as a normal user here, like on a Raspberry Pi. You do not need root: log in as that user '
-                   'and use install.sh (see README, "Install with updates").')
+                   'and run install.sh there.')
 
 
 def backup(remote, facts, folder):
@@ -449,7 +469,71 @@ def home_for(facts):
     return conf.rsplit('/', 2)[0] + '/JaCaL-Klipper-Suite'
 
 
-def install(remote, facts, no_engine=False):
+def in_place(remote):
+    """The guide runs on the pad from a git clone: that clone is what gets installed, so JKS shows in the update list."""
+    return remote.here and os.path.isdir(os.path.join(REPO, '.git')) and bool(shutil.which('git'))
+
+
+def in_memory(path):
+    """True when this folder is gone after the power is off."""
+    try:
+        with open('/proc/mounts') as f:
+            mounts = [q.split()[1:3] for q in f if len(q.split()) > 2]
+    except OSError:
+        return False
+    under = [m for m in mounts if (path + '/').startswith(m[0].rstrip('/') + '/')]
+    return bool(under) and max(under, key=lambda m: len(m[0]))[1] in ('tmpfs', 'ramfs')
+
+
+def finish(host, conf):
+    """The end of install.sh on a Raspberry Pi: the line in printer.cfg, Klipper, and Moonraker for its update list."""
+    facts = {'conf': conf, 'port': '7125'}
+    try:
+        with open(os.path.join(conf, 'moonraker.conf'), encoding='utf-8', errors='replace') as f:
+            m = re.search(r'(?ms)^\[server\][^\[]*?^port[ \t]*[:=][ \t]*(\d+)', f.read())
+        facts['port'] = m.group(1) if m else '7125'
+        with open(os.path.join(conf, 'printer.cfg'), encoding='utf-8', errors='replace') as f:
+            on = any(re.match(r'\[include +(\./)?jks/', line) for line in f)
+    except OSError as e:
+        raise Stop('%s' % e)
+    facts['moonraker'] = '1' if moonraker(host, facts['port'], '/server/info') else ''
+    if not facts['moonraker']:
+        raise Stop('Moonraker does not answer on port %s. Last step, yours: add  %s  near the top of printer.cfg, then restart Moonraker and Klipper.' % (facts['port'], INCLUDE))
+    if on:
+        if yes('Restart Klipper now, so it uses this JKS?'):
+            not_printing(host, facts)
+            bad = restart(host, facts, True)
+            say('Klipper is ready.' if not bad else 'Klipper says: %s' % bad)
+    elif not add_line(host, facts):
+        say('Last step, yours: add  %s  near the top of printer.cfg, then restart Klipper.' % INCLUDE)
+    update_list(host, facts)
+    return 0
+
+
+def update_list(host, facts):
+    """Moonraker only reads the new [update_manager jks] when it restarts. That does not touch Klipper."""
+    got = moonraker(host, facts.get('port') or 7125, '/machine/update/status')
+    if not got or 'jks' in (got.get('version_info') or {}) or is_printing(host, facts) is not False:
+        return
+    try:
+        web(host, facts, '/server/restart', b'')
+        say('Moonraker is restarting, so JKS shows in the update list.')
+    except OSError:
+        say('Restart Moonraker once, then JKS shows in the update list.')
+
+
+def install(remote, facts, no_engine=False, sure=False):
+    if in_place(remote):
+        if in_memory(REPO):
+            raise Stop('%s is gone when the power is off. Move the folder to %s and run it there.' % (REPO, os.path.dirname(home_for(facts))))
+        flag, conf = ' --no-engine' if no_engine else '', quote('--config=' + facts['conf'])
+        if not sure and not yes('Install JKS now?'):
+            raise Stop('nothing was installed. Your config was not touched.')
+        code, out, bad = remote.run('cd %s && sh ./install_root.sh%s %s' % (quote(REPO), flag, conf))
+        print(out.rstrip())
+        if code:
+            raise Stop('the installer stopped. %s' % bad[-300:])
+        return
     data = bundle()
     if facts.get('free', '').isdigit() and int(facts['free']) < 50:
         raise Stop('only %s MB free on the printer. Make room first (old G-code files).' % facts['free'])
@@ -465,8 +549,8 @@ def install(remote, facts, no_engine=False):
     if code:
         raise Stop('that did not work, so JKS was not installed. %s' % bad[-300:])
     say('Engine too: crash reports, Spoolman and slicer checks (needs Python 3 on the printer).' if not no_engine
-        else 'Macros only, no JKS Engine (--no-engine).')
-    if not yes('Install JKS now?'):
+        else 'Macros only, no JKS Engine.')
+    if not sure and not yes('Install JKS now?'):
         raise Stop('JKS is on the printer in %s but not installed. Your config was not touched.' % where)
     code, out, bad = remote.run('cd %s && sh ./install_root.sh%s %s' % (quote(where), flag, conf))
     print(out.rstrip())
@@ -515,10 +599,35 @@ def put_moonraker(host, remote, facts, deck):
         say('open http://%s:7140 in your browser: that is JKS Deck.' % host)
 
 
-def put_page(host, remote, facts, deck):
+def new_page(remote, facts, deck):
+    """A newer JKS Deck over the one this guide put there. The service hands out files, so it can stay on."""
+    try:
+        data = parts.pack(deck, moon=False)
+    except parts.Stop as e:
+        say('JKS Deck is as it was: %s' % e)
+        return
+    code, _, bad = remote.run('cd %s && rm -rf new deck.old && mkdir new && gzip -dc | tar xf - -C new && [ -s new/deck/index.html ] && mv deck deck.old && '
+                              '{ mv new/deck deck || { mv deck.old deck; false; }; } && rm -rf new deck.old' % quote(pad_home(facts)), data)
+    say('JKS Deck is updated. Reload its page.' if not code else 'JKS Deck is as it was, the update did not work. %s' % bad[-300:])
+
+
+def pad_home(facts):
+    return home_for(facts).rsplit('/', 1)[0] + '/jks-pad'
+
+
+def has_page(remote, facts):
+    d = quote(pad_home(facts))
+    return remote.run('[ -f %s/jks_pad.py ] && [ -f %s/deck/index.html ]' % (d, d))[0] == 0
+
+
+def put_page(host, remote, facts, deck, sure=False):
     """JKS Deck next to a Moonraker that was there already, like on a Sonic Pad with Creality's firmware. JKS is on by now,
     so a problem here is only told."""
     port = facts.get('port') or '7125'
+    if has_page(remote, facts):
+        if sure or yes('Update JKS Deck too?'):
+            new_page(remote, facts, deck)
+        return
     if port_open(host, 7140):
         say('JKS Deck: something already answers on port 7140, so nothing was added. Try http://%s:7140' % host)
         return
@@ -528,7 +637,7 @@ def put_page(host, remote, facts, deck):
     if file and posixpath.dirname(posixpath.normpath(file)) != facts['conf'][len(facts.get('sys', '')):]:
         say('JKS Deck: Moonraker on port %s belongs to %s, not to %s, so nothing was added.' % (port, file, facts['conf']))
         return
-    if not yes("Put JKS Deck on it too, at http://%s:7140? Your normal page and Moonraker stay as they are" % host):
+    if not sure and not yes("Put JKS Deck on it too, at http://%s:7140? Your normal page and Moonraker stay as they are" % host):
         return
     try:
         data = parts.pack(deck, moon=False)
@@ -627,15 +736,19 @@ def go(a):
     if a.backup:
         backup(remote, facts, a.folder)
         return 0
-    pad, deck = False, ''
+    pad, deck, want = False, '', None
+    if a.parts:
+        facts['deck'] = has_page(remote, facts)
+        want = pick(a.parts, facts)
+        a.no_engine = 'engine' not in want
     if not facts['moonraker']:
         say('Without Moonraker the macros work, but there is no page for your browser, and JKS Engine has nothing to talk to.')
         why = no_moonraker(facts)
         if why:
             say("I can't put it on: %s." % why)
         else:
-            deck = a.deck or parts.deck_file()
-            if not deck:
+            deck = '' if want and 'deck' not in want else a.deck or parts.deck_file()
+            if not deck and not want:
                 say('There is no jks-deck.zip next to this folder, so you get Moonraker without a page. Or stop, get it, and add --deck FILE.')
             pad = yes('Put Moonraker%s on it? It is taken out again when it does not work' % (' and JKS Deck' if deck else ''))
         if not pad and not yes('Go on with only the JKS macros?'):
@@ -646,14 +759,16 @@ def go(a):
     path = backup(remote, facts, a.folder)
     if pad:
         put_moonraker(host, remote, facts, deck)
-    install(remote, facts, a.no_engine)
+    install(remote, facts, a.no_engine, bool(want))
     say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % ('here' if here else host, os.path.abspath(path) if here else path))
     if facts.get('included') != '1' and not add_line(host, facts):
         say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg as shown above, then restart Klipper.')
-    if facts['moonraker'] and not pad:
+    if facts['moonraker'] and not pad and (not want or 'deck' in want):
         deck = a.deck or parts.deck_file()
         if deck:
-            put_page(host, remote, facts, deck)
+            put_page(host, remote, facts, deck, bool(want))
+    if facts['moonraker'] and in_place(remote):
+        update_list(host, facts)
     return 0
 
 
@@ -667,11 +782,13 @@ def main(argv=None):
     ap.add_argument('--config', default='', help='the folder printer.cfg is in, if it finds the wrong one')
     ap.add_argument('--user', default='root')
     ap.add_argument('--ssh-port', type=int, default=22)
+    ap.add_argument('--parts', default='', help=argparse.SUPPRESS)              # from install.sh: ask, or macros,deck,engine
+    ap.add_argument('--finish', action='store_true', help=argparse.SUPPRESS)    # from install.sh on a Raspberry Pi
     ap.add_argument('--deck', default='', metavar='FILE', help='jks-deck.zip, if it is not next to the JKS folder')
     ap.add_argument('--folder', default='jks-root-backups', help='where backups go on this PC')
     a = ap.parse_args(argv)
     try:
-        return go(a)
+        return finish('127.0.0.1', a.config) if a.finish else go(a)
     except Stop as e:
         say('STOPPED - %s' % e)
     except (KeyboardInterrupt, EOFError):

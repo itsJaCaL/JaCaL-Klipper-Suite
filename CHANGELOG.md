@@ -2,6 +2,29 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## One installer, and a short README
+
+Tested on made-up printers, not on a real one yet.
+
+- **One installer for everything.** `install.sh` shows JKS Macro, JKS Deck and JKS Engine, and installs the ones you say yes to. Run it again to update or to add a part.
+- **The same on a rooted Creality.** It used to say `install.sh: not found` there. Now it sees what it is on and does it the Creality way, straight from your git copy, so JKS shows in the update list there too.
+- **Less to do by hand.** It asks if it may add JKS to `printer.cfg`, and puts the old file back when Klipper does not start with it. In a new install it also turns on `[save_variables]`, `[pause_resume]`, `[exclude_object]` and `[respond]` when your printer does not have them.
+- **JKS Deck on a pad can be updated now.** Before, the guide left an older one alone.
+- **A shorter README:** what JKS does, and one way to install it. The details moved to their own pages in `docs/`.
+
+## JKS Deck, tests on the Calibrate page
+
+Only tested in a browser with a made-up printer, not on a real printer.
+
+- **A test opens on the Calibrate page** instead of in a popup: the tests are on the left, and the one you pick is next to it, from "before you start" to the saved result. On a phone it is under the list.
+- **While it runs** you see how far it is and the temperatures. A printed test has Pause and Stop there.
+- **After saving,** one button opens the next test.
+- **Run several in a row** has the list to tick, as before.
+- **The input shaper and axis twist** start to move as soon as they are asked, so the page tells you to clear the bed and waits for Start.
+- **On another page** a test that needs you shows one line with a button to it. What needs you right then, like a failed load, is still a popup.
+- Works with JKS Macro 0.7.0 or newer. In Mainsail and Fluidd nothing changes.
+- Update: only JKS Deck, no restart of Klipper.
+
 ## JKS Deck, no console needed
 
 Only tested in a browser with a made-up printer and on JKS's real texts, not on a real printer.

@@ -84,19 +84,20 @@ Over SSH, as your normal printer user:
 
     cd ~
     git clone https://github.com/itsJaCaL/JaCaL-Klipper-Suite.git
-    cd JaCaL-Klipper-Suite/engine
-    ./install.sh
+    ~/JaCaL-Klipper-Suite/install.sh
+
+and say yes to JKS Engine. It is the installer for all of JKS.
 
 It checks Python, makes `jks_engine.cfg` for this printer, starts Engine as a
 service (systemd, or a crontab `@reboot` line on hosts without it), lets
 Moonraker restart it, and adds an `[update_manager jks]` block to
 moonraker.conf (with a backup) so updates show in Mainsail and Fluidd.
-If you used the main `install.sh` too, both share one `[update_manager jks]`
+JKS Macro and Engine share one `[update_manager jks]`
 entry, which restarts Klipper after an update. Moonraker won't restart other
 services from that entry, so Engine notices its own code changed and starts
 itself again within a minute, never during a print or a JKS test.
 Crash notes go in `printer_data/logs/crashes/`, so they show under Logs in
-Mainsail. `./install.sh --uninstall` takes the service away again.
+Mainsail. `~/JaCaL-Klipper-Suite/engine/install.sh --uninstall` takes the service away again.
 
 ## Run it by hand
 
