@@ -37,7 +37,7 @@ The guide has only run on fake printers so far, so back up your config and keep 
     git clone https://github.com/itsJaCaL/JaCaL-Klipper-Suite.git
     ~/JaCaL-Klipper-Suite/install.sh
 
-It asks which parts you want and adds JKS to `printer.cfg` when you say yes. Then press `JKS_SETUP` in your macros and set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
+It asks which parts you want and adds JKS to `printer.cfg` by itself. Then press `JKS_SETUP` in your macros and set up your slicer: [ORCA_SETUP.md](ORCA_SETUP.md).
 
 Updates then show in Mainsail and Fluidd under the Update Manager as **jks**, and Klipper restarts itself after one. JKS Engine restarts itself too, once no print is running.
 

@@ -361,6 +361,8 @@ if [ "$GIT" = 1 ] && [ "$PYOK" = 1 ] && [ -f "$CONF/moonraker.conf" ]; then
     "$PY" "$HERE/tools/jks_update_entry.py" "$CONF/moonraker.conf" "$HERE" klipper
 fi
 
+# the guide (tools/jks_root.py) adds the line itself after this, so then nobody has to be told
+if [ -n "${JKS_GUIDE:-}" ]; then say "JKS Macro is on the printer."; exit 0; fi
 if [ -z "$(jks_includes "$CONF/printer.cfg" 0)" ]; then
     say "last step, by hand: add [include jks/jks_loader.cfg] near the top of printer.cfg, then restart Klipper."
 fi

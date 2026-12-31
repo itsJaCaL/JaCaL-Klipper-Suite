@@ -123,7 +123,7 @@ try:
     code, out, left = run(h, ['n'])
     ok('no to JKS Macro: nothing changed', code == 0 and h.state() == was and 'this is what you can install' in out, out)
 
-    code, out, left = run(h, ['', '', '', 'y'])
+    code, out, left = run(h, ['', '', ''])
     cfg, user = h.read(h.conf + '/printer.cfg'), h.read(h.conf + '/jks_user/jks_user_config.cfg') or ''
     ok('everything: it all goes on', code == 0 and not left and os.path.exists(h.conf + '/jks/jks_loader.cfg') and os.path.isfile(h.dir + '/jks-deck/index.html')
        and os.path.lexists(h.nginx + '/sites-enabled/jks-deck') and 'ExecStart=' in (h.read(h.fake + '/unit') or ''), out)
@@ -141,27 +141,28 @@ try:
        and not os.path.exists(h.dir + '/jks-deck.old') and not os.path.exists(h.dir + '/jks-deck.new'), out)
 
     h = host()
-    code, out, left = run(h, ['y', 'n', 'n', 'n'])
-    ok('only the macros, and no to the line', code == 0 and not left and not os.path.exists(h.dir + '/jks-deck') and h.read(h.fake + '/unit') is None
-       and '[include' not in h.read(h.conf + '/printer.cfg') and 'Last step, yours' in out, out)
+    h.write(h.conf + '/moonraker.conf', '[server]\nport: 1\n')
+    code, out, left = run(h, ['y', 'n', 'n'])
+    ok('only the macros, and Moonraker is off: says why the line is not in', code == 0 and not left and not os.path.exists(h.dir + '/jks-deck') and h.read(h.fake + '/unit') is None
+       and '[include' not in h.read(h.conf + '/printer.cfg') and 'Last step, yours' in out and 'Moonraker does not answer' in out, out)
 
     h = host()
     Moon.breaks = True
-    code, out, left = run(h, ['y', 'n', 'n', 'y'])
+    code, out, left = run(h, ['y', 'n', 'n'])
     ok('Klipper does not like it: the old printer.cfg is back', h.read(h.conf + '/printer.cfg') == '[printer]\nkinematics: corexy\n' and 'made-up fault' in out, out)
 
     h = host()
     Moon.state = 'printing'
-    code, out, left = run(h, ['y', 'n', 'n', 'y'])
+    code, out, left = run(h, ['y', 'n', 'n'])
     ok('printing: nothing restarts', not [q for q in Moon.posts if 'restart' in q] and 'is printing' in out and '[include' not in h.read(h.conf + '/printer.cfg'), out)
 
     h = host(mainsail=False)
-    code, out, left = run(h, ['y', 'n', 'n'])
+    code, out, left = run(h, ['y', 'n'])
     ok('no Mainsail: the Deck is not offered', code == 0 and not left and 'needs Mainsail' in out and not os.path.exists(h.dir + '/jks-deck'), out)
 
     h = host()
     h.write(h.repo + '/deck/jks-deck.zip', 'half a zip')
-    code, out, left = run(h, ['y', 'y', 'n', 'n'])
+    code, out, left = run(h, ['y', 'y', 'n'])
     ok('a broken Deck: said so, the macros are on', code == 1 and 'did not work: JKS Deck' in out and os.path.exists(h.conf + '/jks/jks_loader.cfg') and not os.path.lexists(h.nginx + '/sites-enabled/jks-deck'), out)
 
     h = host()

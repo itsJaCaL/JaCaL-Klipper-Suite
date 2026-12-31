@@ -125,9 +125,21 @@ def port_open(host, port, wait=3):
         return False
 
 
+HERE = [False]           # True: this runs on the printer itself
+
+
+def api(host):
+    """On the printer itself Moonraker is asked over 127.0.0.1: it lets that in without a login, its own address not always."""
+    return '127.0.0.1' if HERE[0] and port_open('127.0.0.1', api.port) else host
+
+
+api.port = 7125
+
+
 def moonraker(host, port, path):
+    api.port = int(port or 7125)
     try:
-        with urllib.request.urlopen('http://%s:%s%s' % (host, port, path), timeout=5) as f:
+        with urllib.request.urlopen('http://%s:%s%s' % (api(host), port, path), timeout=5) as f:
             return json.loads(f.read().decode('utf-8'))['result']
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -136,13 +148,36 @@ def moonraker(host, port, path):
 def web(host, facts, path, data=None, kind=None):
     """One call to Moonraker. data makes it a POST. Raises OSError when it does not work."""
     head = {'Content-Type': kind} if kind else {}
-    req = urllib.request.Request('http://%s:%s%s' % (host, facts.get('port') or 7125, path), data=data, headers=head)
+    api.port = int(facts.get('port') or 7125)
+    req = urllib.request.Request('http://%s:%s%s' % (api(host), facts.get('port') or 7125, path), data=data, headers=head)
     with urllib.request.urlopen(req, timeout=20) as f:
         return f.read()
 
 
+def get_cfg(host, facts):
+    """printer.cfg as it is now. On the printer itself just the file, else through Moonraker."""
+    if HERE[0]:
+        with open(facts['conf'] + '/printer.cfg', 'rb') as f:
+            return f.read()
+    return web(host, facts, '/server/files/config/printer.cfg')
+
+
 def put_cfg(host, facts, data):
-    """Save printer.cfg through Moonraker and read it back. True when it is there, byte for byte."""
+    """Save printer.cfg and read it back. True when it is there, byte for byte."""
+    if HERE[0]:
+        path = os.path.realpath(facts['conf'] + '/printer.cfg')
+        try:
+            with open(path + '.jks-new', 'wb') as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            shutil.copystat(path, path + '.jks-new')
+            os.replace(path + '.jks-new', path)
+            return get_cfg(host, facts) == data
+        except OSError:
+            if os.path.exists(path + '.jks-new'):
+                os.remove(path + '.jks-new')
+            return False
     edge = 'jks%d' % time.time()
     while edge.encode() in data:
         edge += 'x'
@@ -174,22 +209,27 @@ def restart(host, facts, with_jks):
     return 'it was not ready after %d seconds (%s)' % (WAIT, info.get('state') or 'no answer')
 
 
-def add_line(host, facts):
-    """Put the include line in printer.cfg. Undone when Klipper does not start with it. True when JKS runs."""
+def add_line(host, facts, sure=False):
+    """Put the include line in printer.cfg. Undone when Klipper does not start with it. True when JKS runs. sure: don't ask."""
     if not facts['moonraker']:
+        say("Moonraker does not answer, so I can't see if Klipper starts with JKS, and I leave printer.cfg alone.")
         return False
     try:
-        old = web(host, facts, '/server/files/config/printer.cfg')
-        web(host, facts, '/server/files/config/jks/jks_loader.cfg')        # the same folder JKS went into
-    except OSError:
+        old = get_cfg(host, facts)
+        if not HERE[0]:
+            web(host, facts, '/server/files/config/jks/jks_loader.cfg')    # the same folder JKS went into
+    except OSError as e:
+        say('I could not read printer.cfg (%s), so I leave it alone.' % e)
         return False
     if any(line.strip().startswith(b'[include jks/') for line in old.splitlines()):
         return False                                    # not the way it was seen before, so a person should look
     if (moonraker(host, facts.get('port') or 7125, '/printer/info') or {}).get('state') != 'ready':
         say("Klipper is not running well right now, so I leave printer.cfg alone: afterwards nobody could tell what broke it.")
         return False
-    say('One line has to go at the top of printer.cfg:  %s' % INCLUDE)
-    if not yes('Add it and restart Klipper now? If Klipper does not start, the old file goes back'):
+    say('Putting one line at the top of printer.cfg:  %s' % INCLUDE)
+    if sure:
+        say('If Klipper does not start with it, your old file goes back by itself.')
+    elif not yes('Add it and restart Klipper now? If Klipper does not start, the old file goes back'):
         return False
     not_printing(host, facts)
     end = b'\r\n' if b'\r\n' in old else b'\n'
@@ -203,7 +243,7 @@ def add_line(host, facts):
             return True
     say('that did not work: %s' % why)
     try:
-        if why.startswith('printer.cfg') and web(host, facts, '/server/files/config/printer.cfg') == old:
+        if why.startswith('printer.cfg') and get_cfg(host, facts) == old:
             raise Stop('your printer.cfg is as it was. Is the disk full? JKS is on the printer but not switched on.')
     except OSError:
         pass
@@ -488,6 +528,7 @@ def in_memory(path):
 def finish(host, conf):
     """The end of install.sh on a Raspberry Pi: the line in printer.cfg, Klipper, and Moonraker for its update list."""
     facts = {'conf': conf, 'port': '7125'}
+    HERE[0] = True
     try:
         with open(os.path.join(conf, 'moonraker.conf'), encoding='utf-8', errors='replace') as f:
             m = re.search(r'(?ms)^\[server\][^\[]*?^port[ \t]*[:=][ \t]*(\d+)', f.read())
@@ -500,11 +541,11 @@ def finish(host, conf):
     if not facts['moonraker']:
         raise Stop('Moonraker does not answer on port %s. Last step, yours: add  %s  near the top of printer.cfg, then restart Moonraker and Klipper.' % (facts['port'], INCLUDE))
     if on:
-        if yes('Restart Klipper now, so it uses this JKS?'):
+        if ask('Restart Klipper now, so it uses this JKS? [Y/n]').lower() in ('', 'y', 'yes'):
             not_printing(host, facts)
             bad = restart(host, facts, True)
             say('Klipper is ready.' if not bad else 'Klipper says: %s' % bad)
-    elif not add_line(host, facts):
+    elif not add_line(host, facts, True):
         say('Last step, yours: add  %s  near the top of printer.cfg, then restart Klipper.' % INCLUDE)
     update_list(host, facts)
     return 0
@@ -529,7 +570,7 @@ def install(remote, facts, no_engine=False, sure=False):
         flag, conf = ' --no-engine' if no_engine else '', quote('--config=' + facts['conf'])
         if not sure and not yes('Install JKS now?'):
             raise Stop('nothing was installed. Your config was not touched.')
-        code, out, bad = remote.run('cd %s && sh ./install_root.sh%s %s' % (quote(REPO), flag, conf))
+        code, out, bad = remote.run('cd %s && JKS_GUIDE=1 sh ./install_root.sh%s %s' % (quote(REPO), flag, conf))
         print(out.rstrip())
         if code:
             raise Stop('the installer stopped. %s' % bad[-300:])
@@ -552,7 +593,7 @@ def install(remote, facts, no_engine=False, sure=False):
         else 'Macros only, no JKS Engine.')
     if not sure and not yes('Install JKS now?'):
         raise Stop('JKS is on the printer in %s but not installed. Your config was not touched.' % where)
-    code, out, bad = remote.run('cd %s && sh ./install_root.sh%s %s' % (quote(where), flag, conf))
+    code, out, bad = remote.run('cd %s && JKS_GUIDE=1 sh ./install_root.sh%s %s' % (quote(where), flag, conf))
     print(out.rstrip())
     if code:
         raise Stop('the installer stopped. %s' % bad[-300:])
@@ -695,7 +736,7 @@ def root_paths():
 
 def go(a):
     say('JKS root guide. It has only run on one real pad so far, so stay with the printer.')
-    here = a.host == 'here'
+    here = HERE[0] = a.host == 'here'
     if here:
         a.host = own_address()
     elif not shutil.which('ssh') and not os.environ.get('JKS_SSH'):
@@ -754,15 +795,15 @@ def go(a):
         if not pad and not yes('Go on with only the JKS macros?'):
             raise Stop('nothing was changed. Run this again any time, it carries on from there.')
     not_printing(host, facts)
-    if not yes('Save a backup %s, then put JKS on it?' % ('in %s' % os.path.abspath(a.folder) if here else 'on this PC')):
+    if not want and not yes('Save a backup %s, then put JKS on it?' % ('in %s' % os.path.abspath(a.folder) if here else 'on this PC')):
         raise Stop('nothing was changed.')
     path = backup(remote, facts, a.folder)
     if pad:
         put_moonraker(host, remote, facts, deck)
     install(remote, facts, a.no_engine, bool(want))
     say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % ('here' if here else host, os.path.abspath(path) if here else path))
-    if facts.get('included') != '1' and not add_line(host, facts):
-        say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg as shown above, then restart Klipper.')
+    if facts.get('included') != '1' and not add_line(host, facts, bool(want)):
+        say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg near the top, then restart Klipper.')
     if facts['moonraker'] and not pad and (not want or 'deck' in want):
         deck = a.deck or parts.deck_file()
         if deck:

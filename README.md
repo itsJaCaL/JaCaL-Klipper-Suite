@@ -62,7 +62,7 @@ The same for every printer: a Raspberry Pi, or a Creality with root on (K1, K2, 
    JKS: Install JKS Engine? [Y/n]
    ```
 
-4. It asks if it may add JKS to your `printer.cfg` and restart Klipper. Say yes. If Klipper doesn't start with it, your old file goes back by itself.
+4. The rest goes by itself: it adds JKS to your `printer.cfg` and restarts Klipper. If Klipper doesn't start with it, your old file goes back.
 
 5. Said yes to JKS Deck? Open `http://YOUR-PRINTER-IP:7140`.
 

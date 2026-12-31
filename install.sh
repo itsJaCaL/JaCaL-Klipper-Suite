@@ -17,7 +17,7 @@
 #     moonraker.conf, so Mainsail and Fluidd show JKS in the update list
 #   - JKS Deck: puts the page on port 7140, next to the page you have
 #   - JKS Engine: starts it as a service (engine/install.sh)
-#   - asks before it adds the JKS line to printer.cfg. If Klipper does not start with it, the old file goes back
+#   - adds the JKS line to printer.cfg and restarts Klipper. If Klipper does not start with it, the old file goes back
 # On a Creality it hands over to tools/jks_root.py, which does the same there and makes a backup first.
 
 # Creality's own system has no bash. With bash on the first line it only said "install.sh: not found" there.
@@ -166,7 +166,7 @@ if [ "$DECK" = 1 ]; then
     fi
 fi
 
-# ---- printer.cfg, Klipper and Moonraker: only with somebody there to say yes
+# ---- printer.cfg, Klipper and Moonraker: only with somebody there to see it
 if [ "$ASK" = 1 ]; then
     python3 "$HERE/tools/jks_root.py" here --finish --config="$CONF" || true
 elif ! grep -Eqs "^\[include +(\./)?jks/(jks_loader|\*)\.cfg *\]" "$CONF/printer.cfg"; then
