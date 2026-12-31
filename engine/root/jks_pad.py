@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Moonraker and JKS Deck on a rooted printer or pad that has neither. The root guide (tools/jks_root.py) sends this over
+"""Moonraker and JKS Deck on a rooted printer or pad that has neither, or only JKS Deck when Moonraker is there already
+(a Sonic Pad on Creality's firmware). The root guide (tools/jks_root.py) sends this over
 together with Moonraker itself and runs it. Nothing is compiled and nothing is downloaded on the printer.
 
     python3 jks_pad.py install --conf /usr/data/printer_data/config --uds /tmp/klippy_uds --service initd
+    python3 jks_pad.py install-page --conf /mnt/UDISK/printer_config --port 7125 --service procd     (only JKS Deck)
     python3 jks_pad.py remove  --conf /usr/data/printer_data/config --service initd
     python3 jks_pad.py run     --data /usr/data/printer_data        (what the service does)
+    python3 jks_pad.py page    --conf /mnt/UDISK/printer_config --port 7125                          (the same, only JKS Deck)
 
 install starts it, looks if Moonraker really talks to Klipper, and takes everything out again when it does not.
 remove leaves moonraker.conf and Moonraker's own data (history, settings).
@@ -60,7 +63,7 @@ trusted_clients:
 [history]
 '''
 INITD = '''#!/bin/sh
-# Moonraker and JKS Deck, put here by the JKS root guide. Take it out with: %(py)s %(here)s/jks_pad.py remove
+# %(what)s, put here by the JKS root guide. Take it out with: %(py)s %(here)s/jks_pad.py remove
 PIDFILE=/var/run/jks_pad.pid
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 case "$1" in
@@ -75,7 +78,7 @@ case "$1" in
 esac
 '''
 PROCD = '''#!/bin/sh /etc/rc.common
-# Moonraker and JKS Deck, put here by the JKS root guide. Take it out with: %(py)s %(here)s/jks_pad.py remove
+# %(what)s, put here by the JKS root guide. Take it out with: %(py)s %(here)s/jks_pad.py remove
 START=98
 STOP=11
 USE_PROCD=1
@@ -86,9 +89,9 @@ start_service() {
     procd_close_instance
 }
 '''
-UNIT = '''# Moonraker and JKS Deck, put here by the JKS root guide. Take it out with: %(py)s %(here)s/jks_pad.py remove
+UNIT = '''# %(what)s, put here by the JKS root guide. Take it out with: %(py)s %(here)s/jks_pad.py remove
 [Unit]
-Description=Moonraker and JKS Deck
+Description=%(what)s
 After=network-online.target
 Wants=network-online.target
 
@@ -176,11 +179,11 @@ class DeckServer(http.server.ThreadingHTTPServer):
         pass                                            # a browser that hung up
 
 
-def port_of(data):
-    """The port in moonraker.conf, so changing it there is enough."""
+def port_of(conf, other=7125):
+    """The port in moonraker.conf, so changing it there is enough. other: when that file is not in this folder."""
     on = False
     try:
-        with open(os.path.join(data, 'config', 'moonraker.conf'), encoding='utf-8', errors='replace') as f:
+        with open(os.path.join(conf, 'moonraker.conf'), encoding='utf-8', errors='replace') as f:
             for line in f:
                 line = line.split('#')[0].strip()
                 if line.startswith('['):
@@ -190,7 +193,18 @@ def port_of(data):
                     return int(v)
     except OSError:
         pass
-    return 7125
+    return other
+
+
+def run_page(a):
+    """Only JKS Deck. Moonraker belongs to the printer, so nothing here touches it."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    Deck.root, Deck.port = os.path.realpath(os.path.join(HERE, 'deck')), port_of(a.conf, a.port)
+    try:
+        server = DeckServer(('0.0.0.0', a.deck_port), Deck)
+    except OSError as e:
+        raise Stop('JKS Deck has no port: %s' % e)
+    server.serve_forever()
 
 
 def run(a):
@@ -203,7 +217,7 @@ def run(a):
 
     signal.signal(signal.SIGTERM, end)
     signal.signal(signal.SIGINT, end)
-    Deck.root, Deck.port = os.path.realpath(os.path.join(HERE, 'deck')), port_of(a.data)
+    Deck.root, Deck.port = os.path.realpath(os.path.join(HERE, 'deck')), port_of(os.path.join(a.data, 'config'))
     if os.path.isfile(Deck.root + '/index.html'):
         try:
             threading.Thread(target=DeckServer(('0.0.0.0', a.deck_port), Deck).serve_forever, daemon=True).start()
@@ -291,7 +305,7 @@ def install(a):
     try:
         with open(conf + '/moonraker.conf', 'w') as f:
             f.write(CONF % {'port': a.port, 'uds': a.uds})
-        words = {'py': sys.executable, 'here': HERE, 'run': '%s %s/jks_pad.py run --data %s --deck-port %d' % (sys.executable, HERE, data, a.deck_port)}
+        words = {'what': 'Moonraker and JKS Deck', 'py': sys.executable, 'here': HERE, 'run': '%s %s/jks_pad.py run --data %s --deck-port %d' % (sys.executable, HERE, data, a.deck_port)}
         with open(path, 'w') as f:
             f.write(text % words)
         os.chmod(path, 0o644 if a.service == 'systemd' else 0o755)
@@ -337,17 +351,65 @@ def install(a):
         raise Stop('%s. Everything it added is taken out again.%s' % (why, ' From its log: ' + log if log else ''))
 
 
+def install_page(a):
+    conf = a.conf.rstrip('/')
+    path, text = SYS + SERVICES[a.service][0], SERVICES[a.service][1]
+    if not os.path.isfile(HERE + '/deck/index.html'):
+        raise Stop('there is no JKS Deck in %s/deck.' % HERE)
+    if not os.path.isfile(conf + '/printer.cfg'):
+        raise Stop('there is no printer.cfg in %s.' % a.conf)
+    if os.path.exists(path):
+        raise Stop('%s is there already.' % path)
+    if ' ' in HERE + conf:
+        raise Stop('a folder name with a space in it does not work here.')
+    port = port_of(conf, a.port)
+    if get(port, '/server/info') is None:
+        raise Stop('Moonraker does not answer on port %d.' % port)
+    if not free_port(a.deck_port):
+        raise Stop('something else uses port %d already.' % a.deck_port)
+    why = 'it was stopped'
+    try:
+        with open(path, 'w') as f:
+            f.write(text % {'what': 'JKS Deck', 'py': sys.executable, 'here': HERE, 'run': '%s %s/jks_pad.py page --conf %s --port %d --deck-port %d'
+                            % (sys.executable, HERE, conf, a.port, a.deck_port)})
+        os.chmod(path, 0o644 if a.service == 'systemd' else 0o755)
+        service(a.service, 'start')
+        end, why = time.time() + min(a.wait, 30), 'JKS Deck did not start'
+        while why and time.time() < end:
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:%d/config.json' % a.deck_port, timeout=5) as f:
+                    if json.loads(f.read().decode('utf-8')).get('port') == port:
+                        why = ''
+            except (OSError, ValueError):
+                time.sleep(1)
+        if not why:
+            service(a.service, 'enable')
+            say('JKS Deck is on port %d. It uses the Moonraker that was there, on port %d.' % (a.deck_port, port))
+    except OSError as e:
+        why = str(e)
+    finally:
+        if why:
+            take_out(a.service, path)
+    if why:
+        raise Stop('%s. It is taken out again.' % why)
+
+
 def remove(a):
     path = SYS + SERVICES[a.service][0]
     if not os.path.exists(path):
         raise Stop('there is no %s, so there is nothing to take out.' % path)
+    with open(path) as f:
+        only = 'jks_pad.py page ' in f.read()
     take_out(a.service, path)
-    say('Moonraker and JKS Deck are off. Kept: moonraker.conf, the history, and the files in %s.' % HERE)
+    if only:
+        say('JKS Deck is off. Moonraker was not touched. The files are still in %s.' % HERE)
+    else:
+        say('Moonraker and JKS Deck are off. Kept: moonraker.conf, the history, and the files in %s.' % HERE)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('what', choices=('install', 'remove', 'run'))
+    ap.add_argument('what', choices=('install', 'install-page', 'remove', 'run', 'page'))
     ap.add_argument('--conf', default='')
     ap.add_argument('--data', default='')
     ap.add_argument('--uds', default='')
@@ -357,7 +419,7 @@ def main():
     ap.add_argument('--wait', type=int, default=120)
     a = ap.parse_args()
     try:
-        return {'install': install, 'remove': remove, 'run': run}[a.what](a) or 0
+        return {'install': install, 'install-page': install_page, 'remove': remove, 'run': run, 'page': run_page}[a.what](a) or 0
     except Stop as e:
         say('STOPPED - %s' % e)
         return 1

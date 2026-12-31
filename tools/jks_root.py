@@ -8,6 +8,9 @@ Sonic Pad. Run it on your PC, next to the printer:
     python tools/jks_root.py 192.168.1.50 --backup     only save a backup to this PC
     python tools/jks_root.py 192.168.1.50 --restore jks-root-backups/FILE.tar.gz
 
+No PC with Python? Run it on the pad itself, with the word here in place of the address (needs Python 3.7 there):
+    python3 tools/jks_root.py here
+
 Root is a setting on the screen that Creality made. This shows you where it is and what it can cost you,
 then: looks at the printer, saves your config on this PC, puts Moonraker and JKS Deck (the page in your browser) on it
 when it has none, sends JKS over, installs it, and adds its one line to printer.cfg. If Klipper does not start with it, the old printer.cfg goes back by itself. It asks before
@@ -24,6 +27,7 @@ import argparse
 import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import socket
@@ -193,12 +197,27 @@ def add_line(host, facts):
                '%s at the top, save and restart. Or use --restore with the backup.' % INCLUDE)
 
 
+def own_address():
+    """This pad's address on the network, for "here": what ssh came in on, or else what it would go out with."""
+    came = (os.environ.get('SSH_CONNECTION') or '').split()
+    if len(came) == 4:
+        return came[2].replace('::ffff:', '')
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(('192.0.2.1', 9))         # sends nothing
+            return s.getsockname()[0]
+        except OSError:
+            return '127.0.0.1'
+
+
 class Remote:
     def __init__(self, host, user, port):
         self.old_keys = False
-        self.host, self.user, self.port = host, user, port
+        self.host, self.user, self.port, self.here = host, user, port, False
 
     def cmd(self, line):
+        if self.here:
+            return ['sh', '-c', line]
         ssh = os.environ.get('JKS_SSH')                 # only for the tests
         base = json.loads(ssh) if ssh else ['ssh', '-p', str(self.port), '-o', 'ConnectTimeout=10']
         if self.old_keys and not ssh:
@@ -245,6 +264,8 @@ def look(remote, conf):
             facts['klipper'].append(m.group(2))
         elif m:
             facts[m.group(1)] = m.group(2)
+    if facts.get('conf'):
+        facts['conf'] = posixpath.normpath(facts['conf'])      # a Sonic Pad starts Klipper with /mnt/UDISK//printer_config
     if 'end' not in facts:
         raise Stop('could not look at the printer: %s' % ((bad or text).strip()[-300:] or 'no answer'))
     return facts
@@ -333,7 +354,7 @@ def backup(remote, facts, folder):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, '%s-%s.tar.gz' % (re.sub(r'[^\w.-]', '_', remote.host), time.strftime('%Y%m%d-%H%M%S')))
     part = path + '.part'
-    say('saving %s to this PC' % ' and '.join(names))
+    say('saving %s to %s' % (' and '.join(names), os.path.abspath(folder) if remote.here else 'this PC'))
     try:
         with open(part, 'w+b') as f:
             # tar would save a folder that is a link as just the link, so then it gets what is in the folder
@@ -494,6 +515,53 @@ def put_moonraker(host, remote, facts, deck):
         say('open http://%s:7140 in your browser: that is JKS Deck.' % host)
 
 
+def put_page(host, remote, facts, deck):
+    """JKS Deck next to a Moonraker that was there already, like on a Sonic Pad with Creality's firmware. JKS is on by now,
+    so a problem here is only told."""
+    port = facts.get('port') or '7125'
+    if port_open(host, 7140):
+        say('JKS Deck: something already answers on port 7140, so nothing was added. Try http://%s:7140' % host)
+        return
+    if facts.get('service') not in ('initd', 'procd', 'systemd'):
+        return
+    file = (moonraker(host, port, '/printer/info') or {}).get('config_file') or ''
+    if file and posixpath.dirname(posixpath.normpath(file)) != facts['conf'][len(facts.get('sys', '')):]:
+        say('JKS Deck: Moonraker on port %s belongs to %s, not to %s, so nothing was added.' % (port, file, facts['conf']))
+        return
+    if not yes("Put JKS Deck on it too, at http://%s:7140? Your normal page and Moonraker stay as they are" % host):
+        return
+    try:
+        data = parts.pack(deck, moon=False)
+    except parts.Stop as e:
+        say('JKS Deck is not on it: %s' % e)
+        return
+    where = home_for(facts).rsplit('/', 1)[0] + '/jks-pad'
+    say('sending JKS Deck to %s (%d KB)' % (where, len(data) // 1024))
+    code, out, bad = remote.run(
+        'd=%s; if [ -e "$d" ]; then echo JKSTHERE; exit 0; fi; mkdir -p "$d" && cd "$d" && gzip -dc | tar xf - && '
+        'python3 jks_pad.py install-page --conf %s --port %s --service %s; r=$?; '
+        'if [ $r != 0 ]; then cd / && rm -rf "$d"; fi; exit $r' % (quote(where), quote(facts['conf']), quote(str(port)), facts['service']), data)
+    if 'JKSTHERE' in out:
+        say('%s is there already, so nothing was changed. To start over, take it out first:  python3 %s/jks_pad.py remove --service %s  '
+            'and delete that folder.' % (where, where, facts['service']))
+        return
+    print(out.rstrip())
+    if code:
+        say('JKS Deck is not on it, the rest is as it was. %s' % bad[-300:])
+        return
+    say('open http://%s:7140 in your browser: that is JKS Deck.' % host)
+    # the page is on another port than Moonraker, and Moonraker decides if that is allowed
+    page = 'http://%s:7140' % host
+    try:
+        with urllib.request.urlopen(urllib.request.Request('http://%s:%s/server/info' % (host, port), headers={'Origin': page}), timeout=5) as f:
+            let_in = f.headers.get('Access-Control-Allow-Origin') in (page, '*')
+    except OSError:
+        let_in = False
+    if not let_in:
+        say("Moonraker does not let that page in yet. Add this line under cors_domains: in [authorization] in moonraker.conf and "
+            "restart Moonraker:  %s" % page)
+
+
 def root_paths():
     """The three kinds of device, for someone deciding whether they can root it at all.
     Prints only; adds no ssh call and asks nothing."""
@@ -518,12 +586,15 @@ def root_paths():
 
 def go(a):
     say('JKS root guide. Tested on fake printers only so far, so stay with the printer.')
-    if not shutil.which('ssh') and not os.environ.get('JKS_SSH'):
+    here = a.host == 'here'
+    if here:
+        a.host = own_address()
+    elif not shutil.which('ssh') and not os.environ.get('JKS_SSH'):
         raise Stop('this PC has no ssh. Windows: Settings > System > Optional features > OpenSSH Client.')
     host = a.host or ask("The printer's address (on its network screen, like 192.168.1.50):")
     if not re.match(r'^[A-Za-z0-9][A-Za-z0-9.:_-]*$', host):
         raise Stop('that is not an address.')
-    if not port_open(host, a.ssh_port):
+    if not here and not port_open(host, a.ssh_port):
         if a.check:
             say('ssh is closed on %s, so root is not switched on yet (or this device cannot be rooted this way).' % host)
             root_paths()
@@ -532,8 +603,12 @@ def go(a):
         if a.backup or a.restore:
             raise Stop('ssh is closed on %s. Run this without options and it shows how to switch root on.' % host)
         guide(host)
-    say('ssh is open. Log in with the user "%s" and the password the screen showed. You type it into ssh, once for each step.' % a.user)
+    if here:
+        say('Working on this pad itself, %s.' % host)
+    else:
+        say('ssh is open. Log in with the user "%s" and the password the screen showed. You type it into ssh, once for each step.' % a.user)
     remote = Remote(host, a.user, a.ssh_port)
+    remote.here = here
     facts = look(remote, a.config)
     report(host, facts)
     check_ok(facts)
@@ -566,21 +641,25 @@ def go(a):
         if not pad and not yes('Go on with only the JKS macros?'):
             raise Stop('nothing was changed. Run this again any time, it carries on from there.')
     not_printing(host, facts)
-    if not yes('Save a backup on this PC, then send JKS over?'):
+    if not yes('Save a backup %s, then put JKS on it?' % ('in %s' % os.path.abspath(a.folder) if here else 'on this PC')):
         raise Stop('nothing was changed.')
     path = backup(remote, facts, a.folder)
     if pad:
         put_moonraker(host, remote, facts, deck)
     install(remote, facts, a.no_engine)
-    say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % (host, path))
+    say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % ('here' if here else host, os.path.abspath(path) if here else path))
     if facts.get('included') != '1' and not add_line(host, facts):
         say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg as shown above, then restart Klipper.')
+    if facts['moonraker'] and not pad:
+        deck = a.deck or parts.deck_file()
+        if deck:
+            put_page(host, remote, facts, deck)
     return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('host', nargs='?', default='')
+    ap.add_argument('host', nargs='?', default='', help='its address, or the word here when you run this on the pad itself')
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--backup', action='store_true')
     ap.add_argument('--no-engine', action='store_true', help='install the macros only, not JKS Engine')

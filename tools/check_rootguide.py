@@ -184,6 +184,9 @@ def clear():
     shutil.rmtree(BK, True)
 
 
+# most checks here are about JKS itself, so the guide has no Deck to offer until the part about the Deck
+own_deck, jr.parts.deck_file = jr.parts.deck_file, lambda: ''
+
 # looking changes nothing
 root, conf = fake('/usr/data/printer_data')
 a = snap(root)
@@ -322,8 +325,69 @@ for what, kw, word in (('it is there but off', {'conffile': True}, 'not running'
     a = snap(root)
     code, out, _ = run(answers=['n'])
     ok('no Moonraker, %s: says why and asks' % what, code == 1 and word in out and snap(root) == a)
-jr.parts.pack, jr.parts.deck_file, jr.MOON_PORT = real_pack, real_deck, 7125
+jr.parts.pack, jr.parts.deck_file, jr.MOON_PORT = real_pack, own_deck, 7125
+# run on the pad itself, whose Klipper was started with // in the path like on a real Sonic Pad
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+clear()
+os.environ.update(JKS_SSH=json.dumps(['false']), SSH_CONNECTION='10.0.0.9 5000 127.0.0.1 22')
+code, out, _ = run('--check', '--config=' + root + '/mnt/UDISK//printer_config', port=SHUT)      # run() gives an address, and that needs ssh
+ok('an address still needs ssh', code == 1)
+real_main, jr.main = jr.main, lambda argv: real_main(['here'] + argv[1:])
+code, out, _ = run('--check', '--config=' + root + '/mnt/UDISK//printer_config', port=SHUT)
+ok('here: looks at the pad without ssh', code == 0 and 'this pad itself, 127.0.0.1' in out and 'config folder:   %s\n' % conf in out)
+code, out, left = run('--config=' + root + '/mnt/UDISK//printer_config', answers=['y', 'y', 'n'], port=SHUT)
+ok('here: backup and install', code == 0 and not left and len(backups()) == 1 and os.path.exists(conf + '/jks/jks_loader.cfg') and 'jks_root.py here --restore' in out)
+jr.main = real_main
+os.environ['JKS_SSH'] = json.dumps(['sh', WRAP])
+del os.environ['SSH_CONNECTION']
+clear()
 ok('the Deck that comes with JKS is found and fits', os.path.isfile(jr.parts.deck_file()) and {'index.html', 'config.json'} <= set(jr.parts.files_in(open(os.path.join(jr.parts.REPO, 'deck', 'jks-deck.zip'), 'rb').read(), '.zip')))
+# a pad with its own Moonraker, like a stock Sonic Pad: only the page goes next to it. check_pad.py runs the real page.
+page_fails = [False]
+
+
+def page_pack(deck='', moon=True):
+    PAD['deck'], PAD['moon'] = deck, moon
+    text = "import sys\nprint('JKS: ' + ' '.join(sys.argv[1:]))\nsys.exit(%d)\n" % page_fails[0]
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as t:
+        i = tarfile.TarInfo('jks_pad.py')
+        i.size = len(text)
+        t.addfile(i, io.BytesIO(text.encode()))
+    return buf.getvalue()
+
+
+jr.parts.pack, jr.parts.deck_file, real_open = page_pack, lambda: '/x/jks-deck.zip', jr.port_open
+jr.port_open = lambda host, port, wait=3: port != 7140 and real_open(host, port, wait)
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+open(root + '/etc/rc.common', 'w').close()
+clear()
+old = open(conf + '/moonraker.conf').read()
+code, out, left = run(answers=['y', 'y', 'y'])
+ok('stock Sonic Pad: the Deck goes next to its Moonraker', code == 0 and not left and 'install-page --conf %s --port %d --service procd' % (conf, moon.server_port) in out
+   and 'that is JKS Deck' in out and PAD['moon'] is False and os.path.exists(root + '/mnt/UDISK/jks-pad/jks_pad.py'))
+ok('stock Sonic Pad: its moonraker.conf is as it was', open(conf + '/moonraker.conf').read() == old)
+ok('stock Sonic Pad: says what to add when Moonraker keeps the page out', 'cors_domains' in out and 'http://127.0.0.1:7140' in out)
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('stock Sonic Pad: again: the folder is left alone', code == 0 and 'there already' in out)
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+code, out, _ = run(answers=['y', 'y', 'n'])
+ok('stock Sonic Pad: no to the Deck: JKS is on, no Deck', code == 0 and os.path.exists(conf + '/jks') and not os.path.exists(root + '/mnt/UDISK/jks-pad'))
+page_fails[0] = True
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+code, out, _ = run(answers=['y', 'y', 'y'])
+ok('stock Sonic Pad: the Deck fails: JKS stays, its folder goes', code == 0 and 'JKS Deck is not on it' in out and os.path.exists(conf + '/jks') and not os.path.exists(root + '/mnt/UDISK/jks-pad'))
+page_fails[0] = False
+real_moon, jr.moonraker = jr.moonraker, lambda h, p, path: dict(real_moon(h, p, path) or {}, config_file='/mnt/UDISK/other/printer.cfg') if path == '/printer/info' else real_moon(h, p, path)
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+code, out, _ = run(answers=['y', 'y'])
+ok("another printer's Moonraker: no Deck on it", code == 0 and 'belongs to /mnt/UDISK/other/printer.cfg' in out and not os.path.exists(root + '/mnt/UDISK/jks-pad'))
+jr.moonraker = real_moon
+jr.port_open = lambda host, port, wait=3: port == 7140 or real_open(host, port, wait)
+root, conf = fake('/mnt/UDISK', folder='printer_config')
+code, out, _ = run(answers=['y', 'y'])
+ok('port 7140 in use: nothing added', code == 0 and 'already answers on port 7140' in out and not os.path.exists(root + '/mnt/UDISK/jks-pad'))
+jr.port_open, jr.parts.pack, jr.parts.deck_file = real_open, real_pack, lambda: ''
 ok('no word about other people\'s scripts', 'Helper' not in open(jr.__file__, encoding='utf-8').read())
 root, conf = fake('/usr/data/printer_data', port=1)
 a = snap(root)

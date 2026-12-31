@@ -154,6 +154,58 @@ def snap(d):
     return sorted(os.path.relpath(os.path.join(p, x), d) for p, ds, fs in os.walk(d) for x in ds + fs)
 
 
+def page_only(pack, port):
+    """Only the Deck, next to a Moonraker that was there already (a Sonic Pad on Creality's firmware)."""
+    root = T + '/pad'
+    home, conf, svc = root + '/mnt/UDISK/jks-pad', root + '/mnt/UDISK/printer_config', root + '/etc/init.d/S98jks_pad'
+    for d in (home, conf, root + '/etc/init.d'):
+        os.makedirs(d)
+    with open(conf + '/printer.cfg', 'w') as f:
+        f.write('[printer]\n')
+    small = parts.pack(T + '/deck.zip', moon=False)
+    with tarfile.open(fileobj=io.BytesIO(small), mode='r:gz') as t:
+        names = t.getnames()
+        t.extractall(home)
+    ok('only the Deck: Moonraker is not in the bundle', 'jks_pad.py' in names and 'deck/index.html' in names and not any(x.startswith(('moonraker/', 'site/', 'stand_ins/')) for x in names))
+    with open(home + '/jks_pad.py') as f:
+        text = f.read()
+    with open(home + '/jks_pad.py', 'w') as f:
+        f.write(text.replace('/var/run/jks_pad.pid', T + '/pid2'))
+    deck, env = spare(), dict(os.environ, JKS_SYSROOT=root)
+
+    def pad(what, p=port, kind='initd'):
+        r = subprocess.run([PY, home + '/jks_pad.py', what, '--conf', conf, '--service', kind, '--port', str(p), '--deck-port', str(deck), '--wait', '10'],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return r.returncode, r.stdout.decode('utf-8', 'replace')
+
+    before = snap(root)
+    code, out = pad('install-page', spare())
+    ok('only the Deck: no Moonraker on that port: nothing changed', code == 1 and 'does not answer' in out and snap(root) == before, out)
+    code, out = pad('install-page')
+    ok('only the Deck: goes on', code == 0 and 'JKS Deck is on port %d' % deck in out and os.path.exists(svc), out)
+    ok('only the Deck: the page knows the port', json.loads(call(deck, '/config.json')[1].decode() or '{}').get('port') == port)
+    ok('only the Deck: Moonraker lets the page in', call(port, '/server/info', head={'Origin': 'http://127.0.0.1:%d' % deck})[2].get('Access-Control-Allow-Origin') == 'http://127.0.0.1:%d' % deck)
+    ok('only the Deck: not a second time', pad('install-page')[0] == 1 and call(deck, '/')[0] == 200)
+    code, out = pad('remove')
+    time.sleep(1)
+    ok('only the Deck: comes off, Moonraker goes on', code == 0 and 'Moonraker was not touched' in out and not os.path.exists(svc) and call(deck, '/')[0] == 0 and call(port, '/server/info')[0] == 200, out)
+    # procd: no rc.common here, so a small one starts what the script asks for
+    with open(T + '/procd.sh', 'w') as f:
+        f.write('procd_open_instance() { :; }\nprocd_close_instance() { :; }\nprocd_set_param() { if [ "$1" = command ]; then shift; "$@" & echo $! > %s; fi; }\n. "$1"\nstart_service\n' % (T + '/pid3'))
+    sys.path.insert(0, home)
+    import jks_pad
+    words = {'what': 'JKS Deck', 'py': PY, 'here': home, 'run': '%s %s/jks_pad.py page --conf %s --port %d --deck-port %d' % (PY, home, conf, port, deck)}
+    with open(T + '/procd_script', 'w') as f:
+        f.write(jks_pad.PROCD % words)
+    subprocess.call(['sh', T + '/procd.sh', T + '/procd_script'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(20):
+        if call(deck, '/')[0] == 200:
+            break
+        time.sleep(0.25)
+    ok('only the Deck: the procd script starts it', call(deck, '/')[0] == 200)
+    os.kill(int(open(T + '/pid3').read()), signal.SIGTERM)
+
+
 def main():
     forms()
     z = io.BytesIO()
@@ -257,6 +309,7 @@ def main():
         ok('it comes back after a crash', call(port, '/server/info')[0] == 200)
         code, out = pad('install')
         ok('no second one', code == 1 and 'already' in out and call(port, '/server/info')[0] == 200, out)
+        page_only(pack, port)
     finally:
         code, out = pad('remove')
     time.sleep(4)

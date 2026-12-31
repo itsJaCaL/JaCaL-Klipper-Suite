@@ -18,6 +18,17 @@ The second line asks for the printer's password. It copies Mainsail's nginx site
 back out if nginx doesn't accept it. Then open `http://<printer>:7140`. To take it off:
 `sudo sh ~/JaCaL-Klipper-Suite/deck/deck_site.sh --remove`.
 
+## Put it on a rooted Sonic Pad or printer with Creality's own system
+
+There is no Mainsail or systemd there, so the lines above don't work. Run the root guide on your PC instead, and say yes when
+it asks about JKS Deck:
+
+    python tools/jks_root.py YOUR_IP
+
+It runs on port 7140 as a small service of its own and uses the Moonraker that is on the pad. Open it with the pad's IP address,
+not a name. Not run on a real pad yet, and Creality's Moonraker can be too old for some pages. To take it off, on the pad:
+`python3 /mnt/UDISK/jks-pad/jks_pad.py remove --service procd`.
+
 ## Build it yourself
 
     git -c core.autocrlf=false clone --depth 1 -b v2.20.0 https://github.com/mainsail-crew/mainsail.git

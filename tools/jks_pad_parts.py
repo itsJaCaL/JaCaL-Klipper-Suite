@@ -111,12 +111,14 @@ def deck_file():
     return ''
 
 
-def pack(deck=''):
-    """Everything for the printer's jks-pad folder as a tar.gz."""
-    files = {'moonraker/' + k: v for k, v in moon_files().items()}
-    files.update(('site/' + k, v) for k, v in site_files().items())
+def pack(deck='', moon=True):
+    """Everything for the printer's jks-pad folder as a tar.gz. moon=False: only the page, nothing is downloaded."""
+    files = {}
+    if moon:
+        files = {'moonraker/' + k: v for k, v in moon_files().items()}
+        files.update(('site/' + k, v) for k, v in site_files().items())
     root = os.path.join(REPO, 'engine', 'root')
-    for d, _, fs in os.walk(os.path.join(root, 'stand_ins')):
+    for d, _, fs in os.walk(os.path.join(root, 'stand_ins')) if moon else ():
         for f in fs:
             if f.endswith('.py'):
                 with open(os.path.join(d, f), 'rb') as h:

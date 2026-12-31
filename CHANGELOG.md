@@ -2,6 +2,20 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## Root guide, 2026-12-31
+
+Only tested on made-up pads on a PC, not on a real Sonic Pad yet. Stay with the printer the first time.
+
+- **JKS Deck on a pad that has its own Moonraker**, like a rooted Sonic Pad on Creality's firmware. Before, the guide only gave you the Deck when it also had to put Moonraker on. Now it asks at the end, after JKS itself is on. The Deck gets port 7140, and the pad's own page, Moonraker and nginx stay as they are.
+- If the Deck does not start, it is taken out again and JKS stays on. If Moonraker does not let the page in, the guide says which line to add to moonraker.conf.
+- With more than one printer on a pad, the Deck shows the one you gave with `--config`. When that Moonraker belongs to another printer, nothing is added.
+- Did you root and install before this? Run `python tools/jks_root.py YOUR_IP` again. It keeps your settings and asks about the Deck at the end.
+- **Without a PC:** put `here` in place of the address to run the guide on the pad itself, from PuTTY. The lines are in the README, under rooted printers.
+- **Fixed:** a Sonic Pad starts Klipper with two slashes in its folder name. The guide thought that was another printer's folder and left the Deck off.
+- To take only the Deck off: `python3 /mnt/UDISK/jks-pad/jks_pad.py remove --service procd` on the pad.
+
+JKS Macro and JKS Engine are the same.
+
 ## JKS Deck, 2026-12-30
 
 Not run on a real phone or printer yet: the new looks have only been tested in a browser on the PC, with a demo printer. Stay with the printer the first time.

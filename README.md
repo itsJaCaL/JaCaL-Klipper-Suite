@@ -95,7 +95,17 @@ Not sure? Run `python tools/jks_root.py YOUR_IP --check` - it tells you which ca
 python tools/jks_root.py 192.168.1.50
 ```
 
-Creality has a root switch on the screen of these printers. The guide shows where it is, says what it can cost you, looks at the printer, saves your config on your PC, then sends JKS over and installs it. If the printer has no Moonraker yet (K1, Nebula Pad), it can put that on too, with JKS Deck as the page for your browser on port 7140. Your PC fetches Moonraker and checks it, nothing is compiled on the printer, and it is all taken out again when it does not work. The page comes with JKS, in [`deck/`](deck/README.md). At the end it can add the JKS line to `printer.cfg` and restart Klipper. If Klipper does not start with it, your old `printer.cfg` goes back by itself. It asks before each change, and your PC's own ssh asks for the password. Run it again any time, it carries on from what is there. `--check` only looks, `--backup` only saves, `--restore FILE` puts your config back. It does not flash firmware.
+Creality has a root switch on the screen of these printers. The guide shows where it is, says what it can cost you, looks at the printer, saves your config on your PC, then sends JKS over and installs it. If the printer has no Moonraker yet (K1, Nebula Pad), it can put that on too, with JKS Deck as the page for your browser on port 7140. Your PC fetches Moonraker and checks it, nothing is compiled on the printer, and it is all taken out again when it does not work. The page comes with JKS, in [`deck/`](deck/README.md). If the pad has a Moonraker of its own, like a Sonic Pad on Creality's firmware, it leaves that alone and can put just JKS Deck next to it, also on port 7140. At the end it can add the JKS line to `printer.cfg` and restart Klipper. If Klipper does not start with it, your old `printer.cfg` goes back by itself. It asks before each change, and your PC's own ssh asks for the password. Run it again any time, it carries on from what is there. `--check` only looks, `--backup` only saves, `--restore FILE` puts your config back. It does not flash firmware.
+
+**No Python on your PC?** Log in to the pad with PuTTY and run it there. The pad needs Python 3.7 or newer, but no git. This is for the dev version, on a Sonic Pad:
+
+```sh
+C=$(find /usr /etc/ssl -name cacert.pem 2>/dev/null | head -n 1); [ -n "$C" ] && export SSL_CERT_FILE=$C
+python3 -c "import urllib.request as u,zipfile,io; zipfile.ZipFile(io.BytesIO(u.urlopen('https://github.com/itsJaCaL/JaCaL-Klipper-Suite/archive/dev.zip').read())).extractall('/mnt/UDISK/jks-get')"
+cd /mnt/UDISK && python3 jks-get/JaCaL-Klipper-Suite-dev/tools/jks_root.py here
+```
+
+The backup stays on the pad then, in `/mnt/UDISK/jks-root-backups`. Copy it to your PC: a factory reset deletes it.
 
 **No printer.cfg yet** (a pad on another printer, a new board, a self-built one)? On the pad or Pi where Klipper is:
 
