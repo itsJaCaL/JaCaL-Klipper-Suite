@@ -6235,10 +6235,10 @@ index 0000000..7ccc4b7
 +}
 diff --git a/src/assets/styles/looks/layouts.css b/src/assets/styles/looks/layouts.css
 new file mode 100644
-index 0000000..0b677df
+index 0000000..b535e6e
 --- /dev/null
 +++ b/src/assets/styles/looks/layouts.css
-@@ -0,0 +1,599 @@
+@@ -0,0 +1,600 @@
 +/* Where the groups of boxes (src/jks/layouts.ts) stand on a wide screen. Smaller screens have one order for every
 +   theme, see base.css: with the middle free, so an opened folding phone keeps its fold clear. */
 +@media (min-width: 1100px) {
@@ -6654,7 +6654,8 @@ index 0000000..0b677df
 +@media (min-width: 1100px) and (max-height: 1000px), (min-width: 1100px) and (min-aspect-ratio: 3 / 2) {
 +    .jks-look .deck-board--board {
 +        --cam-high: 27dvh;
-+        grid-template-rows: minmax(170px, 1.75fr) auto minmax(160px, 1fr) auto;
++        /* the row with the files keeps a height of its own: as a share, its minimum kept the printer from getting lower */
++        grid-template-rows: minmax(200px, 1fr) auto clamp(160px, calc(30dvh - 118px), 420px) auto;
 +    }
 +    .jks-look .deck-board--board .deck-macros {
 +        min-height: clamp(96px, 12dvh, 180px);

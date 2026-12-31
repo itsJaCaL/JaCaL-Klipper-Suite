@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_jks as K                                   # noqa: E402
 
 START = ('JKS', 'JKS_CALIBRATE', 'JKS_DRY', 'JKS_FIND_SIZE', 'JKS_SPEED_TEST', 'JKS_LOAD', 'JKS_UNLOAD', 'JKS_SLICE', 'JKS_CHANGE_FILE', 'JKS_ADD_BRIM', 'JKS_SETUP',
-         'JKS_HELP', 'JKS_COLD_PULL', '_JKS_CAL_MORE_MACHINE', 'JKS_SPEED', 'JKS_PICK', 'JKS_PAUSE', 'JKS_RESUME', '_JKS_STATUS', '_JKS_CAL_SELECT', '_JKS_CAL_LIST ALL=1', '_JKS_CAL_LIST_MENU', '_JKS_CAL_SCANNER', '_JKS_CAL_PROBE_XY', '_JKS_CAL_LIST_BACK')
+         'JKS_HELP', 'JKS_COLD_PULL', '_JKS_CAL_MORE_MACHINE', '_JKS_CAL_MMU', 'JKS_SPEED', 'JKS_PICK', 'JKS_PAUSE', 'JKS_RESUME', '_JKS_STATUS', '_JKS_CAL_SELECT', '_JKS_CAL_LIST ALL=1', '_JKS_CAL_LIST_MENU', '_JKS_CAL_SCANNER', '_JKS_CAL_PROBE_XY', '_JKS_CAL_LIST_BACK')
 MOVES = re.compile(r'(G28|PROBE|BED_MESH_CALIBRATE|SHAPER_CALIBRATE|CARTOGRAPHER_\w+|PID_CALIBRATE|QUAD_GANTRY_LEVEL|Z_TILT_ADJUST|STEPPER_BUZZ)\b')
 MINE = ('test', 'vals', 'geo', 'temp', 'material', 'x0', 'y0', 'h', 'w', 'steps')      # what a running test draws from
 # Answers, not faults: JKS says what is missing or in the way

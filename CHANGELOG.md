@@ -39,6 +39,7 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - **The dashboard fills your screen.** Boxes, text and buttons grow with it.
 - **Circuit, Short Circuit and Boot Level:** the printer stands on a table, with your macros as its drawers. The print files and the console are wide, side by side under that. A camera on its side gets a big, tall place.
 - **The drawing of the printer has depth:** you look into it a bit from above, with a room inside, a thick bed and a top. That goes for every kind of printer and filament unit, in the four looks that draw it with lines.
+- **Less scrolling on a small laptop:** the row with the printer can now get lower, so the dashboard fits on a 1440x900 screen without scrolling, also with 10 macros.
 - **A Macros box** with up to 10 buttons. Press **+ Add** to pick them: bed mesh, JKS buttons or your own macros. In a print your own macros ask first.
 - **More in the Move box:** Z tilt or gantry level (with a tick when it is done), home X, Y or Z alone, motors off, and steps of 0.1 mm. Press the pencil to pick which ones you want.
 - **Your six newest print files** are in the Print box. Every print from there asks first, also **Print again**.
@@ -56,6 +57,19 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - Going back from a new look to **Panels** works without a refresh.
 
 JKS Macro and JKS Engine are the same. To update the Deck, unpack `deck/jks-deck.zip` again (see [deck/README.md](deck/README.md)), then close and open the page.
+
+## 0.7.5 (Macro)
+
+Only tested with made-up printers that refuse what the code of Happy Hare 3 and 4 refuses. Not run on a real filament changer yet. Stay with it the first time.
+
+**Fixed: three buttons under JKS_CALIBRATE, More printer checks, Happy Hare calibration.** They sent a command that Happy Hare does not take like that. Now they work for Happy Hare 3 and 4.
+
+- **Selector:** Happy Hare 4 gave an error. The text was wrong too: the selector does not have to be homed, you line it up with the first gate by hand. There is a button to switch the motors off for that, and a second way with only the two end gates. A changer without a selector says so. A rotary, servo or indexed selector gets the name of the right command.
+- **Gear:** always gave an error, because the measured length was missing. Now it goes to the first gate, feeds 100 mm, and you press the number that you measured.
+- **Toolhead:** only printed a reminder. Now it has a button each for a clean nozzle, a used nozzle and the cutter. The text said the nozzle must be hot, but Happy Hare measures with a cold one. Without a toolhead sensor it says that it can't be measured.
+- None of these steps start in a print, during a JKS test, or with filament loaded. With more than one unit JKS asks which one.
+
+After updating: restart Klipper. There is nothing to change in your config.
 
 ## 0.7.4 (Macro)
 
