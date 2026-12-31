@@ -43,6 +43,8 @@ Not run on a real phone or printer yet: the new looks have only been tested in a
 - **A clock in the heat soak popup** that really ticks, with a bar. In the soak test it says if the middle and the edges are steady. Needs JKS Macro 0.7.6 for the soak test.
 - **Check gate** in the Filament box, for Happy Hare 3 and 4: see if there is filament in the gate you picked, or in all of them. If there can still be filament in the head it says first that this gets taken out. Off during a print.
 - **The nozzle in the drawing is free:** the dot of its line was on top of it.
+- **The filament unit looks more like the real one:** ERCF, LowRider, MMX and AMS are drawn new, and there is a Box Turtle.
+- **You can type a temperature while it heats or cools.** Every new reading put the old target back in the box. The same for X and Y when you send the head to a place. Fast presses on + and − all count now.
 - **A Macros box** with up to 10 buttons. Press **+ Add** to pick them: bed mesh, JKS buttons or your own macros. In a print your own macros ask first.
 - **More in the Move box:** Z tilt or gantry level (with a tick when it is done), home X, Y or Z alone, motors off, and steps of 0.1 mm. Press the pencil to pick which ones you want.
 - **Your six newest print files** are in the Print box. Every print from there asks first, also **Print again**.

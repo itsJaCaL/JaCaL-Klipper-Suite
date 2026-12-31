@@ -5506,7 +5506,7 @@ index 0000000..4320850
 +}
 diff --git a/src/assets/styles/looks/drawings.css b/src/assets/styles/looks/drawings.css
 new file mode 100644
-index 0000000..4c291cf
+index 0000000..35e4794
 --- /dev/null
 +++ b/src/assets/styles/looks/drawings.css
 @@ -0,0 +1,661 @@
@@ -5564,7 +5564,7 @@ index 0000000..4c291cf
 +.circuit-back {
 +    fill: color-mix(in srgb, var(--t-line) 10%, var(--t-page));
 +}
-+.circuit-line :is(.circuit-side, .circuit-back, .is-thin) {
++.circuit-line :is(.circuit-side, .circuit-back, .is-thin, .is-fine) {
 +    stroke-width: 2;
 +}
 +.circuit-nozzle {
@@ -7418,10 +7418,10 @@ index 53d2de3..9893950 100644
          if (newVal) body.classList.add('fullscreenUpload--active')
 diff --git a/src/components/deck/DeckBedMap.vue b/src/components/deck/DeckBedMap.vue
 new file mode 100644
-index 0000000..4d97024
+index 0000000..c84768f
 --- /dev/null
 +++ b/src/components/deck/DeckBedMap.vue
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,140 @@
 +<template>
 +    <div class="deck-map">
 +        <h3>Send the head to a place</h3>
@@ -7449,18 +7449,22 @@ index 0000000..4d97024
 +                    <input
 +                        type="number"
 +                        inputmode="numeric"
-+                        :value="goal ? goal.x : ''"
++                        :value="draft.x ?? (goal ? goal.x : '')"
 +                        aria-label="X in millimeters"
-+                        @change="typed('x', $event)" />
++                        @input="draft.x = $event.target.value"
++                        @change="typed('x', $event)"
++                        @blur="draft.x = null" />
 +                </label>
 +                <label>
 +                    Y
 +                    <input
 +                        type="number"
 +                        inputmode="numeric"
-+                        :value="goal ? goal.y : ''"
++                        :value="draft.y ?? (goal ? goal.y : '')"
 +                        aria-label="Y in millimeters"
-+                        @change="typed('y', $event)" />
++                        @input="draft.y = $event.target.value"
++                        @change="typed('y', $event)"
++                        @blur="draft.y = null" />
 +                </label>
 +            </div>
 +            <p v-if="goesUp" class="deck-note">The head goes up to {{ SAFE_Z }} mm first.</p>
@@ -7489,6 +7493,8 @@ index 0000000..4d97024
 +export default class DeckBedMap extends Mixins(DeckLifeMixin) {
 +    readonly SAFE_Z = SAFE_Z
 +    goal: Spot | null = null
++    /** What you type: it stays while the drawing follows the head */
++    draft: Record<'x' | 'y', string | null> = { x: null, y: null }
 +
 +    get place(): number[] {
 +        return this.$store.state.printer.motion_report?.live_position ?? []
@@ -7534,7 +7540,7 @@ index 0000000..4d97024
 +                clamp((next[of] - this.reach![of][0]) / (this.reach![of][1] - this.reach![of][0]), 0, 1)
 +            this.goal = spotOn(this.reach, share('x'), share('y')) ?? this.goal
 +        }
-+        field.value = this.goal ? String(this.goal[axis]) : ''
++        this.draft[axis] = null
 +    }
 +
 +    go(): void {
@@ -8155,10 +8161,10 @@ index 0000000..6b361f1
 +</script>
 diff --git a/src/components/deck/DeckHeater.vue b/src/components/deck/DeckHeater.vue
 new file mode 100644
-index 0000000..39b11da
+index 0000000..21a37d7
 --- /dev/null
 +++ b/src/components/deck/DeckHeater.vue
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,116 @@
 +<template>
 +    <deck-box v-if="status" :name="name" :title="title">
 +        <p class="deck-value">
@@ -8170,8 +8176,8 @@ index 0000000..39b11da
 +            <button
 +                type="button"
 +                :aria-label="`${title} 5 degrees down`"
-+                :disabled="target <= 0"
-+                @click="set(target - 5)">
++                :disabled="wanted <= 0"
++                @click="set(wanted - 5)">
 +                −
 +            </button>
 +            <label>
@@ -8181,15 +8187,19 @@ index 0000000..39b11da
 +                    inputmode="numeric"
 +                    min="0"
 +                    :max="max"
-+                    :value="target"
++                    :value="draft ?? wanted"
 +                    :aria-label="`${title} temperature to set`"
-+                    @change="typed" />
++                    @focus="$event.target.select()"
++                    @input="draft = $event.target.value"
++                    @change="typed"
++                    @keydown.esc="draft = null"
++                    @blur="draft = null" />
 +            </label>
 +            <button
 +                type="button"
 +                :aria-label="`${title} 5 degrees up`"
-+                :disabled="target >= max"
-+                @click="set(target + 5)">
++                :disabled="wanted >= max"
++                @click="set(wanted + 5)">
 +                +
 +            </button>
 +        </div>
@@ -8197,7 +8207,7 @@ index 0000000..39b11da
 +</template>
 +
 +<script lang="ts">
-+import { Component, Mixins, Prop } from 'vue-property-decorator'
++import { Component, Mixins, Prop, Watch } from 'vue-property-decorator'
 +import BaseMixin from '@/components/mixins/base'
 +import DeckBox from '@/components/deck/DeckBox.vue'
 +import { clamp, heaterCommand } from '@/jks/deck'
@@ -8207,6 +8217,12 @@ index 0000000..39b11da
 +    @Prop({ required: true }) readonly name!: string
 +    @Prop({ required: true }) readonly title!: string
 +    @Prop({ required: true }) readonly heater!: string
++
++    /** What you type. The box is drawn again with every new temperature, and that must not take it away. */
++    draft: string | null = null
++    /** What was just sent: the printer needs a moment to tell it back, and a fast second press counts on from here */
++    asked: number | null = null
++    private waiting: ReturnType<typeof setTimeout> | null = null
 +
 +    get status(): { temperature?: number; target?: number } | null {
 +        return this.$store.state.printer[this.heater] ?? null
@@ -8220,6 +8236,25 @@ index 0000000..39b11da
 +        return Math.round(this.status?.target ?? 0)
 +    }
 +
++    get wanted(): number {
++        return this.asked ?? this.target
++    }
++
++    @Watch('target')
++    arrived(target: number): void {
++        if (target === this.asked) this.forget()
++    }
++
++    beforeDestroy(): void {
++        this.forget()
++    }
++
++    forget(): void {
++        if (this.waiting) clearTimeout(this.waiting)
++        this.waiting = null
++        this.asked = null
++    }
++
 +    get max(): number {
 +        return this.$store.state.printer.configfile?.settings?.[this.heater]?.max_temp ?? 0
 +    }
@@ -8231,13 +8266,18 @@ index 0000000..39b11da
 +
 +    set(target: number): void {
 +        const command = heaterCommand(this.heater, target, this.max)
-+        if (command) this.$store.dispatch('printer/sendGcode', command)
++        if (!command) return
++        this.forget()
++        this.asked = Math.round(clamp(target, 0, this.max))
++        // without an answer the box shows what the printer says
++        this.waiting = setTimeout(this.forget, 5000)
++        this.$store.dispatch('printer/sendGcode', command)
 +    }
 +
 +    typed(event: Event): void {
-+        const field = event.target as HTMLInputElement
-+        if (field.value.trim() !== '') this.set(Number(field.value))
-+        field.value = String(this.target)
++        const { value } = event.target as HTMLInputElement
++        this.draft = null
++        if (value.trim() !== '') this.set(Number(value))
 +    }
 +}
 +</script>
@@ -10500,10 +10540,10 @@ index 0000000..dc98ab2
 +</script>
 diff --git a/src/components/looks/MachineDrawing.vue b/src/components/looks/MachineDrawing.vue
 new file mode 100644
-index 0000000..ee93e33
+index 0000000..46aa0e8
 --- /dev/null
 +++ b/src/components/looks/MachineDrawing.vue
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,391 @@
 +<template>
 +    <svg
 +        class="circuit-drawing"
@@ -10715,11 +10755,11 @@ index 0000000..ee93e33
 +            @click="$emit('pick', index)"
 +            @keydown.enter="$emit('pick', index)">
 +            <rect
-+                :x="spot.x - unit.size"
-+                :y="spot.y - unit.size"
-+                :width="unit.size * 2"
-+                :height="unit.size * 2"
-+                :rx="pixel ? 0 : unit.size"
++                :x="spot.x - unit.gate.width / 2"
++                :y="spot.y - unit.gate.height / 2"
++                :width="unit.gate.width"
++                :height="unit.gate.height"
++                :rx="pixel ? 0 : unit.gate.round"
 +                :class="{
 +                    'is-active': gates[index].active,
 +                    'is-empty': gates[index].empty || !gates[index].color,
@@ -10854,7 +10894,7 @@ index 0000000..ee93e33
 +            this.printerKind === 'delta' || this.printerKind === 'plain'
 +                ? { name: 'move', x: this.headX_ + 32, y: this.headY + 42 }
 +                : { name: 'move', x: 396, y: this.headY + 36 },
-+            { name: 'filament', x: this.unitEdges[0], y: 84 },
++            { name: 'filament', ...this.unit.wire },
 +            { name: 'jks', x: 60, y: 531 },
 +            { name: 'console', x: 460, y: 531 },
 +            { name: 'bed', x: 134, y: 452 + this.bedDown },
@@ -10871,17 +10911,14 @@ index 0000000..ee93e33
 +        ]
 +    }
 +
-+    /** Left side and top of the filament unit, or of the spool */
-+    get unitEdges(): [number, number] {
-+        const { boxes } = this.unit
-+        if (!boxes.length) return [218, 36]
-+
-+        return [Math.min(...boxes.map(({ x }) => x)), Math.min(...boxes.map(({ y }) => y))]
++    /** The top of the filament unit, or of the spool */
++    get unitTop(): number {
++        return Math.min(36, ...this.unit.boxes.map(({ y }) => y))
 +    }
 +
 +    /** What the drawing fills, without the empty edges: the feet stand on the lower side */
 +    get paper(): { x: number; y: number; width: number; height: number } {
-+        const y = Math.min(36, this.unitEdges[1] - 12) - 10
++        const y = Math.min(36, this.unitTop - 12) - 10
 +
 +        return { x: 42, y, width: 436, height: 570 - y }
 +    }
@@ -10900,10 +10937,10 @@ index 0000000..ee93e33
 +</script>
 diff --git a/src/components/looks/MachineUnit.vue b/src/components/looks/MachineUnit.vue
 new file mode 100644
-index 0000000..efd112d
+index 0000000..4f4a7a4
 --- /dev/null
 +++ b/src/components/looks/MachineUnit.vue
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,224 @@
 +<template>
 +    <g class="circuit-line circuit-unit" :data-unit="plan.kind">
 +        <template v-if="plan.kind === 'spool'">
@@ -10911,69 +10948,133 @@ index 0000000..efd112d
 +            <circle cx="260" cy="84" r="42" class="circuit-face" />
 +            <circle cx="260" cy="84" r="16" :fill="spool ?? 'none'" class="circuit-core" />
 +        </template>
-+        <template v-else>
-+            <path v-if="lids" :d="lids" class="circuit-top" />
-+            <rect
-+                v-for="(box, index) in plan.boxes"
-+                :key="index"
-+                v-bind="box"
-+                :rx="plan.kind === 'ams' ? 20 : plan.kind === 'gates' ? 12 : 5" />
-+            <!-- an AMS: the line of its lid. Without data from the printer the spools stay empty outlines. -->
-+            <template v-if="plan.kind === 'ams'">
-+                <path v-for="(box, index) in plan.boxes" :key="`lid-${index}`" class="circuit-far" :d="lid(box)" />
-+                <template v-if="active === null">
-+                    <circle
-+                        v-for="(spot, index) in plan.spots"
-+                        :key="`spool-${index}`"
-+                        :cx="spot.x"
-+                        :cy="spot.y"
-+                        :r="plan.size"
++        <template v-else-if="plan.kind === 'gates'">
++            <path :d="`M${box.x + 8} ${box.y + 1}l16-13h${box.width - 48}l16 13z`" class="circuit-top" />
++            <rect v-bind="box" rx="12" />
++        </template>
++        <!-- ERCF: a row of filament blocks, and a selector that slides on two rods to the gate in use -->
++        <template v-else-if="plan.kind === 'ercf'">
++            <path :d="`M${left - 6} 40l14-13h${row - 16}l14 13z`" class="circuit-top" />
++            <path
++                v-for="(place, index) in plan.spots"
++                :key="`block-${index}`"
++                :d="`M${place.x - plan.step / 2 + 1} 40h${plan.step - 2}v36l-5 5h${12 - plan.step}l-5-5z`"
++                class="circuit-face is-fine" />
++            <path :d="`M${left} 98H${right}M${left} 116H${right}`" />
++            <path :d="`M${left} 107H${right}`" stroke-dasharray="3 4" class="circuit-far" />
++            <path :d="`M${left - 14} 84h14v40h-14zM${right} 84h14v40h-14z`" class="circuit-side" />
++            <path :d="`M${left - 12} 124l-4 4h12zM${right + 12} 124l4 4h-12z`" class="is-fine" />
++            <path :d="`M${left - 46} 89l5-5h25v5z`" class="circuit-top is-fine" />
++            <path :d="`M${left - 48} 89h34v32h-34z`" class="circuit-face" />
++            <circle :cx="left - 31" cy="105" r="8" />
++            <g v-if="spot" class="circuit-slide" :style="{ transform: `translate(${spot.x}px, 0)` }">
++                <path d="M0 81v10" class="circuit-tube" />
++                <path d="M-15 94l5-5h26l-3 5z" class="circuit-top is-fine" />
++                <path d="M-15 94h30v30h-30z" class="circuit-face" />
++                <circle cy="109" r="7" class="circuit-top is-fine" />
++            </g>
++        </template>
++        <!-- LowRider: the motor and its big gear at the left, one camshaft over all gates that pushes an arm down -->
++        <template v-else-if="plan.kind === 'lowrider'">
++            <path :d="`M${left - 88} 60l8-8h38v8z`" class="circuit-top" />
++            <path :d="`M${left - 88} 60h46v50h-46z`" class="circuit-face" />
++            <path :d="`M${left - 78} 60v50M${left - 52} 60v50`" class="circuit-far" />
++            <circle :cx="left - 27" cy="80" r="23" class="circuit-side" />
++            <circle :cx="left - 27" cy="80" r="15" class="circuit-far" />
++            <circle :cx="left - 27" cy="80" r="5" />
++            <path
++                v-for="(place, index) in plan.spots"
++                :key="`cam-${index}`"
++                d="M-9 0H9L5 10H-5z"
++                class="circuit-nozzle circuit-slide"
++                :style="{ transform: `translate(${place.x}px, ${index === active ? 44 : 34}px)` }" />
++            <path :d="`M${left} 37h${row}v9h${-row}z`" class="circuit-top is-fine" />
++            <template v-for="(place, index) in plan.spots">
++                <g
++                    :key="`arm-${index}`"
++                    class="circuit-slide"
++                    :style="{ transform: `translate(${place.x}px, ${index === active ? 54 : 48}px)` }">
++                    <path :d="arm(0.68, 24)" class="circuit-face is-fine" />
++                    <path
++                        :d="`M${plan.step * -0.12} 7h${plan.step * 0.24}v8h${plan.step * -0.24}z`"
 +                        class="circuit-far" />
++                </g>
++                <path
++                    :key="`block-${index}`"
++                    :d="`M${place.x - plan.step / 2 + 2} 76h${plan.step - 4}v44h${4 - plan.step}z`"
++                    class="circuit-face is-fine" />
++            </template>
++            <path :d="`M${left} 124h${row}`" />
++            <path :d="`M${left - 12} 32h12v96h-12zM${right} 32h12v96h-12z`" class="circuit-side" />
++        </template>
++        <!-- MMX: a box with a front plate, and an arm over each gate -->
++        <template v-else-if="plan.kind === 'mmx'">
++            <path :d="`M${left - 6} 62l16-32h${row - 20}l16 32z`" class="circuit-back" />
++            <g
++                v-for="(place, index) in plan.spots"
++                :key="`arm-${index}`"
++                class="circuit-slide"
++                :style="{
++                    transform: `translate(${place.x - (place.x - 260) * 0.09}px, ${index === active ? 40 : 32}px)`,
++                }">
++                <path :d="arm(0.6, 28)" :class="index === active ? 'circuit-top' : 'circuit-face'" class="is-fine" />
++                <path :d="`M${plan.step * -0.13} 6h${plan.step * 0.26}v7h${plan.step * -0.26}z`" class="circuit-far" />
++            </g>
++            <path :d="`M${left - 2} 96h${row + 4}v32h${-row - 4}z`" class="circuit-side" />
++            <path v-if="row > 60" :d="`M${left + 30} 102h${row - 36}v22h${36 - row}z`" class="circuit-face is-fine" />
++            <circle :cx="left + 14" cy="113" r="9" class="circuit-face is-fine" />
++            <path :d="`M${left + 14} 113l5-6`" class="is-fine" />
++            <rect :x="left - 16" y="59" :width="row + 32" height="38" rx="9" class="circuit-face" />
++            <circle :cx="left - 8" cy="78" r="2" class="is-fine" />
++            <circle :cx="right + 8" cy="78" r="2" class="is-fine" />
++        </template>
++        <!-- AMS and Box Turtle: four spools that stand behind the front -->
++        <template v-else>
++            <template v-for="(unit, index) in plan.boxes">
++                <template v-if="plan.kind === 'ams'">
++                    <path :key="`lid-${index}`" :d="lid(unit)" class="circuit-back" />
++                    <path
++                        :key="`shine-${index}`"
++                        :d="`M${unit.x + 24} ${unit.y + 5}h${unit.width * 0.3}`"
++                        class="circuit-far" />
++                    <path :key="`front-${index}`" :d="front(unit)" class="circuit-face" />
++                </template>
++                <template v-else>
++                    <path :key="`lid-${index}`" :d="lid(unit)" class="circuit-back" />
++                    <path :key="`front-${index}`" :d="front(unit)" class="circuit-face" />
++                    <path :key="`post-${index}`" :d="posts(unit)" class="circuit-nozzle is-fine" />
 +                </template>
 +            </template>
-+            <path v-if="blocks" :d="dividers" class="circuit-far" />
-+            <!-- ERCF: a selector that slides along a row of filament blocks -->
-+            <template v-if="plan.kind === 'ercf'">
-+                <path :d="`M${first.x} 110H${last}M${first.x} 120H${last}`" class="circuit-far" />
-+                <rect
-+                    v-if="spot"
-+                    x="-13"
-+                    :style="{ transform: `translate(${spot.x}px, 0)` }"
-+                    y="103"
-+                    width="26"
-+                    height="25"
-+                    rx="4"
-+                    class="circuit-solid circuit-slide" />
-+            </template>
-+            <!-- LowRider: the motor at the left, one camshaft over all gates -->
-+            <template v-if="plan.kind === 'lowrider'">
-+                <rect :x="first.x - 56" y="70" width="48" height="48" rx="5" />
-+                <circle :cx="first.x - 32" cy="94" r="12" />
-+                <path :d="`M${first.x - 8} 94H${first.x}M${first.x - 8} 54H${last}M${first.x - 8} 54V70`" />
-+                <ellipse
-+                    v-for="(place, index) in plan.spots"
-+                    :key="`cam-${index}`"
++            <path :d="flanges" />
++            <template v-for="(place, index) in plan.spots">
++                <circle
++                    v-if="plan.kind === 'ams'"
++                    :key="`feeder-${index}`"
 +                    :cx="place.x"
-+                    cy="0"
-+                    :style="{ transform: `translate(0, ${index === active ? 60 : 51}px)` }"
-+                    rx="7"
-+                    ry="10"
-+                    class="circuit-solid circuit-slide" />
++                    :cy="base(index) + front_ * 0.42"
++                    r="4.5"
++                    :class="index === active ? 'circuit-tube' : 'is-fine'" />
++                <template v-else>
++                    <path
++                        :key="`feeder-${index}`"
++                        :d="`M${place.x - 9} ${base(index) + 3}h18v8h-18z`"
++                        class="circuit-solid is-fine" />
++                    <path
++                        :key="`light-${index}`"
++                        :d="`M${place.x - plan.step * 0.3} ${base(index) + front_ - 9}h${plan.step * 0.6}`"
++                        :class="index === active ? 'circuit-tube' : 'circuit-far'" />
++                </template>
 +            </template>
-+            <!-- MMX: one cam that turns to the gate in use -->
-+            <template v-if="plan.kind === 'mmx'">
-+                <circle cx="260" cy="44" r="20" />
-+                <path v-if="spot" :d="`M260 44L${260 + camX} ${44 + camY}`" stroke-width="7" class="circuit-bend" />
-+                <circle cx="260" cy="44" r="4" />
-+            </template>
-+            <path v-if="plan.kind === 'lowrider' || plan.kind === 'mmx'" d="M250 118v10h20v-10" />
++            <path v-if="plan.kind === 'turtle' && plan.step > 40 && front_ > 40" :d="tiles" class="circuit-far" />
 +        </template>
 +    </g>
 +</template>
 +
 +<script lang="ts">
 +import { Component, Prop, Vue } from 'vue-property-decorator'
-+import type { CircuitUnitPlan } from '@/jks/circuit'
++import { CircuitUnitPlan, spoolBase } from '@/jks/circuit'
++
++type Box = CircuitUnitPlan['boxes'][number]
 +
 +/** The frame of the filament unit, roughly like the real one. The gates themselves are drawn over it. */
 +@Component
@@ -10982,53 +11083,85 @@ index 0000000..efd112d
 +    @Prop({ type: Number, default: null }) readonly active!: number | null
 +    @Prop({ type: String, default: null }) readonly spool!: string | null
 +
-+    get blocks(): boolean {
-+        return ['ercf', 'lowrider', 'mmx'].includes(this.plan.kind)
-+    }
-+
-+    get first(): { x: number; y: number; width: number; height: number } {
++    get box(): Box {
 +        return this.plan.boxes[0]
 +    }
 +
-+    get last(): number {
-+        return this.first.x + this.first.width
++    /** The row of gates, without the motor and the ends beside it */
++    get left(): number {
++        return this.plan.spots[0].x - this.plan.step / 2
++    }
++
++    get row(): number {
++        return this.plan.step * this.plan.spots.length
++    }
++
++    get right(): number {
++        return this.left + this.row
 +    }
 +
 +    get spot(): { x: number; y: number } | null {
 +        return this.active === null ? null : (this.plan.spots[this.active] ?? null)
 +    }
 +
-+    get dividers(): string {
-+        const step = this.first.width / this.plan.spots.length
++    /** An arm that gets wider to the front */
++    arm(part: number, height: number): string {
++        const [top, down] = [this.plan.step * part, this.plan.step * (part + 0.14)]
 +
++        return `M${-top / 2} 0H${top / 2}L${down / 2} ${height}H${-down / 2}z`
++    }
++
++    /** Where the front of the unit of this gate begins, and how high it is */
++    base(gate: number): number {
++        const unit = this.plan.boxes[Math.floor(gate / 4)]
++
++        return unit.y + spoolBase(this.plan.kind, unit.height)
++    }
++
++    get front_(): number {
++        return this.box.height - spoolBase(this.plan.kind, this.box.height)
++    }
++
++    lid({ x, y, width, height }: Box): string {
++        const down = spoolBase(this.plan.kind, height)
++        if (this.plan.kind === 'turtle')
++            return `M${x + 2} ${y + down}L${x + 14} ${y}H${x + width - 14}L${x + width - 2} ${y + down}z`
++
++        return `M${x + 3} ${y + down}V${y + 30}q0-30 30-30H${x + width - 33}q30 0 30 30V${y + down}z`
++    }
++
++    front({ x, y, width, height }: Box): string {
++        const top = y + spoolBase(this.plan.kind, height)
++        if (this.plan.kind === 'turtle') return `M${x} ${top}h${width}V${y + height - 5}H${x}z`
++
++        return `M${x} ${top}h${width}V${y + height - 12}q0 12-12 12H${x + 12}q-12 0-12-12z`
++    }
++
++    /** The two corners of a Box Turtle, and its feet */
++    posts({ x, y, width, height }: Box): string {
++        const top = y + spoolBase(this.plan.kind, height)
++        const end = y + height
++
++        return [x, x + width - 9].map((at) => `M${at} ${top}h9V${end - 5}h-9zM${at - 1} ${end - 3}h11v3h-11z`).join('')
++    }
++
++    /** Both sides of every spool */
++    get flanges(): string {
++        const { gate, spots } = this.plan
++
++        return spots
++            .flatMap(({ x, y }) => [x - gate.width / 2 - 3, x + gate.width / 2 + 3].map((at) => ({ at, y })))
++            .map(({ at, y }) => `M${at} ${y - gate.height / 2 - 2}v${gate.height}`)
++            .join('')
++    }
++
++    /** The pattern on the front of a Box Turtle */
++    get tiles(): string {
 +        return this.plan.spots
-+            .slice(1)
-+            .map((_, index) => `M${this.first.x + step * (index + 1)} ${this.first.y}v${this.first.height}`)
++            .flatMap(({ x }, gate) =>
++                [-14, 0, 14].map((aside) => `M${x + aside - 6} ${this.base(gate) + 24}l6-6 6 6-6 6z`)
++            )
 +            .join('')
-+    }
-+
-+    /** The boxes seen a bit from above. A LowRider and an MMX have their camshaft there. */
-+    get lids(): string {
-+        if (this.plan.kind === 'lowrider' || this.plan.kind === 'mmx') return ''
-+        const top = Math.min(...this.plan.boxes.map(({ y }) => y))
-+        const round = this.plan.kind === 'ams' ? 14 : this.plan.kind === 'gates' ? 8 : 2
-+
-+        return this.plan.boxes
-+            .filter(({ y }) => y === top)
-+            .map(({ x, y, width }) => `M${x + round} ${y + 1}l16-13h${width - 2 * round - 32}l16 13z`)
-+            .join('')
-+    }
-+
-+    get camX(): number {
-+        return this.spot ? Math.round(16 * Math.sin(Math.atan2(this.spot.x - 260, this.spot.y - 44))) : 0
-+    }
-+
-+    get camY(): number {
-+        return this.spot ? Math.round(16 * Math.cos(Math.atan2(this.spot.x - 260, this.spot.y - 44))) : 0
-+    }
-+
-+    lid(box: { x: number; y: number; width: number; height: number }): string {
-+        return `M${box.x} ${box.y + box.height - 14}h${box.width}`
 +    }
 +}
 +</script>
@@ -12773,10 +12906,10 @@ index 0000000..02d6691
 +}
 diff --git a/src/jks/circuit.ts b/src/jks/circuit.ts
 new file mode 100644
-index 0000000..26ef256
+index 0000000..c511f1c
 --- /dev/null
 +++ b/src/jks/circuit.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,158 @@
 +import { gateSpots } from '@/jks/deck'
 +import type { UnitKind } from '@/jks/machine'
 +
@@ -12851,58 +12984,88 @@ index 0000000..26ef256
 +export interface CircuitUnitPlan {
 +    /** what is drawn: a kind without room for this many gates becomes the neutral box */
 +    kind: UnitKind
++    /** the middle of every gate */
 +    spots: { x: number; y: number }[]
-+    /** radius of a gate */
++    /** half of the smallest side of a gate */
 +    size: number
++    /** a gate is round, or a spool seen on its edge */
++    gate: { width: number; height: number; round: number }
++    /** from gate to gate */
++    step: number
 +    /** the frames, bottom at 128 */
 +    boxes: { x: number; y: number; width: number; height: number }[]
++    /** where the trace of the Filament box ends */
++    wire: { x: number; y: number }
 +}
++
++const roundGate = (size: number) => ({ size, gate: { width: size * 2, height: size * 2, round: size } })
++
++/** Units with four spools each, next to each other. Four of them don't fit in one row. */
++function spoolUnits(kind: 'ams' | 'turtle', gates: number): CircuitUnitPlan {
++    const units = Math.max(1, Math.ceil(gates / 4))
++    const inRow = units === 4 ? 2 : units
++    const width = Math.min(kind === 'ams' ? 236 : 250, (400 - (inRow - 1) * 10) / inRow)
++    const height = units === 4 ? 66 : 98
++    const left = 260 - (inRow * width + (inRow - 1) * 10) / 2
++    const boxes = Array.from({ length: units }, (_, unit) => ({
++        x: left + (unit % inRow) * (width + 10),
++        y: units === 4 && unit < 2 ? 128 - 2 * height - 6 : 128 - height,
++        width,
++        height,
++    }))
++    const step = (width - 26) / 4
++    const spool = { width: Math.min(34, step - 8), height: spoolBase(kind, height) - 10, round: 3 }
++
++    return {
++        kind,
++        spots: Array.from({ length: gates || 4 }, (_, gate) => {
++            const box = boxes[Math.floor(gate / 4)]
++            return { x: box.x + 13 + step * ((gate % 4) + 0.5), y: box.y + 8 + spool.height / 2 }
++        }),
++        size: Math.min(15, spool.width / 2),
++        gate: spool,
++        step,
++        boxes,
++        wire: { x: left, y: 112 },
++    }
++}
++
++/** How far under the top the front of such a unit begins: that is where its spools stand behind */
++export const spoolBase = (kind: UnitKind, height: number): number => Math.round(height * (kind === 'ams' ? 0.6 : 0.46))
 +
 +/** Where the filament unit and its gates are, on top of the printer drawing (x 60 to 460, bottom at 128) */
 +export function circuitUnit(kind: UnitKind, gates: number): CircuitUnitPlan {
-+    if (kind === 'ams' && gates <= 16) {
-+        const units = Math.max(1, Math.ceil(gates / 4))
-+        const inRow = units === 4 ? 2 : units
-+        const width = Math.min(200, (400 - (inRow - 1) * 10) / inRow)
-+        const height = units === 4 ? 56 : 72
-+        const left = 260 - (inRow * width + (inRow - 1) * 10) / 2
-+        const boxes = Array.from({ length: units }, (_, unit) => ({
-+            x: left + (unit % inRow) * (width + 10),
-+            y: units === 4 && unit < 2 ? 128 - 2 * height - 6 : 128 - height,
-+            width,
-+            height,
-+        }))
-+        const step = (width - 16) / 4
-+        const spots = Array.from({ length: gates || 4 }, (_, gate) => {
-+            const box = boxes[Math.floor(gate / 4)]
-+            return { x: box.x + 8 + step * ((gate % 4) + 0.5), y: box.y + height / 2 }
-+        })
-+
-+        return { kind, spots, size: Math.min(16, step / 2 - 1.5), boxes }
-+    }
++    if ((kind === 'ams' || kind === 'turtle') && gates <= 16) return spoolUnits(kind, gates)
 +    if ((kind === 'ercf' || kind === 'lowrider' || kind === 'mmx') && gates > 0 && gates <= 16) {
-+        const free = kind === 'lowrider' ? 340 : 400
-+        const step = Math.min(52, free / gates)
-+        const width = step * gates
-+        const x = kind === 'lowrider' ? 260 - (width + 56) / 2 + 56 : 260 - width / 2
-+        const y = kind === 'ercf' ? 74 : 92
-+        const box = kind === 'ercf' ? { y: 48, height: 52 } : { y: 70, height: 48 }
++        // what stands left and right of the row of gates: the motors and the ends of the frame
++        const { before, after, most, y, top, wireY } = {
++            ercf: { before: 48, after: 17, most: 44, y: 59, top: 27, wireY: 105 },
++            lowrider: { before: 88, after: 12, most: 52, y: 97, top: 30, wireY: 85 },
++            mmx: { before: 16, after: 16, most: 54, y: 78, top: 30, wireY: 78 },
++        }[kind]
++        const step = Math.min(most, (400 - before - after) / gates)
++        const width = step * gates + before + after
++        const x = 260 - width / 2
 +
 +        return {
 +            kind,
-+            spots: Array.from({ length: gates }, (_, gate) => ({ x: x + step * (gate + 0.5), y })),
-+            size: Math.min(16, step / 2 - 2),
-+            boxes: [{ x, width, ...box }],
++            spots: Array.from({ length: gates }, (_, gate) => ({ x: x + before + step * (gate + 0.5), y })),
++            ...roundGate(Math.min(16, step / 2 - (step > 30 ? 4 : 2))),
++            step,
++            boxes: [{ x, y: top, width, height: 128 - top }],
++            wire: { x, y: wireY },
 +        }
 +    }
-+    if (gates < 1) return { kind: 'spool', spots: [], size: 0, boxes: [] }
++    if (gates < 1) return { kind: 'spool', spots: [], ...roundGate(0), step: 0, boxes: [], wire: { x: 218, y: 84 } }
 +    const height = gates > 16 ? 124 : gates > 6 ? 88 : 58
 +
 +    return {
 +        kind: 'gates',
 +        spots: gateSpots(gates, 66, 388, 128 - height + (gates > 6 ? 23 : 29)),
-+        size: gates > 12 ? 14 : 16,
++        ...roundGate(gates > 12 ? 14 : 16),
++        step: 0,
 +        boxes: [{ x: 60, y: 128 - height, width: 400, height }],
++        wire: { x: 60, y: 84 },
 +    }
 +}
 diff --git a/src/jks/colors.ts b/src/jks/colors.ts
@@ -13629,17 +13792,17 @@ index 0000000..9651e1f
 +export const wantedMode = (): Mode | null => (device.mode === 'auto' ? (device.light ? 'light' : 'dark') : device.mode)
 diff --git a/src/jks/machine.ts b/src/jks/machine.ts
 new file mode 100644
-index 0000000..d939f2f
+index 0000000..40e42e4
 --- /dev/null
 +++ b/src/jks/machine.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,67 @@
 +/**
 + * What kind of printer and filament unit the drawings show. It is a rough guess from Klipper's own settings and
 + * Happy Hare's vendor name. When these don't tell, the drawing is a neutral one, and you can pick another in the
 + * settings. Every look uses this same guess.
 + */
 +export type PrinterKind = 'bed' | 'gantry' | 'slinger' | 'delta' | 'plain'
-+export type UnitKind = 'ercf' | 'lowrider' | 'mmx' | 'ams' | 'gates' | 'spool'
++export type UnitKind = 'ercf' | 'lowrider' | 'mmx' | 'ams' | 'turtle' | 'gates' | 'spool'
 +
 +export const PRINTER_KINDS: { value: PrinterKind; text: string }[] = [
 +    { value: 'bed', text: 'Bed moves up and down' },
@@ -13653,6 +13816,7 @@ index 0000000..d939f2f
 +    { value: 'lowrider', text: 'LowRider' },
 +    { value: 'mmx', text: 'MMX' },
 +    { value: 'ams', text: 'AMS' },
++    { value: 'turtle', text: 'Box Turtle' },
 +    { value: 'gates', text: 'Box with gates' },
 +    { value: 'spool', text: 'Single spool' },
 +]
@@ -13686,9 +13850,10 @@ index 0000000..d939f2f
 +    const vendors = Object.entries(section(machine))
 +        .filter(([key]) => /^unit_\d+$/.test(key))
 +        .map(([, unit]) => text(section(unit).vendor))
-+    const kinds: UnitKind[] = ['ercf', 'lowrider', 'mmx']
++    const kinds: Record<string, UnitKind> = { ercf: 'ercf', lowrider: 'lowrider', mmx: 'mmx', boxturtle: 'turtle' }
++    const [first] = vendors
 +
-+    return kinds.find((kind) => vendors.length > 0 && vendors.every((vendor) => vendor === kind)) ?? 'gates'
++    return first in kinds && vendors.every((vendor) => vendor === first) ? kinds[first] : 'gates'
 +}
 +
 +/** What you can pick for the unit: no gates without a unit that tells them, and no single spool with one */
@@ -17690,6 +17855,142 @@ index 0000000..89618d0
 +        expect(homesItself.find('Check gate')!.disabled).toBe(false)
 +    })
 +})
+diff --git a/tests/components/deck/DeckHeater.spec.ts b/tests/components/deck/DeckHeater.spec.ts
+new file mode 100644
+index 0000000..20c5547
+--- /dev/null
++++ b/tests/components/deck/DeckHeater.spec.ts
+@@ -0,0 +1,130 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import Vue from 'vue'
++import Vuex, { Store } from 'vuex'
++import DeckHeater from '@/components/deck/DeckHeater.vue'
++
++vi.mock('@/plugins/i18n', () => ({ default: {} }))
++vi.mock('@/plugins/router', () => ({ default: {} }))
++Vue.use(Vuex)
++
++const sent = vi.fn()
++let open: Vue | null = null
++
++const mount = () => {
++    const store = new Store({
++        state: { gui: { uiSettings: {} } },
++        modules: {
++            printer: {
++                namespaced: true,
++                state: {
++                    extruder: { temperature: 20, target: 0 },
++                    configfile: { settings: { extruder: { max_temp: 300 } } },
++                },
++                mutations: { heat: (state: { extruder: object }, now: object) => Object.assign(state.extruder, now) },
++                actions: { sendGcode: (_: unknown, command: string) => sent(command) },
++            },
++        },
++    } as never)
++    const page = new Vue({
++        store,
++        render: (h) => h(DeckHeater, { props: { name: 'nozzle', title: 'Nozzle', heater: 'extruder' } }),
++    }).$mount()
++    document.body.appendChild(page.$el)
++    open = page
++    const field = page.$el.querySelector('input') as HTMLInputElement
++    const [less, more] = [...page.$el.querySelectorAll<HTMLButtonElement>('button')]
++
++    return {
++        field,
++        less,
++        more,
++        value: (selector: string) => page.$el.querySelector(selector)?.textContent,
++        type: (value: string) => {
++            field.focus()
++            field.value = value
++            field.dispatchEvent(new Event('input'))
++        },
++        heat: async (temperature: number, target: number) => {
++            store.commit('printer/heat', { temperature, target })
++            await Vue.nextTick()
++        },
++    }
++}
++
++describe('the temperature box', () => {
++    beforeEach(() => void vi.useFakeTimers())
++    afterEach(() => {
++        open?.$destroy()
++        open?.$el.remove()
++        open = null
++        sent.mockClear()
++        vi.useRealTimers()
++    })
++
++    it('keeps what you type while the temperature changes', async () => {
++        const { field, type, heat, value } = mount()
++        type('28')
++        await heat(21, 0)
++        await heat(22, 0)
++        expect(value('.deck-value')).toContain('22.0')
++        expect(field.value).toBe('28')
++        type('280')
++        await heat(23, 0)
++        field.dispatchEvent(new Event('change'))
++        await Vue.nextTick()
++        expect(sent.mock.calls).toEqual([['SET_HEATER_TEMPERATURE HEATER=extruder TARGET=280']])
++        // it doesn't jump back to the old one before the printer has answered
++        await heat(24, 0)
++        expect(field.value).toBe('280')
++        await heat(25, 280)
++        expect(field.value).toBe('280')
++    })
++
++    it('sends nothing for an empty box or one you leave, and shows the target again', async () => {
++        const { field, type, heat } = mount()
++        await heat(200, 200)
++        type('')
++        field.dispatchEvent(new Event('change'))
++        await Vue.nextTick()
++        expect(field.value).toBe('200')
++        type('9')
++        await Vue.nextTick()
++        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
++        await Vue.nextTick()
++        expect(field.value).toBe('200')
++        type('9')
++        await Vue.nextTick()
++        field.dispatchEvent(new Event('blur'))
++        await Vue.nextTick()
++        expect(field.value).toBe('200')
++        expect(sent).not.toHaveBeenCalled()
++    })
++
++    it('counts every press, also before the printer has answered', async () => {
++        const { field, more, less, heat } = mount()
++        for (const button of [more, more, more, less]) {
++            button.click()
++            await Vue.nextTick()
++        }
++        expect(sent.mock.calls.map(([command]) => command.split('TARGET=')[1])).toEqual(['5', '10', '15', '10'])
++        await heat(20, 5)
++        expect(field.value).toBe('10')
++        await heat(20, 10)
++        // set somewhere else: the box follows
++        await heat(20, 60)
++        expect(field.value).toBe('60')
++    })
++
++    it('stays within what the printer allows, and shows the real target when no answer comes', async () => {
++        const { field, type } = mount()
++        type('999')
++        field.dispatchEvent(new Event('change'))
++        await Vue.nextTick()
++        expect(sent).toHaveBeenCalledWith('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=300')
++        expect(field.value).toBe('300')
++        vi.advanceTimersByTime(5100)
++        await Vue.nextTick()
++        expect(field.value).toBe('0')
++    })
++})
 diff --git a/tests/components/deck/DeckMove.spec.ts b/tests/components/deck/DeckMove.spec.ts
 new file mode 100644
 index 0000000..43c296c
@@ -18619,10 +18920,10 @@ index 0000000..54afa7b
 +})
 diff --git a/tests/jks/machine.spec.ts b/tests/jks/machine.spec.ts
 new file mode 100644
-index 0000000..429f9e5
+index 0000000..05420c0
 --- /dev/null
 +++ b/tests/jks/machine.spec.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +import { describe, expect, it } from 'vitest'
 +import { circuitUnit } from '@/jks/circuit'
 +import { guessPrinter, guessUnit, kindOr, PRINTER_KINDS, unitChoices } from '@/jks/machine'
@@ -18661,16 +18962,17 @@ index 0000000..429f9e5
 +        expect(guessUnit({ num_units: 1, unit_0: { vendor: 'ERCF' } }, 12)).toBe('ercf')
 +        expect(guessUnit({ unit_0: { vendor: 'LowRider' } }, 6)).toBe('lowrider')
 +        expect(guessUnit({ unit_0: { vendor: 'MMX' } }, 4)).toBe('mmx')
++        expect(guessUnit({ unit_0: { vendor: 'BoxTurtle' }, unit_1: { vendor: 'BoxTurtle' } }, 8)).toBe('turtle')
 +        // another machine than the MMX, and one we have no drawing for
 +        expect(guessUnit({ unit_0: { vendor: 'MMX6' } }, 6)).toBe('gates')
-+        expect(guessUnit({ unit_0: { vendor: 'BoxTurtle' } }, 4)).toBe('gates')
++        expect(guessUnit({ unit_0: { vendor: 'KMS' } }, 4)).toBe('gates')
 +        expect(guessUnit({ unit_0: { vendor: 'ERCF' }, unit_1: { vendor: 'MMX' } }, 16)).toBe('gates')
 +        expect(guessUnit(undefined, 4)).toBe('gates')
 +        expect(guessUnit(undefined, 0)).toBe('spool')
 +    })
 +
 +    it('has a place for every gate, inside the drawing and not over each other', () => {
-+        for (const kind of ['ercf', 'lowrider', 'mmx', 'ams', 'gates'] as const)
++        for (const kind of ['ercf', 'lowrider', 'mmx', 'ams', 'turtle', 'gates'] as const)
 +            for (let gates = 1; gates <= 24; gates++) {
 +                const { spots, size, boxes } = circuitUnit(kind, gates)
 +                expect(spots).toHaveLength(gates)
