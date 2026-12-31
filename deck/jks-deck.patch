@@ -9531,10 +9531,10 @@ index 6a153ac..90b9780 100644
      </v-btn>
  </template>
 diff --git a/src/components/dialogs/MacroPromptText.vue b/src/components/dialogs/MacroPromptText.vue
-index 08d7b6a..87d3f4f 100644
+index 08d7b6a..5579d9b 100644
 --- a/src/components/dialogs/MacroPromptText.vue
 +++ b/src/components/dialogs/MacroPromptText.vue
-@@ -1,22 +1,48 @@
+@@ -1,22 +1,51 @@
  <template>
 -    <v-row>
 -        <v-col>
@@ -9591,7 +9591,10 @@ index 08d7b6a..87d3f4f 100644
 +    open = false
 +
 +    get folded() {
-+        return foldText(this.read.text)
++        const { text, forms } = this.read
++
++        // how to measure stands right above the boxes for it
++        return forms.some(({ folded }) => !folded) ? { short: text, more: false } : foldText(text)
      }
  }
  </script>
@@ -23695,10 +23698,10 @@ HcmV?d00001
 
 diff --git a/tools/demo_jks.json b/tools/demo_jks.json
 new file mode 100644
-index 0000000..d7a9993
+index 0000000..b9fc111
 --- /dev/null
 +++ b/tools/demo_jks.json
-@@ -0,0 +1,702 @@
+@@ -0,0 +1,709 @@
 +{
 +    "tests": {
 +        "tests": {
@@ -24398,6 +24401,13 @@ index 0000000..d7a9993
 +            "action:prompt_end",
 +            "Calibrating encoder on gate 0...",
 +            "Encoder calibration has been saved: resolution 1.0312"
++        ],
++        "_JKS_CAL_DIAMETER": [
++            "action:prompt_end",
++            "action:prompt_begin Filament diameter (PETG)",
++            "action:prompt_text Cheap filament is often not quite 1.75 mm, and that changes how much plastic comes out. Measure it with calipers in 3 places about 1m apart, turning the calipers each time, then type, with your numbers: _JKS_CAL_DIAMETER D1=1.74 D2=1.76 D3=1.73",
++            "action:prompt_footer_button Back|_JKS_CAL_MORE",
++            "action:prompt_show"
 +        ]
 +    }
 +}
