@@ -2,6 +2,13 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## JKS Engine 0.6.14
+
+Tested on a PC with real Klipper, not on a real pad yet.
+
+- **Fixed: the JKS buttons that need Engine on a pad with an old Moonraker**, like a Sonic Pad on Creality's firmware. That Moonraker can't pass a button press on to Engine, so JKS thought Engine had stopped, and slicing said "JKS Engine is not running on this printer". Now Engine takes the presses straight from Klipper. With a newer Moonraker nothing changes.
+- Update: get the new files and restart Engine. Klipper does not have to restart.
+
 ## Root guide, 2026-12-31
 
 Installed on one real Sonic Pad with Creality's firmware, from PuTTY. Not printed with there yet, and other pads and printers are only tested as made-up ones. Stay with the printer the first time.
@@ -15,7 +22,7 @@ Installed on one real Sonic Pad with Creality's firmware, from PuTTY. Not printe
 - **Fixed:** the guide waited only 90 seconds for Klipper. A Sonic Pad can need longer to read JKS, and then the guide took the JKS line out again. Now it waits up to 5 minutes. Every restart of Klipper takes that long on such a pad.
 - To take only the Deck off: `python3 /mnt/UDISK/jks-pad/jks_pad.py remove --service procd` on the pad.
 
-JKS Macro and JKS Engine are the same.
+JKS Macro is the same.
 
 ## JKS Deck, 2026-12-30
 

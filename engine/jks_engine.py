@@ -25,6 +25,7 @@ import hashlib
 import http.client
 import json
 import os
+import posixpath
 import random
 import math
 import re
@@ -43,10 +44,24 @@ import jks_convert
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.13'
+VERSION = '0.6.14'
 FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl', 'change_file', 'add_brim']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
+
+
+def klipper_socket(config, proc='/proc'):
+    """The socket of the Klipper on this computer that runs this printer.cfg (klippy.py ... -a SOCKET), or ''."""
+    want = posixpath.normpath(config)       # a Sonic Pad starts Klipper with /mnt/UDISK//printer_config
+    for d in os.listdir(proc) if os.path.isdir(proc) else []:
+        try:
+            with open('%s/%s/cmdline' % (proc, d), 'rb') as f:
+                args = f.read().decode('utf-8', 'replace').split('\0')
+        except OSError:                     # not a program, or it just ended
+            continue
+        if any(a.endswith('/klippy.py') for a in args) and any(posixpath.normpath(a) == want for a in args if a) and '-a' in args[:-1]:
+            return args[args.index('-a') + 1]
+    return ''
 
 
 def log(name, msg):
@@ -1815,7 +1830,7 @@ class PrinterSession:
     async def session(self):
         self.ws = await WebSocket.connect(self.host, self.port)
         log(self.name, 'connected to Moonraker at %s:%d' % (self.host, self.port))
-        reader = asyncio.ensure_future(self.read_loop())
+        reader, direct = asyncio.ensure_future(self.read_loop()), None
         try:
             ident = {'client_name': 'JKS Engine', 'version': VERSION, 'type': 'agent',
                      'url': 'https://github.com/itsJaCaL/JaCaL-Klipper-Suite'}
@@ -1826,13 +1841,54 @@ class PrinterSession:
                 if not self.dry_run:
                     await self.call('connection.register_remote_method', {'method_name': 'jks_engine'})
             except Exception as e:
-                log(self.name, 'could not register the jks_engine method: %s' % e)
+                if 'method not found' in str(e).lower() and self.host in ('localhost', '127.0.0.1') and hasattr(asyncio, 'open_unix_connection'):
+                    log(self.name, "this Moonraker is too old to pass JKS's buttons on, so they come straight from Klipper")
+                    direct = asyncio.ensure_future(self.direct_line())
+                else:
+                    log(self.name, 'could not register the jks_engine method: %s' % e)
             info = await self.call('server.info')
             await self.on_state(info.get('klippy_state', ''), '')
             await reader
         finally:
             reader.cancel()
+            if direct:
+                direct.cancel()
             await self.ws.close()
+
+    async def direct_line(self):
+        """For a Moonraker without connection.register_remote_method, like on a Sonic Pad with Creality's firmware:
+        JKS's buttons over Klipper's own socket. Klipper closes it at every restart, so it is opened again and again."""
+        ask = {'id': 1, 'method': 'register_remote_method',
+               'params': {'remote_method': 'jks_engine', 'response_template': {'method': 'jks_engine'}}}
+        said = ''
+        while True:
+            why, w = 'Klipper is not found on this computer', None
+            try:
+                path = klipper_socket(str((await self.call('printer.info')).get('config_file') or '?'))
+                if path:
+                    why = 'Klipper closed the line'
+                    r, w = await asyncio.wait_for(asyncio.open_unix_connection(path, limit=1 << 20), 10)
+                    w.write(json.dumps(ask).encode() + b'\x03')
+                    while True:
+                        msg = json.loads((await r.readuntil(b'\x03'))[:-1].decode('utf-8', 'replace'))
+                        if msg.get('method') == 'jks_engine':
+                            asyncio.ensure_future(self.on_notify('jks_engine', msg.get('params')))
+                        elif msg.get('id') == 1:
+                            why = said = str((msg.get('error') or {}).get('message') or '')
+                            log(self.name, 'Klipper does not take the buttons: %s' % why if why else "JKS's buttons work, straight from Klipper")
+            except asyncio.CancelledError:         # an Exception like any other before Python 3.8
+                raise
+            except asyncio.IncompleteReadError:     # it restarts
+                pass
+            except Exception as e:
+                why = str(e) or type(e).__name__
+            finally:
+                if w:
+                    w.close()
+            if why and why != said and self.state == 'ready':
+                said = why
+                log(self.name, 'no line to Klipper yet: %s' % why)
+            await asyncio.sleep(2)
 
     async def read_loop(self):
         while True:

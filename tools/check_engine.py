@@ -1018,6 +1018,66 @@ r = asyncio.run(fake_moonraker())
 for what, ok in r.items():
     check(ok, 'fake Moonraker: %s (%r)' % (what, r))
 
+# a Moonraker that is too old to pass the buttons on: they come over Klipper's own socket (0.6.14).
+# Windows has no such sockets, so here a normal port stands in for it
+async def old_moonraker():
+    import json
+    import shutil
+    import tempfile
+    d, asked, got, lines, saved = tempfile.mkdtemp(), [], [], [], (E.klipper_socket, getattr(asyncio, 'open_unix_connection', None))
+
+    async def klippy(r, w):
+        asked.append(json.loads((await r.readuntil(b'\x03'))[:-1]))
+        lines.append(w)
+        w.write(b'{"id": 1, "result": {}}\x03')
+    srv = await asyncio.start_server(klippy, '127.0.0.1', 0)
+    asyncio.open_unix_connection = lambda path, limit: asyncio.open_connection('127.0.0.1', int(path), limit=limit)
+    ps = E.PrinterSession('t/old', '127.0.0.1')
+
+    async def call(method, params=None, timeout=30):
+        return {'config_file': '/mnt/UDISK//printer_config/printer.cfg'}
+
+    async def on_remote(params):
+        got.append(params)
+    ps.call, ps.on_remote = call, on_remote
+    E.klipper_socket = lambda config: str(srv.sockets[0].getsockname()[1]) if config == '/mnt/UDISK//printer_config/printer.cfg' else ''
+    task = asyncio.ensure_future(ps.direct_line())
+
+    async def until(what):
+        for _ in range(250):
+            if what():
+                return True
+            await asyncio.sleep(0.02)
+        return False
+    out = {'asks for the buttons': await until(lambda: lines) and asked[0]['params']['remote_method'] == 'jks_engine'}
+    msg = json.dumps(dict(asked[0]['params']['response_template'], params={'action': 'ping', 'args': {}})).encode() + b'\x03'
+    lines[0].write(msg[:9])
+    await asyncio.sleep(0.05)
+    lines[0].write(msg[9:])
+    out['a button comes through'] = await until(lambda: got == [{'action': 'ping', 'args': {}}])
+    lines[0].close()                         # Klipper restarts
+    out['back after a restart'] = await until(lambda: len(lines) == 2)
+    lines[1].write(msg)
+    out['and works again'] = await until(lambda: len(got) == 2)
+    task.cancel()
+    E.klipper_socket = saved[0]
+    if saved[1]:
+        asyncio.open_unix_connection = saved[1]
+    else:
+        del asyncio.open_unix_connection
+    for n, line in (('1', 'python\0/k/klippy.py\0/mnt/UDISK//printer_config2/printer.cfg\0-a\0/tmp/two\0'),
+                    ('2', 'python\0/k/klippy.py\0/mnt/UDISK//printer_config/printer.cfg\0-l\0/x\0-a\0/tmp/one\0'), ('3', 'sh\0')):
+        os.makedirs(d + '/proc/' + n)
+        with open(d + '/proc/' + n + '/cmdline', 'w') as f:
+            f.write(line)
+    out['the right Klipper of two'] = (E.klipper_socket('/mnt/UDISK/printer_config/printer.cfg', d + '/proc'), E.klipper_socket('/x/printer.cfg', d + '/proc')) == ('/tmp/one', '')
+    srv.close()
+    shutil.rmtree(d, True)
+    return out
+
+for what, ok in asyncio.run(old_moonraker()).items():
+    check(ok, 'old Moonraker: ' + what)
+
 # the calibration history and the JKS page (0.6.4)
 P = E.jks_page
 check(P.split_var('jks_cal_petg_cf_retract_speed') == ('PETG-CF', 'retract_speed'), 'material with a dash')
