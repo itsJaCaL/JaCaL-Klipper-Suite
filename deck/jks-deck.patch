@@ -3786,7 +3786,7 @@ index 0000000..29ea675
 +<g fill="none" stroke="#ff2e93" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M196 76 V88 M196 112 V124 Q196 146 178 146 Q162 146 160 131"/><polygon points="182,88 210,88 196,110" fill="#ff2e93"/><line x1="181" y1="112" x2="211" y2="112"/><circle cx="160" cy="126" r="4.5" fill="#0b0b0d" stroke="#3dff7a" stroke-width="1"/></g></g></svg>
 \ No newline at end of file
 diff --git a/src/App.vue b/src/App.vue
-index fef98b0..30f9953 100644
+index fef98b0..d1bed4a 100644
 --- a/src/App.vue
 +++ b/src/App.vue
 @@ -1,7 +1,8 @@
@@ -3800,9 +3800,19 @@ index fef98b0..30f9953 100644
              <the-topbar />
              <v-main id="content" :style="mainStyle">
                  <v-container id="page-container" fluid :class="containerClasses">
-@@ -47,9 +48,19 @@ import TheScrewsTiltAdjustDialog from '@/components/dialogs/TheScrewsTiltAdjustD
+@@ -19,6 +20,7 @@
+             <the-bed-screws-dialog />
+             <the-screws-tilt-adjust-dialog />
+             <the-macro-prompt />
++            <the-jks-notice />
+         </template>
+         <the-select-printer-dialog v-else-if="instancesDB !== 'moonraker'" />
+         <the-connecting-dialog v-else />
+@@ -46,11 +48,23 @@ import TheBedScrewsDialog from '@/components/dialogs/TheBedScrewsDialog.vue'
+ import TheScrewsTiltAdjustDialog from '@/components/dialogs/TheScrewsTiltAdjustDialog.vue'
  import { setAndLoadLocale } from './plugins/i18n'
  import TheMacroPrompt from '@/components/dialogs/TheMacroPrompt.vue'
++import TheJksNotice from '@/components/jks/TheJksNotice.vue'
  import { AppRoute } from '@/routes'
 +import { themeClasses, themeVars } from '@/jks/themeFile'
 +import { moves } from '@/jks/motion'
@@ -3818,9 +3828,11 @@ index fef98b0..30f9953 100644
      components: {
 +        DeckNav,
          TheMacroPrompt,
++        TheJksNotice,
          TheTimelapseRenderingSnackbar,
          TheEditor,
-@@ -95,7 +106,7 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+         TheEditorTransferSnackbar,
+@@ -95,7 +109,7 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          }
  
          // overwrite padding left for the sidebar
@@ -3829,7 +3841,7 @@ index fef98b0..30f9953 100644
              if (this.navigationStyle === 'iconsAndText') style.paddingLeft = '220px'
              if (this.navigationStyle === 'iconsOnly') style.paddingLeft = '56px'
          }
-@@ -119,8 +130,14 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -119,8 +133,14 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          return this.$store.state.printer.print_stats?.filename ?? ''
      }
  
@@ -3845,7 +3857,7 @@ index fef98b0..30f9953 100644
      }
  
      get logoColor(): string {
-@@ -220,14 +237,28 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -220,14 +240,28 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          this.$store.dispatch('files/fetchMetadata', newVal)
      }
  
@@ -3876,7 +3888,7 @@ index fef98b0..30f9953 100644
      modeChanged(newVal: string): void {
          const dark = newVal !== 'light'
          this.$vuetify.theme.dark = dark
-@@ -352,7 +383,8 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -352,7 +386,8 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          this.drawFavicon(this.print_percent)
      }
  
@@ -9519,42 +9531,68 @@ index 6a153ac..90b9780 100644
      </v-btn>
  </template>
 diff --git a/src/components/dialogs/MacroPromptText.vue b/src/components/dialogs/MacroPromptText.vue
-index 08d7b6a..fba388b 100644
+index 08d7b6a..87d3f4f 100644
 --- a/src/components/dialogs/MacroPromptText.vue
 +++ b/src/components/dialogs/MacroPromptText.vue
-@@ -1,15 +1,17 @@
+@@ -1,22 +1,48 @@
  <template>
 -    <v-row>
 -        <v-col>
 -            <p class="mb-0">{{ text }}</p>
 -        </v-col>
 -    </v-row>
-+    <p class="mb-3 text-body-1">
-+        {{ open ? text : folded.short }}
-+        <a v-if="folded.more" href="#" role="button" class="text-no-wrap" @click.prevent="open = !open">
-+            {{ open ? 'Read less' : 'Read more' }}
-+        </a>
-+    </p>
++    <div>
++        <p v-if="read.text" class="mb-3 text-body-1">
++            {{ open ? read.text : folded.short }}
++            <a v-if="folded.more" href="#" role="button" class="text-no-wrap" @click.prevent="open = !open">
++                {{ open ? 'Read less' : 'Read more' }}
++            </a>
++        </p>
++        <jks-answer v-if="read.answer" :lines="lines" />
++        <jks-form v-for="(form, i) in read.forms" :key="i" :form="form" />
++        <macro-prompt-button v-for="press in presses" :key="press.message" :event="press" class="mb-3" />
++    </div>
  </template>
  
  <script lang="ts">
  import { Component, Mixins, Prop } from 'vue-property-decorator'
- import BaseMixin from '@/components/mixins/base'
- import { ServerStateEventPromptContent } from '@/store/server/types'
+-import BaseMixin from '@/components/mixins/base'
+-import { ServerStateEventPromptContent } from '@/store/server/types'
++import JksMixin from '@/components/mixins/jks'
++import MacroPromptButton from '@/components/dialogs/MacroPromptButton.vue'
++import JksAnswer from '@/components/jks/JksAnswer.vue'
++import JksForm from '@/components/jks/JksForm.vue'
++import { ServerStateEventPrompt } from '@/store/server/types'
 +import { foldText } from '@/jks/prompt'
++import { answerLines, PopupText, readText } from '@/jks/popupText'
  
- @Component({})
- export default class MacroPromptText extends Mixins(BaseMixin) {
-@@ -18,5 +20,11 @@ export default class MacroPromptText extends Mixins(BaseMixin) {
-     get text() {
-         return this.event.message
-     }
+-@Component({})
+-export default class MacroPromptText extends Mixins(BaseMixin) {
+-    @Prop({ type: Object, required: true }) readonly event!: ServerStateEventPromptContent
++@Component({ components: { JksAnswer, JksForm, MacroPromptButton } })
++export default class MacroPromptText extends Mixins(JksMixin) {
++    @Prop({ type: Object, required: true }) readonly event!: ServerStateEventPrompt
+ 
+-    get text() {
+-        return this.event.message
++    /** JKS Deck: what the text asks to type becomes boxes and buttons, and what is in the console stands here */
++    get read(): PopupText {
++        return readText(this.event.message, this.printerState)
++    }
++
++    get lines(): string[] {
++        return this.read.answer ? answerLines(this.$store.state.server.events, this.event.date, this.read.answer) : []
++    }
++
++    get presses(): ServerStateEventPrompt[] {
++        return this.read.presses.map((message) => ({ date: this.event.date, type: 'button', message }))
++    }
 +
 +    open = false
 +
 +    get folded() {
-+        return foldText(this.text)
-+    }
++        return foldText(this.read.text)
+     }
  }
  </script>
 diff --git a/src/components/dialogs/StartPrintDialog.vue b/src/components/dialogs/StartPrintDialog.vue
@@ -9625,7 +9663,7 @@ index 8e6cfc3..d8a7a5b 100644
  
          this.$store.dispatch('files/fetchMetadata', this.file.full_filename)
 diff --git a/src/components/dialogs/TheMacroPrompt.vue b/src/components/dialogs/TheMacroPrompt.vue
-index 94a7f18..ed3b7cf 100644
+index 94a7f18..c5c8975 100644
 --- a/src/components/dialogs/TheMacroPrompt.vue
 +++ b/src/components/dialogs/TheMacroPrompt.vue
 @@ -1,34 +1,36 @@
@@ -9653,13 +9691,15 @@ index 94a7f18..ed3b7cf 100644
              </template>
 -            <v-card-text>
 -                <template v-for="(event, index) in activePromptContent">
+-                    <macro-prompt-text v-if="event.type === 'text'" :key="'prompt_' + index" :event="event" />
 +            <v-card-text class="jks-prompt__body">
 +                <jks-soak-clock v-if="showDialog" :title="headline" />
 +                <template v-for="(event, index) in joinedContent">
-                     <macro-prompt-text v-if="event.type === 'text'" :key="'prompt_' + index" :event="event" />
++                    <macro-prompt-text v-if="event.type === 'text'" :key="popupId + index" :event="event" />
                      <macro-prompt-button-group
                          v-if="event.type === 'button_group'"
-                         :key="'prompt_' + index"
+-                        :key="'prompt_' + index"
++                        :key="popupId + index"
                          :group-index="index"
 +                        :row="event.row === true"
                          :children="event.children ?? []" />
@@ -9728,7 +9768,7 @@ index 94a7f18..ed3b7cf 100644
      get events() {
          return this.$store.state.server.events
      }
-@@ -184,6 +210,15 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+@@ -184,12 +210,26 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
          return output
      }
  
@@ -9744,7 +9784,18 @@ index 94a7f18..ed3b7cf 100644
      get headline() {
          if (!this.showDialog || this.lastPromptBeginPos === -1) return ''
  
-@@ -206,4 +241,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
+         return this.macroPromptEvents[this.lastPromptBeginPos]?.message ?? ''
+     }
+ 
++    /** Another popup starts with empty boxes */
++    get popupId(): string {
++        return `prompt_${this.macroPromptEvents[this.lastPromptBeginPos]?.date?.getTime() ?? 0}_`
++    }
++
+     get footerButtons() {
+         if (!this.showDialog || this.lastPromptBeginPos === -1) return []
+ 
+@@ -206,4 +246,40 @@ export default class TheMacroPrompt extends Mixins(BaseMixin) {
  }
  </script>
  
@@ -9896,6 +9947,82 @@ index da5b8a0..7e375d2 100644
          }
  
          if (['cfg', 'conf'].includes(this.fileExtension))
+diff --git a/src/components/jks/JksAnswer.vue b/src/components/jks/JksAnswer.vue
+new file mode 100644
+index 0000000..2bf6d83
+--- /dev/null
++++ b/src/components/jks/JksAnswer.vue
+@@ -0,0 +1,70 @@
++<template>
++    <div class="jks-answer mb-3">
++        <div class="d-flex align-center mb-1">
++            <span class="text--secondary">What the printer said</span>
++            <v-spacer />
++            <v-btn v-if="lines.length" small text class="text-none" @click="copy">
++                {{ copied ? 'Copied' : 'Copy' }}
++            </v-btn>
++        </div>
++        <div ref="box" class="jks-answer__box" tabindex="0">
++            <div v-if="!lines.length" class="text--secondary">Nothing yet.</div>
++            <div
++                v-for="(line, i) in lines"
++                :key="i"
++                :class="{ 'error--text': line.startsWith('!!') }"
++                v-text="line.replace(/^!! ?/, '')" />
++        </div>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Prop, Watch } from 'vue-property-decorator'
++import BaseMixin from '@/components/mixins/base'
++import { copyToClipboard } from '@/plugins/helpers'
++
++/** Lines of the console, there where they are needed */
++@Component
++export default class JksAnswer extends Mixins(BaseMixin) {
++    @Prop({ type: Array, required: true }) readonly lines!: string[]
++
++    copied = false
++
++    @Watch('lines')
++    async newLines(now: string[], before: string[]) {
++        if (now.join('\n') === before.join('\n')) return
++        this.copied = false
++        await this.$nextTick()
++        this.toEnd()
++    }
++
++    mounted() {
++        this.toEnd()
++    }
++
++    toEnd() {
++        const box = this.$refs.box as HTMLElement | undefined
++        if (box) box.scrollTop = box.scrollHeight
++    }
++
++    copy() {
++        copyToClipboard(this.lines.map((line) => line.replace(/^!! ?/, '')).join('\n'))
++        this.copied = true
++    }
++}
++</script>
++
++<style scoped>
++.jks-answer__box {
++    max-height: 220px;
++    overflow-y: auto;
++    padding: 10px 12px;
++    border: 1px solid rgba(128, 128, 128, 0.4);
++    border-radius: 6px;
++    font-family: 'Roboto Mono', monospace;
++    font-size: 13px;
++    line-height: 1.45;
++    white-space: pre-wrap;
++    overflow-wrap: anywhere;
++}
++</style>
 diff --git a/src/components/jks/JksDrawingPicker.vue b/src/components/jks/JksDrawingPicker.vue
 new file mode 100644
 index 0000000..6aa62ac
@@ -9986,6 +10113,147 @@ index 0000000..6aa62ac
 +    }
 +}
 +</script>
+diff --git a/src/components/jks/JksForm.vue b/src/components/jks/JksForm.vue
+new file mode 100644
+index 0000000..149f66b
+--- /dev/null
++++ b/src/components/jks/JksForm.vue
+@@ -0,0 +1,135 @@
++<template>
++    <div class="jks-form mb-3">
++        <v-btn v-if="form.folded && !open" class="text-none jks-form__open" @click="open = true">
++            {{ form.folded }}
++        </v-btn>
++        <form v-else class="jks-form__card" novalidate @submit.prevent="submit">
++            <div v-if="form.folded" class="jks-form__title mb-2">{{ form.folded }}</div>
++            <div class="jks-form__fields">
++                <div v-for="(field, i) in form.fields" :key="i">
++                    <label :for="`${uid}-${i}`" class="jks-form__label">
++                        {{ field.label }}
++                        <span v-if="field.optional" class="text--secondary">(may stay empty)</span>
++                    </label>
++                    <v-btn-toggle
++                        v-if="field.choices && field.choices.length < 4"
++                        :id="`${uid}-${i}`"
++                        :value="values[i]"
++                        mandatory
++                        @change="set(i, $event)">
++                        <v-btn
++                            v-for="choice in field.choices"
++                            :key="choice.value"
++                            :value="choice.value"
++                            class="text-none">
++                            {{ choice.text }}
++                        </v-btn>
++                    </v-btn-toggle>
++                    <v-select
++                        v-else-if="field.choices"
++                        :id="`${uid}-${i}`"
++                        :value="values[i]"
++                        :items="field.choices"
++                        outlined
++                        dense
++                        hide-details
++                        @change="set(i, $event)" />
++                    <v-text-field
++                        v-else
++                        :id="`${uid}-${i}`"
++                        ref="boxes"
++                        :value="values[i]"
++                        :data-at="i"
++                        :placeholder="field.hint ? `like ${field.hint}` : ''"
++                        :inputmode="field.word || (field.min || 0) < 0 ? 'text' : 'decimal'"
++                        :error="wrong === i"
++                        autocomplete="off"
++                        outlined
++                        dense
++                        hide-details
++                        @input="set(i, $event)" />
++                </div>
++            </div>
++            <div v-if="error" class="error--text mt-2" role="alert">{{ error }}</div>
++            <v-btn type="submit" color="primary" large :loading="sent" class="text-none mt-3 jks-form__send">
++                {{ form.button }}
++            </v-btn>
++        </form>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Prop } from 'vue-property-decorator'
++import BaseMixin from '@/components/mixins/base'
++import { fillIn, Form } from '@/jks/popupText'
++
++let count = 0
++
++/** Boxes for the numbers of one command, so nobody has to type it in the console */
++@Component
++export default class JksForm extends Mixins(BaseMixin) {
++    @Prop({ type: Object, required: true }) readonly form!: Form
++
++    uid = `jks-form-${++count}`
++    open = false
++    values: string[] = []
++    error = ''
++    wrong = -1
++    sent = false
++    private timer: number | null = null
++
++    created() {
++        this.values = this.form.fields.map(({ choices }) => choices?.[0].value ?? '')
++    }
++
++    beforeDestroy() {
++        if (this.timer !== null) window.clearTimeout(this.timer)
++    }
++
++    set(i: number, value: string | null) {
++        this.values.splice(i, 1, String(value ?? ''))
++        this.error = ''
++        this.wrong = -1
++    }
++
++    submit() {
++        if (this.sent) return
++        const { command, error, at } = fillIn(this.form, this.values)
++        this.error = error
++        this.wrong = at
++        if (error) {
++            this.$el.querySelector<HTMLInputElement>(`#${this.uid}-${at}`)?.focus()
++            return
++        }
++        this.sent = true
++        this.timer = window.setTimeout(() => (this.sent = false), 1500)
++        this.$store.dispatch('printer/sendGcode', command)
++    }
++}
++</script>
++
++<style scoped>
++.jks-form__open,
++.jks-form__send {
++    width: 100%;
++    min-height: 44px;
++}
++.jks-form__card {
++    padding: 14px;
++    border: 1px solid rgba(128, 128, 128, 0.4);
++    border-radius: 6px;
++}
++.jks-form__title {
++    font-weight: 500;
++}
++.jks-form__fields {
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
++    gap: 12px;
++    align-items: end;
++}
++.jks-form__label {
++    display: block;
++    margin-bottom: 4px;
++}
++</style>
 diff --git a/src/components/jks/JksHistory.vue b/src/components/jks/JksHistory.vue
 new file mode 100644
 index 0000000..b8fdb6e
@@ -10367,6 +10635,161 @@ index 0000000..0661732
 +    }
 +}
 +</script>
+diff --git a/src/components/jks/TheJksNotice.vue b/src/components/jks/TheJksNotice.vue
+new file mode 100644
+index 0000000..50a917d
+--- /dev/null
++++ b/src/components/jks/TheJksNotice.vue
+@@ -0,0 +1,149 @@
++<template>
++    <v-snackbar
++        :value="shown"
++        :timeout="-1"
++        app
++        top
++        multi-line
++        content-class="jks-notice__body"
++        class="jks-notice"
++        role="status">
++        <template v-for="(part, i) in parts">
++            <p
++                :key="`text-${notice.id}-${i}`"
++                class="mb-1 jks-notice__line"
++                :class="{ 'error--text': part.error }"
++                v-text="part.text" />
++            <jks-form v-for="(form, f) in part.forms" :key="`form-${notice.id}-${i}-${f}`" :form="form" class="mt-2" />
++            <v-btn
++                v-for="press in part.presses"
++                :key="`press-${notice.id}-${press.command}`"
++                class="text-none mr-2 my-1"
++                @click="send(press.command)">
++                {{ press.text }}
++            </v-btn>
++        </template>
++        <template #action="{ attrs }">
++            <v-btn icon v-bind="attrs" aria-label="Close" @click="close">
++                <v-icon>{{ mdiCloseThick }}</v-icon>
++            </v-btn>
++        </template>
++    </v-snackbar>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Watch } from 'vue-property-decorator'
++import JksMixin from '@/components/mixins/jks'
++import JksForm from '@/components/jks/JksForm.vue'
++import { buildNotice, Form, Notice, readText } from '@/jks/popupText'
++import { ServerStateEvent } from '@/store/server/types'
++import { mdiCloseThick } from '@mdi/js'
++
++const SHOW_MS = 12000
++
++interface Part {
++    text: string
++    error: boolean
++    forms: Form[]
++    presses: { text: string; command: string }[]
++}
++
++/** A button can get its answer in the console only. This shows it on the page, so it never looks as if nothing happened. */
++@Component({ components: { JksForm } })
++export default class TheJksNotice extends Mixins(JksMixin) {
++    mdiCloseThick = mdiCloseThick
++
++    closed = ''
++    /** the last line from before this page was opened */
++    from = ''
++    private store: ServerStateEvent[] | null = null
++    private timer: number | null = null
++
++    get events(): ServerStateEvent[] {
++        return this.$store.state.server.events
++    }
++
++    get notice(): Notice | null {
++        const start = this.events.findIndex(({ id }) => id === this.from)
++
++        return buildNotice(this.events.slice(start + 1))
++    }
++
++    get id(): string {
++        return this.notice?.id ?? ''
++    }
++
++    /** In the console you can read it already */
++    get shown(): boolean {
++        return this.id !== '' && this.id !== this.closed && this.$route.path !== '/console'
++    }
++
++    get parts(): Part[] {
++        return (this.notice?.lines ?? []).map((line) => {
++            const { text, forms, presses } = readText(line, this.printerState)
++
++            return {
++                text: text.replace(/^!! ?/, '').replace(/^JKS: (\S)/, (_, first) => first.toUpperCase()),
++                error: line.startsWith('!!'),
++                forms,
++                presses: presses.map((press) => {
++                    const [label, command] = press.split('|')
++                    return { text: label, command }
++                }),
++            }
++        })
++    }
++
++    /** There is something to fill in or to press: leave the time for it */
++    get asks(): boolean {
++        return this.parts.some(({ forms, presses }) => forms.length + presses.length > 0)
++    }
++
++    /** The whole list is read anew when Klipper or the page starts: that is all old */
++    @Watch('events', { immediate: true })
++    otherStore(events: ServerStateEvent[]) {
++        if (events === this.store) return
++        this.store = events
++        this.from = events[events.length - 1]?.id ?? ''
++    }
++
++    @Watch('id')
++    again() {
++        if (this.timer !== null) window.clearTimeout(this.timer)
++        this.timer = null
++        if (!this.id) return
++        // typed in the console of the dashboard: the answer is right under it
++        if (document.activeElement?.closest('.gcode-command-field')) this.close()
++        else if (!this.notice?.stays && !this.asks) this.timer = window.setTimeout(this.close, SHOW_MS)
++    }
++
++    beforeDestroy() {
++        if (this.timer !== null) window.clearTimeout(this.timer)
++    }
++
++    close() {
++        this.closed = this.id
++    }
++}
++</script>
++
++<style>
++.jks-notice {
++    z-index: 300 !important;
++}
++/* under the title and the close button of a popup that fills a phone */
++.jks-notice.v-snack--app {
++    padding-top: 60px !important;
++}
++.jks-notice .v-snack__wrapper {
++    border: 1px solid rgba(160, 160, 160, 0.6);
++}
++.jks-notice__body {
++    max-height: 45vh;
++    overflow-y: auto;
++}
++.jks-notice__line {
++    white-space: pre-wrap;
++    overflow-wrap: anywhere;
++}
++</style>
 diff --git a/src/components/looks/LookBoard.vue b/src/components/looks/LookBoard.vue
 new file mode 100644
 index 0000000..639d21b
@@ -14869,6 +15292,762 @@ index 0000000..441ce25
 +    } catch {
 +        return { url, shape: 1 }
 +    }
++}
+diff --git a/src/jks/popupText.ts b/src/jks/popupText.ts
+new file mode 100644
+index 0000000..938496a
+--- /dev/null
++++ b/src/jks/popupText.ts
+@@ -0,0 +1,750 @@
++/**
++ * JKS's popups are also read in Mainsail and Fluidd, where numbers can only be typed as a command and answers only stand
++ * in the console. JKS Deck can do better: this turns "type this command" into boxes to fill in, a named command into a
++ * button, and "it is in the console" into the lines themselves.
++ */
++type Dict = Record<string, unknown>
++const asDict = (value: unknown): Dict =>
++    value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Dict) : {}
++
++export interface Field {
++    /** the parameter of the command. Fields with the same key go in one parameter, with commas between them */
++    key: string
++    label: string
++    /** an example, shown while the box is empty */
++    hint?: string
++    optional?: boolean
++    whole?: boolean
++    min?: number
++    max?: number
++    /** a name instead of a number */
++    word?: boolean
++    choices?: { text: string; value: string }[]
++}
++
++export interface Form {
++    /** without parameters that are filled in */
++    command: string
++    button: string
++    fields: Field[]
++    /** closed behind a button with this text, for what most people don't need */
++    folded?: string
++    /** when the fields don't simply become parameters */
++    build?: (values: string[]) => string
++}
++
++/** A button that isn't in the popup of the macro: text|command, as JKS writes them */
++export type Press = string
++
++export interface PopupText {
++    text: string
++    forms: Form[]
++    presses: Press[]
++    /** the answer of the printer belongs under this text */
++    answer: Answer | null
++}
++
++export interface Answer {
++    /** which lines are the answer. Without it: the last ones before the popup */
++    find?: RegExp
++    most: number
++}
++
++interface Rule {
++    find: RegExp
++    say: string
++    forms?: (match: RegExpExecArray, printer: Dict) => Form[]
++    presses?: (match: RegExpExecArray) => Press[]
++    answer?: Answer
++}
++
++const size = (key: string, label: string, hint: string, more: Partial<Field> = {}): Field => ({
++    key,
++    label,
++    hint,
++    min: 0.01,
++    max: 1000,
++    ...more,
++})
++
++const box: Form = {
++    command: '_JKS_CAL_SIZE',
++    button: 'Use these sizes',
++    fields: [
++        size('X', 'Left to right (X), mm', '39.86'),
++        size('Y', 'Front to back (Y), mm', '39.91'),
++        size('BOTTOM', 'X at the bottom edge, mm', '40.18', { optional: true }),
++    ],
++}
++const holes: Form = {
++    command: '_JKS_CAL_HOLES',
++    button: 'Use these sizes',
++    fields: [
++        size('A', 'The 6 mm hole, mm', '5.82'),
++        size('B', 'The 10 mm hole, mm', '9.85'),
++        size('C', 'The 16 mm hole, mm', '15.88'),
++    ],
++}
++const tubes: Form = {
++    command: '_JKS_CAL_DIMS',
++    button: 'Use these sizes',
++    fields: [
++        size('O', 'Small tube, outside, mm', '19.90'),
++        size('O', 'Middle tube, outside, mm', '29.87'),
++        size('O', 'Big tube, outside, mm', '39.84'),
++        size('I', 'Small tube, hole, mm', '15.80'),
++        size('I', 'Middle tube, hole, mm', '25.77'),
++        size('I', 'Big tube, hole, mm', '35.74'),
++        size('H', 'Height, mm', '9.97', { optional: true }),
++    ],
++}
++
++/** The two numbers of a test print: where it starts and how much each part differs */
++const OWN: Record<string, [string, string, string]> = {
++    _JKS_CAL_OVERHANG: ['Fan of the lowest band, %', 'Step for each band, %', 'Print with these numbers'],
++    _JKS_CAL_MIN_LAYER: ['Time of the lowest band, s', 'Step for each band, s', 'Print with these numbers'],
++    _JKS_CAL_PA_SMOOTH: ['Smooth time of the lowest band, s', 'Step for each band, s', 'Print with these numbers'],
++    _JKS_CAL_IRONING: ['Flow of the first square, %', 'Step for each square, %', 'Print with these numbers'],
++    _JKS_CAL_SCV: ['Corner speed at the bottom, mm/s', 'Step for each 10 mm, mm/s', 'Print with these numbers'],
++}
++
++/** The motors with a driver that Klipper can set */
++const motors = (printer: Dict): string[] =>
++    Object.keys(asDict(asDict(printer.configfile).settings))
++        .filter((name) => /^tmc\d+ /.test(name))
++        .map((name) => name.split(' ').slice(1).join(' '))
++
++const layer = (label = 'At layer'): Field => ({ key: 'LAYER', label, hint: '25', whole: true, min: 1, max: 100000 })
++const percent = (key: string, label: string, hint: string, optional = false): Field => ({
++    key,
++    label,
++    hint,
++    min: 10,
++    max: 300,
++    optional,
++})
++
++const AT_LAYER: Form[] = [
++    { command: '_JKS_PAUSE_AT_LAYER', button: 'Plan the pause', folded: 'Pause at a layer', fields: [layer()] },
++    {
++        command: '_JKS_TEMP_AT_LAYER',
++        button: 'Plan it',
++        folded: 'Change the nozzle temperature at a layer',
++        fields: [layer(), { key: 'TEMP', label: 'Nozzle, °C', hint: '210', min: 150, max: 500 }],
++    },
++    {
++        command: '_JKS_FAN_AT_LAYER',
++        button: 'Plan it',
++        folded: 'Change the part fan at a layer',
++        fields: [layer(), { key: 'SPEED', label: 'Fan, %', hint: '50', min: 0, max: 100 }],
++    },
++]
++
++const RULES: Rule[] = [
++    // sizes that were measured
++    {
++        find: /Then type, with your numbers: _JKS_CAL_SIZE [^"]*$/,
++        say: 'Fill in what you measured.',
++        forms: () => [box],
++    },
++    {
++        find: /(, then|\. Then) type, with your numbers: _JKS_CAL_HOLES A=\S+ B=\S+ C=\S+/,
++        say: ', then fill in what you measured.',
++        forms: () => [holes],
++    },
++    {
++        find: /(, then type, smallest first: |Then type, smallest first, with your numbers: )_JKS_CAL_DIMS O=\S+ I=\S+ \(add H=\S+ with the height if you like\)\.?/,
++        say: '. Fill in what you measured.',
++        forms: () => [tubes],
++    },
++    {
++        find: /, then type, with your numbers: _JKS_CAL_DIAMETER D1=\S+ D2=\S+ D3=\S+/,
++        say: '. Then fill in what you measured.',
++        forms: () => [
++            {
++                command: '_JKS_CAL_DIAMETER',
++                button: 'Use these numbers',
++                fields: [
++                    size('D1', 'First place, mm', '1.74', { max: 4 }),
++                    size('D2', 'Second place, mm', '1.76', { max: 4, optional: true }),
++                    size('D3', 'Third place, mm', '1.73', { max: 4, optional: true }),
++                ],
++            },
++        ],
++    },
++    {
++        find: /,? then type(?: in the console:)? _JKS_CAL_EXTRUDER LEFT=\S+ \(your number\)(?: in the console)?\./,
++        say: ' and fill it in below.',
++        forms: () => [
++            {
++                command: '_JKS_CAL_EXTRUDER',
++                button: 'Use this number',
++                fields: [size('LEFT', 'Left to your mark, mm', '20', { min: 0, max: 120 })],
++            },
++        ],
++    },
++    {
++        find: /, then type: _JKS_CAL_SKEW AC=\S+ BD=\S+ AD=\S+ \(your numbers\)\./,
++        say: ' and fill them in.',
++        forms: () => [
++            {
++                command: '_JKS_CAL_SKEW',
++                button: 'Use these numbers',
++                fields: [
++                    size('AC', 'Corner A to C, mm', '140.4', { min: 10 }),
++                    size('BD', 'Corner B to D, mm', '141.6', { min: 10 }),
++                    size('AD', 'Corner A to D, mm', '99.8', { min: 10 }),
++                ],
++            },
++        ],
++    },
++    {
++        find: /Then type in the console, with your numbers: _JKS_CAL_SHAPER AXIS=X .*AXIS=Y\./,
++        say: 'Fill in one axis, then do the same for the other.',
++        forms: () => [
++            {
++                command: '_JKS_CAL_SHAPER',
++                button: 'Use these numbers',
++                fields: [
++                    {
++                        key: 'AXIS',
++                        label: 'Axis',
++                        choices: ['X', 'Y'].map((axis) => ({ text: axis, value: axis })),
++                    },
++                    size('DISTANCE', 'Distance you measured, mm', '12.5'),
++                    size('COUNT', 'Ripples in that distance', '6', { min: 1, max: 100, whole: true }),
++                ],
++            },
++        ],
++    },
++    {
++        find: /, or type (_JKS_CAL_MMU_GEAR) MM=\S+?((?: U=\d+)?) \(your number\)\./,
++        say: ' with the buttons, or fill it in.',
++        forms: ([, command, unit]) => [
++            {
++                command: `${command}${unit}`,
++                button: 'Use this number',
++                fields: [size('MM', 'What came out, mm', '102.5', { max: 300 })],
++            },
++        ],
++    },
++    {
++        find: / Type it with your number: _JKS_CAL_CURRENT RATED=\S+ \(add STEPPER=\S+ for one motor\)\./,
++        say: ' Pick it below, or fill it in.',
++        forms: (_, printer) => [
++            {
++                command: '_JKS_CAL_CURRENT',
++                button: 'Work it out',
++                fields: [
++                    { key: 'RATED', label: 'Rated current, A', hint: '2.0', min: 0.3, max: 4 },
++                    {
++                        key: 'STEPPER',
++                        label: 'Which motor',
++                        choices: [
++                            { text: 'X and Y', value: '' },
++                            ...motors(printer).map((name) => ({ text: name, value: name })),
++                        ],
++                    },
++                ],
++            },
++        ],
++    },
++    {
++        find: / Type with roughly your bowden length in mm: MMU_CALIBRATE_BOWDEN BOWDEN_LENGTH=\S+/,
++        say: ' Fill in roughly how long yours is. The filament moves as soon as you press Measure it.',
++        forms: () => [
++            {
++                command: 'MMU_CALIBRATE_BOWDEN',
++                button: 'Measure it',
++                fields: [{ key: 'BOWDEN_LENGTH', label: 'Bowden length, mm', hint: '650', min: 50, max: 5000 }],
++            },
++        ],
++    },
++
++    // your own numbers for a test
++    {
++        find: /Your own numbers: (_JKS_CAL_\w+) GO=1 START=(\S+) STEP=(\S+)/,
++        say: '',
++        forms: ([, command, start, step]) => {
++            const [first, each, button] = OWN[command] ?? ['Start', 'Step', 'Start with these numbers']
++
++            return [
++                {
++                    command: `${command} GO=1`,
++                    button,
++                    folded: 'Use my own numbers',
++                    fields: [
++                        { key: 'START', label: first, hint: start, min: 0, max: 1000 },
++                        { key: 'STEP', label: each, hint: step, min: -1000, max: 1000 },
++                    ],
++                },
++            ]
++        },
++    },
++    {
++        find: /Your own numbers: JKS_SPEED_TEST in the .*$/,
++        say: '',
++        forms: () => [
++            {
++                command: 'JKS_SPEED_TEST',
++                button: 'Start with these numbers',
++                folded: 'Use my own numbers',
++                fields: [
++                    { key: 'V_TOP', label: 'Highest speed, mm/s', hint: '500', min: 10, max: 3000 },
++                    { key: 'A_TOP', label: 'Highest acceleration, mm/s²', hint: '15000', min: 100, max: 100000 },
++                    {
++                        key: 'V_FROM',
++                        label: 'Start at speed, mm/s',
++                        hint: '150',
++                        min: 10,
++                        max: 3000,
++                        optional: true,
++                    },
++                    {
++                        key: 'A_FROM',
++                        label: 'Start at acceleration, mm/s²',
++                        hint: '3000',
++                        min: 100,
++                        max: 100000,
++                        optional: true,
++                    },
++                ],
++            },
++        ],
++    },
++
++    // while it prints
++    {
++        find: / ?For your own layers type JKS_SPEED .*$/,
++        say: '',
++        forms: () => [
++            {
++                command: 'JKS_SPEED',
++                button: 'Set the speed',
++                folded: 'My own speed',
++                fields: [
++                    percent('SPEED', 'Speed now, %', '70'),
++                    { ...layer('Back to 100% at layer'), key: 'UNTIL', hint: '5', optional: true },
++                ],
++            },
++            {
++                command: 'JKS_SPEED',
++                button: 'Plan it',
++                folded: 'Speeds at later layers',
++                fields: [
++                    layer('From layer'),
++                    percent('SPEED', 'Speed, %', '85'),
++                    { ...layer('Then from layer'), hint: '50', optional: true },
++                    percent('SPEED', 'Speed, %', '100', true),
++                ],
++                build: ([one, slow, two, fast]) =>
++                    `JKS_SPEED PLAN=${one}:${slow}${two && fast ? `,${two}:${fast}` : ''}`,
++            },
++        ],
++    },
++    {
++        find: / For other layers or actions type _JKS_PAUSE_AT_LAYER .*$/,
++        say: '',
++        forms: () => AT_LAYER,
++    },
++
++    // what is planned already: more can be added
++    { find: /^Planned - /, say: 'Planned: ', forms: () => AT_LAYER },
++
++    // filament, nozzles and spools
++    {
++        find: /Type it in the console\. A material: _JKS_ADD_NOZZLE .*$/,
++        say: 'What it is made of and how fast it melts are two lists. Add yours to the one where it is missing.',
++        forms: () => [
++            {
++                command: '_JKS_ADD_NOZZLE KIND=material',
++                button: 'Add this material',
++                folded: 'Add a material',
++                fields: [
++                    { key: 'NAME', label: 'Name', hint: 'Bimetal copper', word: true },
++                    {
++                        key: 'SAFE',
++                        label: 'Fit for CF and GF filament',
++                        choices: [
++                            { text: 'No', value: '0' },
++                            { text: 'Yes', value: '1' },
++                        ],
++                    },
++                ],
++            },
++            {
++                command: '_JKS_ADD_NOZZLE KIND=style',
++                button: 'Add this style',
++                folded: 'Add a style',
++                fields: [
++                    { key: 'NAME', label: 'Name', hint: 'CHT Volcano', word: true },
++                    { key: 'FLOW', label: 'Times faster than a standard nozzle', hint: '2.6', min: 0.5, max: 4 },
++                ],
++            },
++        ],
++    },
++    {
++        find: / For another one type _JKS_SPOOL_SET ID=number \(the number in Spoolman\)\./,
++        say: ' Another one? Fill in its number from Spoolman.',
++        forms: () => [
++            {
++                command: '_JKS_SPOOL_SET',
++                button: 'Use this spool',
++                fields: [{ key: 'ID', label: 'Spool number', hint: '12', whole: true, min: 1, max: 1000000 }],
++            },
++        ],
++    },
++    {
++        find: /Which tools\? Like JKS_SWAP_TEST TOOLS=\S+/,
++        say: 'Which tools?',
++        forms: () => [
++            {
++                command: 'JKS_SWAP_TEST',
++                button: 'Test these',
++                fields: [
++                    { key: 'TOOLS', label: 'First tool', hint: '0', whole: true, min: 0, max: 99 },
++                    { key: 'TOOLS', label: 'Second tool', hint: '4', whole: true, min: 0, max: 99, optional: true },
++                ],
++            },
++        ],
++    },
++    {
++        find: /Type JKS_LOAD GATE=n \([^)]*\)\./,
++        say: 'Which gate?',
++        forms: () => [
++            {
++                command: 'JKS_LOAD',
++                button: 'Load it',
++                fields: [{ key: 'GATE', label: 'Gate', hint: '0', word: true }],
++            },
++        ],
++    },
++    {
++        find: / \(MMU_GATE_MAP GATE=n MATERIAL=PLA\)/,
++        say: '',
++        forms: () => [
++            {
++                command: 'MMU_GATE_MAP',
++                button: 'Fix the record',
++                folded: "Fix Happy Hare's record",
++                fields: [
++                    { key: 'GATE', label: 'Gate', hint: '0', whole: true, min: 0, max: 99 },
++                    { key: 'MATERIAL', label: 'Material', hint: 'PLA', word: true },
++                ],
++            },
++        ],
++    },
++
++    // a command that needs nothing filled in
++    { find: / Switch it on with MMU ENABLE=1\./, say: '', presses: () => ['Switch it on|MMU ENABLE=1|primary'] },
++    {
++        find: /, or run MMU_CHECK_GATE ALL=1\./,
++        say: ', or let it look again.',
++        presses: () => ['Check every gate|MMU_CHECK_GATE ALL=1'],
++    },
++    {
++        find: / \(or fix Happy Hare's record with (MMU_CHECK_GATE GATE=(\d+))\)/,
++        say: '',
++        presses: ([, command, gate]) => [`Let Happy Hare check gate ${gate}|${command}`],
++    },
++    {
++        find: /, run MMU_RECOVER if Happy Hare has lost track of it, then/,
++        say: ', press the button if Happy Hare has lost track of it, then',
++        presses: () => ['Let Happy Hare find the filament|MMU_RECOVER'],
++    },
++    {
++        find: / Type PROBE_ACCURACY instead - the answer is in the console\./,
++        say: " Klipper's own test does. It probes one spot 10 times and answers below.",
++        presses: () => ["Run Klipper's test|PROBE_ACCURACY"],
++        answer: { find: /probe (accuracy|at)|maximum .*minimum/i, most: 40 },
++    },
++    {
++        find: / run BLOBIFIER once and watch it reach its tray\./,
++        say: ' run it once and watch it reach its tray.',
++        presses: () => ['Run Blobifier once|BLOBIFIER'],
++    },
++    {
++        find: / Happy Hare has its own command for it: (\w+)\. The guide of Happy Hare says how\./,
++        say: ' Happy Hare can do it by itself. Read in its guide how, before you press the button.',
++        presses: ([, command]) => [`Start Happy Hare's own calibration|${command}`],
++    },
++    {
++        find: /, then tick (.+?) dry with JKS_DRY\./,
++        say: ', then tick $1 dry.',
++        presses: () => ['Open drying|JKS_DRY'],
++    },
++    { find: / Type JKS_DRY, or open the JKS menu, to see /, say: ' The JKS page shows ' },
++    {
++        find: / Change it with JKS_SLICE_NUMBERS, or under Settings after slicing\./,
++        say: ' Change it on the Slice a model page.',
++    },
++    { find: / Press Cancel and SAVE_CONFIG first if/, say: ' Press Cancel, then Save config at the top, if' },
++    { find: /, JKS_CALIBRATE has a button/, say: ', the Calibrate page has a button' },
++    { find: /Run JKS_SETUP when /, say: 'Open Setup on the JKS page when ' },
++    { find: / JKS_PICK in the console still lists the buttons\./, say: '' },
++    { find: / since its last MMU_STATS reset/, say: ' since its count was last set to 0' },
++
++    // short lines that never come in a popup
++    {
++        find: /, or stop it with JKS_DRY STOP=1 and take it off first\./,
++        say: ', or stop it and take it off first.',
++        presses: () => ['Stop drying|JKS_DRY STOP=1'],
++    },
++    { find: / Stop it from the JKS menu or with JKS_DRY STOP=1\./, say: ' You can stop it on the JKS page.' },
++    {
++        find: / Stop it with JKS_GATE_TEST STOP=1 or JKS_SWAP_TEST STOP=1\./,
++        say: '',
++        presses: () => ['Stop the gate test|JKS_GATE_TEST STOP=1', 'Stop the swap test|JKS_SWAP_TEST STOP=1'],
++    },
++    {
++        find: / Undo it with (MMU_GATE_MAP GATE=\d+ SPEED=100)\./,
++        say: '',
++        presses: ([, command]) => [`Undo that|${command}`],
++    },
++    {
++        find: / Undo: (_JKS_SPEED_USE CLEAR=1), or the speed test menu\./,
++        say: '',
++        presses: ([, command]) => [`Undo that|${command}`],
++    },
++    {
++        find: / Change it with _JKS_SET_NOZZLE if it is something else\./,
++        say: ' Something else? Change it under Settings.',
++    },
++    { find: / - or add your own with _JKS_ADD_NOZZLE\./, say: ', or add your own under Settings.' },
++    {
++        find: / If Happy Hare stops with an error, type _JKS_MMU_RETRY to try once more, or JKS_CANCEL_PRINT\./,
++        say: ' Does Happy Hare stop with an error? Try once more, or cancel the print.',
++        presses: () => ['Try once more|_JKS_MMU_RETRY', 'Cancel the print|JKS_CANCEL_PRINT'],
++    },
++    { find: /, open the JKS menu \([^)]*\), or type PAUSE or JKS_CANCEL_PRINT\./, say: ', open the JKS page.' },
++    { find: / Type JKS_CALIBRATE and pick a test there\./, say: ' Pick a test on the Calibrate page.' },
++    { find: /, or type _JKS_SWAP_LIST\./, say: '.' },
++    { find: / JKS_SETUP to start it again\./, say: ' Setup on the JKS page to start it again.' },
++    { find: / JKS_SETUP shows the full/, say: ' Setup on the JKS page shows the full' },
++    { find: /, or type JKS_SLICE\./, say: '.' },
++    { find: / Type JKS_HELP for the list\./, say: ' Help on the JKS page has the list.' },
++    { find: / Type JKS for the (main )?menu\./, say: '' },
++    { find: / (New here\?) Type JKS_SETUP\./, say: ' $1 Open Setup on the JKS page.' },
++    { find: / Pick it with _JKS_SET_NOZZLE \w+=\S+/, say: ' You can pick it now.' },
++    { find: / The console shows the probe temperature\./, say: '' },
++
++    // the answer of the printer
++    {
++        find: /(gives its answer) in the console\./,
++        say: '$1 on the page.',
++    },
++    {
++        find: /(new PID numbers for .+?) are in the console\./,
++        say: '$1 are below.',
++        answer: { find: /pid_k/i, most: 1 },
++    },
++    {
++        find: /(The recommended shaper for each axis) is in the console\./,
++        say: '$1 is below.',
++        answer: { find: /recommended shaper|shaper_type_\w ?=/i, most: 4 },
++    },
++    {
++        find: /(The shaper results may still be) in the console\./,
++        say: '$1 below.',
++        answer: { find: /shaper/i, most: 40 },
++    },
++    {
++        find: /(The phase for each axis) is in the console\./,
++        say: '$1 is below.',
++        answer: { find: /phase/i, most: 6 },
++    },
++    { find: /scroll back in the console to see which/, say: 'look below to see which', answer: { most: 200 } },
++    { find: /They are also in the console to copy\./, say: 'You can copy them below.', answer: { most: 12 } },
++    { find: /The G-code (for Orca )?is now in the console/, say: 'The G-code $1is now below', answer: { most: 60 } },
++    {
++        find: /(Engine did not see the shaper results) in the console\. They may still be there just above\./,
++        say: '$1. They may still be below.',
++        answer: { most: 40 },
++    },
++]
++
++/** G-code that JKS plans for a layer, in words */
++const inWords = (text: string): string =>
++    text
++        .replace(/SET_HEATER_TEMPERATURE HEATER=extruder TARGET=([\d.]+)/g, (_, heat) => `nozzle ${Number(heat)}°C`)
++        .replace(/SET_HEATER_TEMPERATURE HEATER=(\w+) TARGET=([\d.]+)/g, (_, name, heat) => `${name} ${Number(heat)}°C`)
++        .replace(/\bM106 S(\d+)/g, (_, fan) => `fan ${Math.round(Number(fan) / 2.55)}%`)
++        .replace(/\bM220 S(\d+)/g, 'speed $1%')
++        .replace(/\bM221 S(\d+)/g, 'flow $1%')
++        .replace(/JKS_PAUSE REASON=layer/g, 'pause')
++
++/** What the lines above miss, also of a newer JKS */
++const ANSWERS: [RegExp, string][] = [
++    [/([Tt])he console(?: above)? says why/g, '$1he reason is below'],
++    [/ in the console(?: just)? above/g, ' below'],
++    [/ in the console/g, ' below'],
++    [/ from the console/g, ' from below'],
++]
++const ANY_COMMAND =
++    /(?:, or |, then |\. Then |\b)type:? (?:in the console:? )?((?:_?JKS|MMU)_\w+)((?: [A-Z][A-Z0-9_]*=[^\s,()]+)+)/i
++
++export function readText(message: string, printer: Dict = {}): PopupText {
++    const forms: Form[] = []
++    const presses: Press[] = []
++    let answer: Answer | null = null
++    let text = message
++    for (const rule of RULES) {
++        const match = rule.find.exec(text)
++        if (!match) continue
++        text = text.replace(rule.find, rule.say)
++        forms.push(...(rule.forms?.(match, printer) ?? []))
++        presses.push(...(rule.presses?.(match) ?? []))
++        if (rule.answer) answer = rule.answer
++    }
++    for (const [find, say] of ANSWERS) {
++        const said = text.replace(find, say)
++        if (said !== text) answer ??= { most: 12 }
++        text = said
++    }
++    if (/\blayer \d+( -|:) /.test(text)) text = inWords(text)
++    const other = ANY_COMMAND.exec(text)
++    if (other) {
++        text = text.replace(other[0], ', or fill it in').replace(/^, or f/, 'F')
++        forms.push({
++            command: other[1],
++            button: 'Send it',
++            fields: [...other[2].matchAll(/ ([A-Z0-9_]+)=(\S+)/gi)].map(([, key, value]) => ({
++                key,
++                label: key.charAt(0) + key.slice(1).toLowerCase().replace(/_/g, ' '),
++                hint: value.replace(/\.$/, ''),
++                word: Number.isNaN(Number(value)),
++            })),
++        })
++    }
++
++    return {
++        text: text
++            .replace(/\s+\.(?=\s|$)/g, '.')
++            .replace(/^[,. ]+/, '')
++            .trim(),
++        forms,
++        presses,
++        answer,
++    }
++}
++
++/** What stands in the boxes, as the command for the printer, or what is wrong with it */
++export function fillIn(form: Form, values: string[]): { command: string; error: string; at: number } {
++    const clean = form.fields.map((field, i) =>
++        field.word
++            ? (values[i] ?? '').replace(/[^\w .+-]/g, '').trim()
++            : (values[i] ?? '').trim().replace(/^(-?\d*),(\d+)$/, '$1.$2')
++    )
++    const wrong = (at: number, error: string) => ({ command: '', error, at })
++    for (const [i, field] of form.fields.entries()) {
++        const value = clean[i]
++        if (field.choices) continue
++        if (value === '') {
++            if (field.optional) continue
++            return wrong(i, `Fill in "${field.label}" first.`)
++        }
++        if (field.word) continue
++        const number = Number(value)
++        if (!/^-?(\d+\.?\d*|\.\d+)$/.test(value)) return wrong(i, `"${field.label}" has to be a number.`)
++        if (field.whole && !Number.isInteger(number)) return wrong(i, `"${field.label}" has to be a whole number.`)
++        if (number < (field.min ?? -Infinity)) return wrong(i, `"${field.label}" has to be ${field.min} or more.`)
++        if (number > (field.max ?? Infinity)) return wrong(i, `"${field.label}" has to be ${field.max} or less.`)
++    }
++    if (form.build) return { command: form.build(clean), error: '', at: -1 }
++
++    const params = new Map<string, string>()
++    form.fields.forEach(({ key }, i) => {
++        if (clean[i] === '') return
++        const before = params.get(key)
++        params.set(key, before === undefined ? clean[i] : `${before},${clean[i]}`)
++    })
++    const parts = [...params].map(([key, value]) => `${key}=${value.includes(' ') ? `"${value}"` : value}`)
++
++    return { command: [form.command, ...parts].join(' '), error: '', at: -1 }
++}
++
++interface Said {
++    type: string
++    message: string
++    date: Date
++}
++
++/** The temperatures an old firmware or a slicer asks for all the time */
++const NOISE = /^(ok )?(B|T\d?|C):-?\d|^ok$|^echo: *$/
++const clean = (message: string): string => message.replace(/^\/\/ ?/gm, '').trimEnd()
++const spoken = (events: Said[]): string[] =>
++    events
++        .filter(({ type }) => type === 'response')
++        .map(({ message }) => clean(message))
++        .filter((line) => line.trim() && !NOISE.test(line))
++
++const OLD_MS = 10 * 60 * 1000
++
++/** The lines of the printer that a popup talks about: from just before it opened until now */
++export function answerLines(events: Said[], opened: Date, { find, most }: Answer): string[] {
++    const at = events.findLastIndex(
++        ({ type, message, date }) =>
++            type === 'action' && message.startsWith('// action:prompt_begin') && date.getTime() <= opened.getTime()
++    )
++    const before = events.slice(0, at < 0 ? events.length : at)
++    const after = at < 0 ? [] : spoken(events.slice(at))
++    if (find) {
++        const found = [...spoken(before), ...after].filter((line) => find.test(line))
++        if (found.length) return found.slice(-most)
++    }
++    const fresh = before.filter(({ date }) => opened.getTime() - date.getTime() < OLD_MS)
++    // what came before the last press was about something else
++    const press = fresh.findLastIndex(({ type }) => type === 'command')
++    const since = spoken(fresh.slice(press + 1))
++
++    return [...(since.length ? since : spoken(fresh)).slice(-most), ...after].slice(-Math.max(most, 40))
++}
++
++export interface Notice {
++    /** changes when there is something new */
++    id: string
++    lines: string[]
++    /** stays until it is closed */
++    stays: boolean
++}
++
++/** Happy Hare and Klipper themselves only answer in the console, so everything they say is the answer */
++const ANSWERS_ITSELF = /^(_JKS_CAL_MMU_RUN|MMU_CALIBRATE_|MMU_CHECK_GATE|MMU_RECOVER|MMU ENABLE|BLOBIFIER)/
++/** These answers stand on the JKS page already */
++const ON_PAGE = /^(_JKS_SLICER_CHECK|JKS_BUG_REPORT|_JKS_EXPORT_DIAGNOSTICS)/
++/** Said when nobody pressed anything, but somebody has to know */
++const ALARM = /^JKS: .*(did not (resume|start)|type _JKS_MMU_RETRY)/
++const SOON_MS = 10000
++
++/** What the printer said after the last press, when it said so in the console only */
++export function buildNotice(events: (Said & { id: string })[]): Notice | null {
++    const at = events.findLastIndex(({ type }) => type === 'command')
++    const since = events.slice(at + 1)
++    const alarm = since.findLastIndex(({ type, message }) => type === 'response' && ALARM.test(clean(message)))
++    if (alarm >= 0) {
++        const errors = since.slice(Math.max(0, alarm - 12), alarm).filter(({ message }) => message.startsWith('!!'))
++
++        return { id: since[alarm].id, lines: spoken([since[alarm], ...errors.slice(-3)]), stays: true }
++    }
++    if (at < 0) return null
++
++    const command = events[at].message.trim()
++    if (ON_PAGE.test(command)) return null
++
++    // a popup that opened after it says it better
++    const popup = since.findLastIndex(({ message }) => message.startsWith('// action:prompt_begin'))
++    const own = ANSWERS_ITSELF.test(command)
++    const said = since
++        .slice(popup + 1)
++        .filter(
++            ({ type, message, date }) =>
++                type === 'response' &&
++                (own ||
++                    (/^\/\/ (JKS\b|Unknown command)/.test(message) &&
++                        date.getTime() - events[at].date.getTime() < SOON_MS))
++        )
++    const lines = spoken(said)
++    if (!lines.length) return null
++
++    return { id: said[said.length - 1].id, lines: lines.slice(own ? -60 : -6), stays: own }
 +}
 diff --git a/src/jks/prompt.ts b/src/jks/prompt.ts
 new file mode 100644
@@ -20995,6 +22174,254 @@ index 0000000..d5f455e
 +        expect(picked).not.toHaveBeenCalled()
 +    })
 +})
+diff --git a/tests/jks/popupText.spec.ts b/tests/jks/popupText.spec.ts
+new file mode 100644
+index 0000000..2141548
+--- /dev/null
++++ b/tests/jks/popupText.spec.ts
+@@ -0,0 +1,242 @@
++import { describe, expect, it } from 'vitest'
++import { answerLines, buildNotice, fillIn, readText } from '@/jks/popupText'
++
++const fill = (message: string, values: string[], form = 0) => fillIn(readText(message).forms[form], values)
++
++describe('boxes instead of typing a command', () => {
++    it.each([
++        [
++            'Then type, with your numbers: _JKS_CAL_SIZE X=39.86 Y=39.91 BOTTOM=40.18',
++            ['39,8', ' 39.9 ', ''],
++            '_JKS_CAL_SIZE X=39.8 Y=39.9',
++        ],
++        [
++            'Measure the inside of each, then type, with your numbers: _JKS_CAL_HOLES A=5.82 B=9.85 C=15.88',
++            ['5.8', '9.8', '15.8'],
++            '_JKS_CAL_HOLES A=5.8 B=9.8 C=15.8',
++        ],
++        [
++            'Then type, smallest first, with your numbers: _JKS_CAL_DIMS O=19.9,29.87,39.84 I=15.8,25.77,35.74 (add H=9.97 with the height if you like).',
++            ['19.9', '29.8', '39.8', '15.8', '25.7', '35.7', ''],
++            '_JKS_CAL_DIMS O=19.9,29.8,39.8 I=15.8,25.7,35.7',
++        ],
++        [
++            'Turn the calipers each time, then type, with your numbers: _JKS_CAL_DIAMETER D1=1.74 D2=1.76 D3=1.73',
++            ['1.74', '', ''],
++            '_JKS_CAL_DIAMETER D1=1.74',
++        ],
++        [
++            '4. Measure from the extruder to your mark, then type in the console: _JKS_CAL_EXTRUDER LEFT=20 (your number). 20mm left is perfect.',
++            ['0'],
++            '_JKS_CAL_EXTRUDER LEFT=0',
++        ],
++        [
++            'Measure A to D with calipers, then type: _JKS_CAL_SKEW AC=140.4 BD=141.6 AD=99.8 (your numbers).',
++            ['140', '141', '99'],
++            '_JKS_CAL_SKEW AC=140 BD=141 AD=99',
++        ],
++        [
++            'Then type in the console, with your numbers: _JKS_CAL_SHAPER AXIS=X DISTANCE=12.5 COUNT=6 - and the same with AXIS=Y.',
++            ['Y', '12.5', '6'],
++            '_JKS_CAL_SHAPER AXIS=Y DISTANCE=12.5 COUNT=6',
++        ],
++        [
++            '100 mm. Change it to what you measured, or type _JKS_CAL_MMU_GEAR MM=102.5 U=1 (your number).',
++            ['101'],
++            '_JKS_CAL_MMU_GEAR U=1 MM=101',
++        ],
++        [
++            'rated x 0.8. Type it with your number: _JKS_CAL_CURRENT RATED=2.0 (add STEPPER=stepper_z for one motor).',
++            ['1.7', ''],
++            '_JKS_CAL_CURRENT RATED=1.7',
++        ],
++        [
++            'Measures the tube length to the extruder. Type with roughly your bowden length in mm: MMU_CALIBRATE_BOWDEN BOWDEN_LENGTH=650',
++            ['700'],
++            'MMU_CALIBRATE_BOWDEN BOWDEN_LENGTH=700',
++        ],
++        [
++            'Your own numbers: _JKS_CAL_OVERHANG GO=1 START=50 STEP=-10',
++            ['60', '-5'],
++            '_JKS_CAL_OVERHANG GO=1 START=60 STEP=-5',
++        ],
++        [
++            'Your own numbers: JKS_SPEED_TEST in the Mainsail macros panel has boxes for the top speed and acceleration, and where to start.',
++            ['500', '15000', '', ''],
++            'JKS_SPEED_TEST V_TOP=500 A_TOP=15000',
++        ],
++        [
++            'Your most recently used spools. For another one type _JKS_SPOOL_SET ID=number (the number in Spoolman).',
++            ['12'],
++            '_JKS_SPOOL_SET ID=12',
++        ],
++        ['Which tools? Like JKS_SWAP_TEST TOOLS=0,4', ['0', '3'], 'JKS_SWAP_TEST TOOLS=0,3'],
++        [
++            "JKS: couldn't read the gates from your MMU. Type JKS_LOAD GATE=n (Happy Hare / Trad Rack number, or the AFC lane name).",
++            ['lane1'],
++            'JKS_LOAD GATE=lane1',
++        ],
++    ])('%s', (message, values, command) => {
++        expect(fill(message, values)).toEqual({ command, error: '', at: -1 })
++        expect(readText(message).text).not.toMatch(/type|=|JKS_|MMU_/)
++    })
++
++    it('plans speeds, pauses, heat and fan at later layers', () => {
++        const speed = 'Now on layer 3.  For your own layers type JKS_SPEED SPEED=70 UNTIL=5, or PLAN=2:85,3:100.'
++        expect(readText(speed).text).toBe('Now on layer 3.')
++        expect(fill(speed, ['70', '5']).command).toBe('JKS_SPEED SPEED=70 UNTIL=5')
++        expect(fill(speed, ['2', '85', '3', '100'], 1).command).toBe('JKS_SPEED PLAN=2:85,3:100')
++        expect(fill(speed, ['2', '85', '', ''], 1).command).toBe('JKS_SPEED PLAN=2:85')
++        const layers =
++            'Nothing planned. For other layers or actions type _JKS_PAUSE_AT_LAYER LAYER=n, _JKS_TEMP_AT_LAYER, _JKS_FAN_AT_LAYER...'
++        expect(fill(layers, ['12']).command).toBe('_JKS_PAUSE_AT_LAYER LAYER=12')
++        expect(fill(layers, ['12', '215'], 1).command).toBe('_JKS_TEMP_AT_LAYER LAYER=12 TEMP=215')
++        expect(fill(layers, ['12', '0'], 2).command).toBe('_JKS_FAN_AT_LAYER LAYER=12 SPEED=0')
++    })
++
++    it('adds a nozzle and puts a name with a space in quotes', () => {
++        const text =
++            'Type it in the console. A material: _JKS_ADD_NOZZLE NAME=bimetal_copper KIND=material SAFE=1 (SAFE=1 if it handles CF / GF filament). A style: _JKS_ADD_NOZZLE NAME=cht_volcano KIND=style FLOW=2.6 (how). Then run _JKS_SET_NOZZLE again.'
++        expect(fill(text, ['Bimetal "copper"; M112', '1']).command).toBe(
++            '_JKS_ADD_NOZZLE KIND=material NAME="Bimetal copper M112" SAFE=1'
++        )
++        expect(fill(text, ['CHT', '2.6'], 1).command).toBe('_JKS_ADD_NOZZLE KIND=style NAME=CHT FLOW=2.6')
++    })
++
++    it('says what is wrong instead of sending it', () => {
++        const size = 'Then type, with your numbers: _JKS_CAL_SIZE X=39.86 Y=39.91 BOTTOM=40.18'
++        expect(fill(size, ['', '', '']).error).toBe('Fill in "Left to right (X), mm" first.')
++        expect(fill(size, ['39.8', '4o', ''])).toMatchObject({ command: '', at: 1 })
++        expect(fill(size, ['39.8', '39 M112', '']).command).toBe('')
++        expect(fill(size, ['0', '39', '']).error).toContain('0.01 or more')
++        const layers = 'Nothing. For other layers or actions type _JKS_PAUSE_AT_LAYER LAYER=n, _JKS_TEMP_AT_LAYER'
++        expect(fill(layers, ['1.5']).error).toContain('whole number')
++        expect(fill(layers, ['5', '20'], 1).error).toContain('150 or more')
++    })
++
++    it('makes boxes for a command it does not know yet', () => {
++        const { text, forms } = readText('Measure it, then type: _JKS_CAL_NEW WIDTH=4.5 NAME=left.')
++        expect(text).toBe('Measure it, or fill it in')
++        expect(fillIn(forms[0], ['4.4', 'right']).command).toBe('_JKS_CAL_NEW WIDTH=4.4 NAME=right')
++    })
++
++    it('says what is planned in words, and lets you add more', () => {
++        const { text, forms } = readText(
++            'Planned - layer 2: SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215.0, M106 S127, layer 4: pause'
++        )
++        expect(text).toBe('Planned: layer 2: nozzle 215°C, fan 50%, layer 4: pause')
++        expect(forms).toHaveLength(3)
++    })
++
++    it('makes a button of a command to undo, and keeps file names whole', () => {
++        const undo = readText('JKS: gate 4 now runs at 70% speed. Undo it with MMU_GATE_MAP GATE=4 SPEED=100.')
++        expect(undo.text).toBe('JKS: gate 4 now runs at 70% speed.')
++        expect(undo.presses).toEqual(['Undo that|MMU_GATE_MAP GATE=4 SPEED=100'])
++        expect(readText('Each file gets a .bak copy first.').text).toBe('Each file gets a .bak copy first.')
++    })
++
++    it('leaves other text alone', () => {
++        const text = 'Clear the bed first. JKS prints 11 arrows, 0.05 apart.'
++        expect(readText(text)).toEqual({ text, forms: [], presses: [], answer: null })
++    })
++
++    it('offers the motors of this printer', () => {
++        const printer = { configfile: { settings: { 'tmc2209 stepper_x': {}, 'tmc2209 extruder': {}, fan: {} } } }
++        const { forms } = readText(
++            'x 0.8. Type it with your number: _JKS_CAL_CURRENT RATED=2.0 (add STEPPER=stepper_z for one motor).',
++            printer
++        )
++        expect(forms[0].fields[1].choices?.map(({ value }) => value)).toEqual(['', 'stepper_x', 'extruder'])
++    })
++})
++
++let count = 0
++const line = (message: string, seconds = 0, type = '') => ({
++    id: `${++count}`,
++    date: new Date(1e12 + seconds * 1000),
++    message,
++    type: type || (message.startsWith('// action:') ? 'action' : 'response'),
++})
++
++describe('what the printer said', () => {
++    it('stands under a text that sends you to the console', () => {
++        expect(readText('Happy Hare could not. The console above says why. Unload it.')).toMatchObject({
++            text: 'Happy Hare could not. The reason is below. Unload it.',
++            answer: { most: 12 },
++        })
++        expect(
++            readText('Klipper refused a move, so the test ended. The reason is in the console just above.').text
++        ).toBe('Klipper refused a move, so the test ended. The reason is below.')
++    })
++
++    it('picks the numbers the popup is about', () => {
++        const events = [
++            line('// Recommended shaper_type_x = mzv, shaper_freq_x = 55.0 Hz'),
++            line('// smoothing 0.1', 1),
++            line('// Recommended shaper_type_y = ei, shaper_freq_y = 41.0 Hz', 2),
++            line('// JKS: something else', 3),
++            line('// action:prompt_begin Input shaper', 4),
++            line('// action:prompt_text x', 4),
++        ]
++        const { answer } = readText('The recommended shaper for each axis is in the console. Saving restarts Klipper.')
++        expect(answerLines(events, events[5].date, answer!)).toEqual([
++            'Recommended shaper_type_x = mzv, shaper_freq_x = 55.0 Hz',
++            'Recommended shaper_type_y = ei, shaper_freq_y = 41.0 Hz',
++        ])
++    })
++
++    it('shows errors, leaves out temperatures and old lines, and goes on with what comes later', () => {
++        const events = [
++            line('// from an hour ago', -3600),
++            line('MMU_LOAD', 0, 'command'),
++            line('!! Filament stuck', 1),
++            line('B:60.0 /60.0 T0:210.0 /210.0', 2),
++            line('// action:prompt_begin Load', 3),
++            line('// action:prompt_text x', 3),
++            line('// a later line', 9),
++        ]
++        expect(answerLines(events, events[5].date, { most: 12 })).toEqual(['!! Filament stuck', 'a later line'])
++    })
++})
++
++describe('answers that come in the console only', () => {
++    it('shows what JKS says right after a press', () => {
++        const events = [line('_JKS_LAYER', 0, 'command'), line('// JKS: layer actions cleared.', 1)]
++        expect(buildNotice(events)).toEqual({ id: events[1].id, lines: ['JKS: layer actions cleared.'], stays: false })
++    })
++
++    it('keeps quiet when a popup says it, when it comes much later, and for other lines', () => {
++        const press = line('_JKS_X', 0, 'command')
++        expect(buildNotice([press, line('// JKS: done', 1), line('// action:prompt_begin Done', 1)])).toBeNull()
++        expect(buildNotice([press, line('// JKS: layer 7', 60)])).toBeNull()
++        expect(buildNotice([press, line('// Klipper state: Ready', 1)])).toBeNull()
++        expect(buildNotice([line('// JKS: nobody pressed', 1)])).toBeNull()
++        expect(buildNotice([line('JKS_BUG_REPORT', 0, 'command'), line('// JKS: report', 1)])).toBeNull()
++    })
++
++    it('shows everything Happy Hare answers, and leaves it there', () => {
++        const events = [
++            line('_JKS_CAL_MMU_RUN STEP=encoder', 0, 'command'),
++            line('// action:prompt_end', 0),
++            line('// Calibrating encoder...', 1),
++            line('// Resolution is 1.0312', 90),
++        ]
++        expect(buildNotice(events)).toMatchObject({
++            lines: ['Calibrating encoder...', 'Resolution is 1.0312'],
++            stays: true,
++        })
++    })
++
++    it('says that a print did not resume, with the reason, also over a popup', () => {
++        const events = [
++            line('RESUME', 0, 'command'),
++            line('!! Extrude below minimum temp', 20),
++            line('// JKS: the print did not resume, so it is still paused. The console above says why.', 21),
++            line('// action:prompt_begin Paused', 21),
++        ]
++        const notice = buildNotice(events)
++        expect(notice?.lines[1]).toBe('!! Extrude below minimum temp')
++        expect(notice?.stays).toBe(true)
++        expect(readText(notice!.lines[0]).text).toContain('The reason is below.')
++    })
++})
 diff --git a/tests/jks/prompt.spec.ts b/tests/jks/prompt.spec.ts
 new file mode 100644
 index 0000000..db042f2
@@ -22268,10 +23695,10 @@ HcmV?d00001
 
 diff --git a/tools/demo_jks.json b/tools/demo_jks.json
 new file mode 100644
-index 0000000..d5b54ee
+index 0000000..d7a9993
 --- /dev/null
 +++ b/tools/demo_jks.json
-@@ -0,0 +1,641 @@
+@@ -0,0 +1,702 @@
 +{
 +    "tests": {
 +        "tests": {
@@ -22910,6 +24337,67 @@ index 0000000..d5b54ee
 +            "action:prompt_button PA 0.1 (arrow 11)|_JKS_CAL_PICK KEY=pa VALUE=0.1 MATERIAL=PETG FINE=pa STEP=0.01",
 +            "action:prompt_footer_button None of them - forget this test|_JKS_CAL_FORGET",
 +            "action:prompt_show"
++        ],
++        "_JKS_CAL_SIZE": [
++            "action:prompt_end",
++            "action:prompt_begin Measure the box (PETG)",
++            "action:prompt_text Let it cool. With calipers measure the outside of the box left to right (X) and front to back (Y), as the letters on the bed show, about halfway up, then X again right at the bottom edge.",
++            "action:prompt_text Then type, with your numbers: _JKS_CAL_SIZE X=39.86 Y=39.91 BOTTOM=40.18",
++            "action:prompt_footer_button Back|_JKS_CAL_MORE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_OVERHANG": [
++            "action:prompt_end",
++            "action:prompt_begin Overhangs and fan",
++            "action:prompt_text JKS prints a tower with a fin on the right of every 10mm band. Clear the bed first.",
++            "action:prompt_text Your own numbers: _JKS_CAL_OVERHANG GO=1 START=50 STEP=-10",
++            "action:prompt_button Start (fan 100% to 0%)|_JKS_CAL_OVERHANG GO=1|primary",
++            "action:prompt_footer_button Back|_JKS_CAL_MORE",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_CURRENT": [
++            "action:prompt_end",
++            "action:prompt_begin Motor currents",
++            "action:prompt_text stepper_x (tmc2209): run_current 0.80 A",
++            "action:prompt_text Look up the rated current of your X and Y motors (amps per phase, on the label or the shop page). A good run_current is rated x 0.8. Type it with your number: _JKS_CAL_CURRENT RATED=2.0 (add STEPPER=stepper_z for one motor).",
++            "action:prompt_button 1.5 A motors|_JKS_CAL_CURRENT RATED=1.5",
++            "action:prompt_button 2.0 A motors|_JKS_CAL_CURRENT RATED=2.0",
++            "action:prompt_footer_button Back|_JKS_CAL_MORE",
++            "action:prompt_show"
++        ],
++        "_JKS_SPEED_MENU": [
++            "action:prompt_end",
++            "action:prompt_begin Print speed (now 100%)",
++            "action:prompt_text Now on layer 3.  For your own layers type JKS_SPEED SPEED=70 UNTIL=5, or PLAN=2:85,3:100.",
++            "action:prompt_button Slower (-10%)|JKS_SPEED DOWN=10",
++            "action:prompt_button Faster (+10%)|JKS_SPEED UP=10",
++            "action:prompt_show"
++        ],
++        "_JKS_CAL_PID_DONE": [
++            "PID parameters: pid_Kp=22.865 pid_Ki=1.292 pid_Kd=101.178\n// The SAVE_CONFIG command will update the printer config file\n// with these parameters and restart the printer.",
++            "action:prompt_end",
++            "action:prompt_begin Heater tuned",
++            "action:prompt_text The new PID numbers for extruder are in the console. Saving writes it to printer.cfg and restarts Klipper.",
++            "action:prompt_button Save and restart|_JKS_CAL_SAVE_CONFIG NAME=pid|primary",
++            "action:prompt_footer_button Not now|JKS_CALIBRATE",
++            "action:prompt_show"
++        ],
++        "_JKS_LOAD_FAILED": [
++            "MMU issue detected. Reason: Failed to reach extruder",
++            "action:prompt_end",
++            "action:prompt_begin Filament did not load",
++            "action:prompt_text Happy Hare could not get the filament to the nozzle. The console above says why. Unload it, cut off any chewed filament, put it back in the gate and try again.",
++            "action:prompt_button Try again|JKS_LOAD|primary",
++            "action:prompt_show"
++        ],
++        "_JKS_RESUME_FAILED": [
++            "!! Extrude below minimum temp",
++            "JKS: the print did not resume, so it is still paused. The console above says why."
++        ],
++        "_JKS_CAL_MMU_RUN STEP=encoder": [
++            "action:prompt_end",
++            "Calibrating encoder on gate 0...",
++            "Encoder calibration has been saved: resolution 1.0312"
 +        ]
 +    }
 +}
@@ -23775,10 +25263,10 @@ index 0000000..21f274e
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..562f581
+index 0000000..c370852
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,736 @@
+@@ -0,0 +1,744 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -24139,7 +25627,13 @@ index 0000000..562f581
 +const popup = (lines) => {
 +    for (const text of lines)
 +        for (const ws of clients)
-+            ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'notify_gcode_response', params: [`// ${text}`] }))
++            ws.send(
++                JSON.stringify({
++                    jsonrpc: '2.0',
++                    method: 'notify_gcode_response',
++                    params: [text.startsWith('!!') ? text : `// ${text}`],
++                })
++            )
 +}
 +const save = (values) => {
 +    objects.save_variables = { variables: { ...objects.save_variables.variables, ...values } }
@@ -24250,6 +25744,8 @@ index 0000000..562f581
 +    }
 +    const [name] = script.split(' ')
 +    if (demo.popups[script]) popup(demo.popups[script])
++    else if (/^_JKS_CAL_SIZE X=/.test(script)) popup(['JKS: that is too far off 40 mm to be this box. Measure again.'])
++    else if (/^JKS_SPEED \w/.test(script)) popup(['JKS: speed 70% now, 100% from layer 5.'])
 +    else if (name === '_JKS_PROMPT_CLOSE') popup(['action:prompt_end'])
 +    else if (name === '_JKS_CAL_LIST') {
 +        const keys = / KEYS=(\S+)/.exec(script)?.[1].split(',')

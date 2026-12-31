@@ -2,6 +2,17 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## JKS Deck, no console needed
+
+Only tested in a browser with a made-up printer and on JKS's real texts, not on a real printer.
+
+- **Boxes instead of typing a command.** Where a popup asks you to type your measured numbers, JKS Deck has boxes with plain names and a button: size, holes, tubes, filament diameter, extruder, skew, ripples, motor current, Happy Hare gear and bowden, your own nozzle, a spool, and speed, pause, heat or fan at a layer. A wrong number is not sent. A comma works too.
+- **Your own numbers** for a test print and the speed test are behind a button in the same popup.
+- **What the printer said** stands in the popup now when it says the answer or the reason is in the console, with a Copy button.
+- **Presses that were only answered in the console** show the answer at the top of the page. Also for the Happy Hare calibrations, and when a print did not resume.
+- Works with the JKS Macro you have. In Mainsail and Fluidd nothing changes.
+- Update: only JKS Deck, no restart of Klipper.
+
 ## 0.7.10 (Macro) and JKS Deck
 
 Only tested on a PC with made-up printers.
