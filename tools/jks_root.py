@@ -21,7 +21,7 @@ It does not flash firmware, does not use exploits and changes nothing else in yo
 Moonraker is fetched by this PC (GitHub and PyPI, one fixed version, checksums checked). It needs Python 3.8 on the
 printer, nothing is compiled there, and it is taken out again when it does not work.
 
-STATUS: tested on fake printers only, not on a real printer or pad yet.
+STATUS: has run on one real Sonic Pad with Creality's firmware (with "here"). The rest is tested on fake printers only.
 """
 import argparse
 import io
@@ -44,7 +44,7 @@ import jks_pad_parts as parts  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INCLUDE = '[include jks/jks_loader.cfg]'
 MOON_PORT = 7125
-WAIT = 90               # seconds Klipper gets to start
+WAIT = 300              # seconds Klipper gets to start: a Sonic Pad can need more than 90 to read all of JKS
 SETTLE = 6              # seconds after a restart in which an error can still be the old one
 SEND = ('install_root.sh', 'LICENSE', 'README.md', 'CHANGELOG.md', 'jks', 'jks_user', 'test_files', 'engine', 'tools')
 TEXT = ('.sh', '.py', '.cfg', '.md', '.procd', '.service', '.example', '.json', '.gcode', '.css')
@@ -176,7 +176,7 @@ def add_line(host, facts):
     mark = b'\xef\xbb\xbf' if old.startswith(b'\xef\xbb\xbf') else b''
     why = 'printer.cfg could not be saved'
     if put_cfg(host, facts, mark + INCLUDE.encode() + end + old[len(mark):]):
-        say('added. Klipper is restarting...')
+        say('added. Klipper is restarting. On a slow pad that can take a few minutes: leave the printer, its cable and its screen alone...')
         why = restart(host, facts, True)
         if not why:
             say('Klipper is ready, with JKS in it. Type JKS in the console for the menu.')
@@ -585,7 +585,7 @@ def root_paths():
 
 
 def go(a):
-    say('JKS root guide. Tested on fake printers only so far, so stay with the printer.')
+    say('JKS root guide. It has only run on one real pad so far, so stay with the printer.')
     here = a.host == 'here'
     if here:
         a.host = own_address()
