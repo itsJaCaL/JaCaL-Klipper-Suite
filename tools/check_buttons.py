@@ -56,7 +56,7 @@ def printer(r):
         p.pop('pause_resume')
     if some(0.85):
         s['save_variables'] = {}
-    probe = r.choice([None, 'bltouch', 'probe', 'cartographer', 'beacon', 'scanner', 'probe_eddy_current btt'])   # in the settings, like Klipper, names are lower case
+    probe = r.choice([None, 'bltouch', 'probe', 'cartographer', 'beacon', 'scanner', 'probe_eddy_current btt', 'bdsensor'])   # in the settings, like Klipper, names are lower case
     if probe:
         s[probe] = r.choice([{}, {'x_offset': -20.0, 'y_offset': 30.0, 'z_offset': 1.2}])
         p['probe'] = {'last_z_result': 0.0, 'last_query': False}

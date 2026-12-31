@@ -2,6 +2,17 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.7 (Macro)
+
+Only tested on a PC. Nothing here has run on a real BDsensor or on a printer with faulty regions yet: stay with the printer the first time, with a hand on the emergency stop.
+
+- **JKS knows the BDsensor** (`[BDsensor]` in printer.cfg). Before, it said "probe: none": no bed mesh at print start, no bed mesh, soak or probe offset steps, and the paper test of a Z switch. Its X and Y offsets count now too.
+- **Calibrate a BDsensor from the menu:** Calibrate, More printer checks, Calibrate the probe itself. A paper test, or by itself when your sensor can feel the nozzle touch (`collision_calibrate: 1`). It needs `[force_move]` with `enable_force_move: True`, and JKS says so when that is missing. The sensor keeps the result itself, so there is nothing to save.
+- **The check at boot says when `horizontal_move_z` is too high for a BDsensor.** It can't see the bed from Klipper's normal 5 mm, and then the bed mesh stops with an error. Use 1.
+- A babystep that would put the `z_offset` of a BDsensor past 0.6 is not saved: Klipper would not start with it.
+- **Fixed: a small print on a `faulty_region` stopped at the bed mesh**, with any probe. JKS meshes only under the print, and when all of that is inside a faulty region Klipper has no edge to probe. It also stopped when `zero_reference_position` is in a faulty region and the print is somewhere else. Now the mesh gets bigger until it works, and the console says why. Without faulty regions nothing changes.
+- Update: get the new files and restart Klipper. JKS Engine and JKS Deck are the same.
+
 ## JKS Engine 0.6.14
 
 Runs on one real Sonic Pad with Creality's firmware.

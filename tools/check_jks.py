@@ -139,7 +139,7 @@ SHAPER_CALIBRATE SCREWS_TILT_CALCULATE BED_SCREWS_ADJUST PROBE_CALIBRATE Z_ENDST
 Z_OFFSET_APPLY_PROBE Z_OFFSET_APPLY_ENDSTOP AXIS_TWIST_COMPENSATION_CALIBRATE
 SET_EXTRUDER_ROTATION_DISTANCE SET_SKEW SKEW_PROFILE SET_RETRACTION SET_GCODE_OFFSET
 MMU_STATUS MMU_RECOVER MMU_CHECK_GATE MMU_TEST_LOAD MMU_GATE_MAP PROBE SET_INPUT_SHAPER SET_STEPPER_ENABLE FORCE_MOVE GET_POSITION SET_KINEMATIC_POSITION MMU_LOAD MMU_UNLOAD MMU_START_SETUP MMU_START_CHECK MMU_END MMU_SELECT MMU_SPOOLMAN TOOL_LOAD TOOL_UNLOAD
-CARTOGRAPHER_SCAN_CALIBRATE CARTOGRAPHER_TOUCH_CALIBRATE CARTOGRAPHER_TEMPERATURE_CALIBRATE BEACON_CALIBRATE BEACON_AUTO_CALIBRATE LDC_CALIBRATE_DRIVE_CURRENT PROBE_EDDY_CURRENT_CALIBRATE
+CARTOGRAPHER_SCAN_CALIBRATE CARTOGRAPHER_TOUCH_CALIBRATE CARTOGRAPHER_TEMPERATURE_CALIBRATE BEACON_CALIBRATE BEACON_AUTO_CALIBRATE LDC_CALIBRATE_DRIVE_CURRENT PROBE_EDDY_CURRENT_CALIBRATE MANUAL_PROBE BDSENSOR_CALIBRATE
 TEMPERATURE_PROBE_CALIBRATE TEMPERATURE_PROBE_COMPLETE
 TR_LOAD_TOOLHEAD TR_UNLOAD_TOOLHEAD _JKS_BASE_SET_PRINT_STATS_INFO
 SET_TMC_CURRENT SET_TMC_FIELD ENDSTOP_PHASE_CALIBRATE SET_FAN_SPEED MMU_CALIBRATE_SELECTOR MMU_CALIBRATE_GEAR MMU_CALIBRATE_ENCODER
@@ -1870,7 +1870,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.6-macro', 'version in the link')
+    sim.require('jks_version=0.7.7-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -2263,6 +2263,221 @@ def scenario_scanner(macros, delayed):
     sim.step('_JKS_CAL_MORE_MACHINE')
     if sim.saw('LABEL="Calibrate the probe itself'):
         err('[scanner] offered to a BLTouch')
+
+
+def scenario_bdsensor(macros, delayed):
+    """A BDsensor ([BDsensor]) is a probe: found, meshed with, and calibrated its own way."""
+    def fresh(label, **bd):
+        s = {'printer': {'kinematics': 'cartesian'}, 'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'heater_bed': {'max_temp': 110},
+             'stepper_z': {'endstop_pin': 'probe:z_virtual_endstop', 'position_max': 250.0},
+             'bdsensor': dict({'x_offset': -34.0, 'y_offset': 5.0, 'z_offset': 0.0}, **bd), 'force_move': {'enable_force_move': True},
+             'bed_mesh': {'mesh_min': (10.0, 20.0), 'mesh_max': (180.0, 200.0), 'probe_count': (5, 5), 'horizontal_move_z': 1.0}}
+        p = printer_base(s, (220, 220, 250))
+        p['print_stats']['state'] = 'standby'
+        p['probe'] = {'last_z_result': 0.0, 'last_query': False}
+        p['manual_probe'] = {'is_active': False}
+        p['configfile'].update({'save_config_pending': False, 'save_config_pending_items': {}})
+        sim = Sim(macros, delayed, p, 'BDsensor ' + label)
+        sim.step('_JKS_DETECT')
+        return p, s, sim
+
+    def clear(sim):
+        sim.out.clear(); sim.log.clear()
+
+    p, s, sim = fresh('paper')
+    if p['gcode_macro _JKS_HW']['probe'] != 'bdsensor' or p['gcode_macro _JKS_HW']['contact']:
+        err('[bdsensor] seen as %s' % p['gcode_macro _JKS_HW']['probe'])
+    # its offset counts: from X -34 it can't get to 200
+    sim.step('_JKS_MESH_CHECK')
+    sim.require('bed mesh check: all good', 'mesh fits')
+    s['bed_mesh']['mesh_max'] = (200.0, 200.0)
+    clear(sim)
+    sim.step('_JKS_MESH_CHECK')
+    sim.require('the highest it can probe is 186.0', 'the offset of the BDsensor')
+    s['bed_mesh']['mesh_max'] = (180.0, 200.0)
+    for z in (None, 5.0):
+        if z is None:
+            del s['bed_mesh']['horizontal_move_z']
+        else:
+            s['bed_mesh']['horizontal_move_z'] = z
+        clear(sim)
+        sim.step('_JKS_MESH_CHECK BOOT=1')
+        sim.require('horizontal_move_z 5.0 is too high for a BDsensor', 'too far to see the bed')
+    s['bed_mesh']['horizontal_move_z'] = 1.0
+    # a print is meshed, not started with an old saved one
+    p['gcode_macro _JKS_STATE']['job'] = {'mmin': [60.0, 60.0], 'mmax': [120.0, 120.0], 'tool': 0, 'ext': 200.0, 'purge': 0, 'material': 'PLA', 'cal': False}
+    clear(sim)
+    sim.step('_JKS_PS_MESH')
+    sim.require('BED_MESH_CALIBRATE MESH_MIN=', 'meshes at print start')
+    p['gcode_macro _JKS_STATE'].update(phase='idle', stage='', job={})
+    # the menus
+    p, s, sim = fresh('menus')
+    for cmd, want in (('_JKS_CAL_Z_MENU', 'CMD="_JKS_CAL_SCANNER"'), ('_JKS_CAL_MORE_MACHINE', 'LABEL="Calibrate the probe itself'), ('_JKS_CAL_HW', 'LABEL="Check probe"'),
+                      ('_JKS_CAL_SCANNER', 'CMD="_JKS_CAL_SCANNER_GO DO=paper"')):
+        clear(sim)
+        sim.step(cmd)
+        sim.require(want, cmd)
+        if cmd == '_JKS_CAL_Z_MENU' and sim.saw('ACTION=z_paper'):
+            err('[bdsensor] offers the paper test of an ordinary probe')
+    sim.step('_JKS_SWAP WHAT=bed')
+    sim.step('_JKS_SWAP_GO WHAT=bed')
+    if 'eddy' not in p['save_variables']['variables']['jks_swap']['todo']:
+        err('[bdsensor] not on the list after a new bed')
+    # paper test: Z is not homed with old numbers, and nothing is calibrated before Accept
+    p['toolhead']['homed_axes'] = 'xy'
+    clear(sim)
+    sim.step('_JKS_CAL_SCANNER_GO DO=paper')
+    if 'G28' in sim.log or 'MANUAL_PROBE' not in sim.log or 'BDSENSOR_CALIBRATE' in sim.log:
+        err('[bdsensor] paper test: %s' % [q for q in sim.log if not q.startswith('_')])
+    sim.require('SET_KINEMATIC_POSITION Z=240.00', 'Z can move')
+    sim.require('CMD="_JKS_CAL_SCANNER_BD"', 'the button after Accept')
+    p['manual_probe']['is_active'] = True
+    clear(sim)
+    sim.step('_JKS_CAL_SCANNER_BD')
+    sim.require('still open', 'not accepted yet')
+    if 'BDSENSOR_CALIBRATE' in sim.log:
+        err('[bdsensor] calibrates while the paper test is open')
+    p['manual_probe']['is_active'] = False
+    # an old popup in a print must never call that height 0
+    for state, phase in (('printing', 'printing'), ('paused', 'printing'), ('standby', 'starting')):
+        p['print_stats']['state'], p['gcode_macro _JKS_STATE']['phase'] = state, phase
+        clear(sim)
+        sim.step('_JKS_CAL_SCANNER_BD')
+        if 'BDSENSOR_CALIBRATE' in sim.log:
+            err('[bdsensor] calibrates in a print (%s, %s)' % (state, phase))
+    p['print_stats']['state'], p['gcode_macro _JKS_STATE']['phase'] = 'standby', 'idle'
+    clear(sim)
+    sim.step('_JKS_CAL_SCANNER_BD')
+    if 'BDSENSOR_CALIBRATE' not in sim.log or 'G28' in sim.log or 'SAVE_CONFIG' in sim.log:
+        err('[bdsensor] calibrate: %s' % sim.log)
+    sim.require('prompt_begin BDsensor calibrated', 'done')
+    if 'eddy' not in p['save_variables']['variables'].get('jks_cal_done', []):
+        err('[bdsensor] the step is not ticked')
+    # without [force_move] the sensor can't be calibrated at all, also with Z homed
+    del s['force_move']
+    p['toolhead']['homed_axes'] = 'xyz'
+    clear(sim)
+    sim.step('_JKS_CAL_SCANNER_GO DO=paper')
+    sim.require('One line for printer.cfg first', 'says what is missing')
+    if 'MANUAL_PROBE' in sim.log:
+        err('[bdsensor] starts without [force_move]')
+    # a sensor that feels the nozzle touch does it alone, with a cool nozzle and a fresh Z
+    p, s, sim = fresh('touch', collision_homing=1, collision_calibrate=1)
+    sim.step('_JKS_CAL_SCANNER')
+    sim.require('CMD="_JKS_CAL_SCANNER_GO DO=touch"', 'automatic')
+    p['extruder'].update(temperature=210.0, target=210.0)
+    clear(sim)
+    sim.step('_JKS_CAL_SCANNER_GO DO=touch')
+    at = {k: min([i for i, q in enumerate(sim.log) if q.startswith(k)], default=-1) for k in ('TEMPERATURE_WAIT', 'G28 Z', 'BDSENSOR_CALIBRATE')}
+    if not 0 <= at['TEMPERATURE_WAIT'] < at['G28 Z'] < at['BDSENSOR_CALIBRATE']:
+        err('[bdsensor] touch goes in the wrong order: %s' % at)
+    # a babystep that Klipper would refuse at the next start is not saved
+    for z, ok in ((0.5, True), (-0.55, True), (0.7, False), (-0.8, False)):
+        p['gcode_move']['homing_origin'] = {'x': 0.0, 'y': 0.0, 'z': z}
+        clear(sim)
+        sim.step('_JKS_CAL_DO ACTION=babystep')
+        if ('Z_OFFSET_APPLY_PROBE' in sim.log) != ok or sim.saw('Too much for a babystep') == ok:
+            err('[bdsensor] babystep %s: %s' % (z, sim.log))
+    # a new printer: the probe is checked, and the first home of Z warns
+    p, s, sim = fresh('first')
+    p['gcode_macro JKS_FIRST_CHECK'].update(running=True, steps=['home:Z'])
+    sim.step('_JKS_FC_DO')
+    sim.require('has to be calibrated before this', 'before the first home')
+
+
+def klipper_mesh_error(bm, lo, hi, n):
+    """What stops BED_MESH_CALIBRATE in Klipper's bed_mesh.py (generate_points, _process_faulty_regions), or ''."""
+    dist = [int((hi[i] - lo[i]) / (n[i] - 1) * 100) / 100 for i in (0, 1)]
+    if min(dist) < 1:
+        return 'too close together'
+    top = (lo[0] + dist[0] * (n[0] - 1), hi[1])
+    bad = [(bm['faulty_region_%d_min' % i], bm['faulty_region_%d_max' % i]) for i in range(1, 100) if 'faulty_region_%d_min' % i in bm]
+    bad = [((min(a[0], b[0]), min(a[1], b[1])), (max(a[0], b[0]), max(a[1], b[1]))) for a, b in bad]
+
+    def within(c, a, b, tol=0.0):
+        return a[0] - tol <= c[0] <= b[0] + tol and a[1] - tol <= c[1] <= b[1] + tol
+    z = bm.get('zero_reference_position')
+    if z and not within(z, lo, hi) and any(within(z, a, b) for a, b in bad):
+        return 'zero reference in a faulty region'
+    for j in range(n[1]):
+        for i in range(n[0]):
+            x, y = lo[0] + i * dist[0], lo[1] + j * dist[1]
+            for a, b in bad:
+                if within((x, y), a, b, 1e-5):
+                    if not any(within(c, lo, top, 1e-6) for c in ((a[0], y), (x, a[1]), (x, b[1]), (b[0], y))):
+                        return 'no edge of the faulty region'
+                    break
+    return ''
+
+
+def scenario_faulty_region(macros, delayed):
+    """The small mesh of a print goes around a faulty_region, so Klipper never stops the print there."""
+    import random
+    s = {'printer': {'kinematics': 'corexy'}, 'extruder': {'nozzle_diameter': 0.4}, 'save_variables': {}, 'bltouch': {}, 'bed_mesh': {}}
+    p = printer_base(s)
+    sim = Sim(macros, delayed, p, 'Faulty region')
+    sim.step('_JKS_DETECT')
+    margin = p['gcode_macro _JKS_SETTINGS']['mesh_margin']
+
+    def mesh(lo, hi, **more):
+        s['bed_mesh'] = dict({'mesh_min': (20.0, 20.0), 'mesh_max': (280.0, 280.0), 'probe_count': (7, 7)}, **more)
+        p['gcode_macro _JKS_STATE']['job'] = {'mmin': list(lo), 'mmax': list(hi)}
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_ADAPTIVE_MESH')
+        got = [q for q in sim.log if q.startswith('BED_MESH_CALIBRATE')]
+        v = [float(q) for q in re.findall(r'-?[\d.]+', got[0].split('ALGORITHM')[0])]
+        return (v[0], v[1]), (v[2], v[3]), (int(v[4]), int(v[5]))
+
+    def plain(lo, hi, **more):
+        """The mesh JKS made before: only under the print."""
+        a = [max(20.0, q - margin) for q in lo]
+        b = [min(280.0, q + margin) for q in hi]
+        return a, b
+
+    # a small print right on a magnet
+    reg = {'faulty_region_1_min': (130.0, 130.0), 'faulty_region_1_max': (170.0, 170.0)}
+    a, b = plain((145, 145), (155, 155))
+    if klipper_mesh_error(dict(reg), a, b, (3, 3)) != 'no edge of the faulty region':
+        err('[faulty region] the test itself does not see the old problem')
+    lo, hi, n = mesh((145, 145), (155, 155), **reg)
+    if (lo, hi) != ((125.0, 125.0), (175.0, 175.0)):
+        err('[faulty region] the mesh is %s to %s' % (lo, hi))
+    sim.require('a faulty_region is in the way', 'says why the mesh is bigger')
+    # nothing changes when the print is next to it, or without any
+    for more in ({}, reg):
+        lo, hi, n = mesh((40, 40), (80, 80), **more)
+        if [list(lo), list(hi)] != list(plain((40, 40), (80, 80))) or sim.saw('is in the way'):
+            err('[faulty region] a print next to it: %s to %s' % (lo, hi))
+    # the zero reference is in a region, the print somewhere else
+    zero = dict(reg, zero_reference_position=(150.0, 150.0))
+    if not klipper_mesh_error(zero, *plain((40, 40), (80, 80)), (3, 3)):
+        err('[faulty region] the test itself does not see the zero reference')
+    lo, hi, n = mesh((40, 40), (80, 80), **zero)
+    if not (lo[0] <= 150 <= hi[0] and lo[1] <= 150 <= hi[1]):
+        err('[faulty region] the zero reference is not in the mesh: %s to %s' % (lo, hi))
+    # many beds and prints, against the rules of Klipper
+    rnd, saved = random.Random(7), 0
+    for case in range(400):
+        more, boxes = {}, []
+        for _ in range(rnd.randint(1, 6)):
+            x, y, w, h = rnd.uniform(-10, 270), rnd.uniform(-10, 270), rnd.uniform(5, 120), rnd.uniform(5, 120)
+            if all(x > d or x + w < c or y > f or y + h < e for c, e, d, f in boxes):   # Klipper refuses overlaps
+                boxes.append((x, y, x + w, y + h))
+                more['faulty_region_%d_min' % len(boxes)], more['faulty_region_%d_max' % len(boxes)] = (x, y + h), (x + w, y)
+        if rnd.random() < 0.5:
+            more['zero_reference_position'] = (rnd.uniform(20, 280), rnd.uniform(20, 280))
+        x, y = rnd.uniform(20, 270), rnd.uniform(20, 270)
+        lo0, hi0 = (x, y), (min(280, x + rnd.choice([3, 10, 40, 150])), min(280, y + rnd.choice([3, 10, 40, 150])))
+        a, b = plain(lo0, hi0)
+        saved += b[0] - a[0] > 10 and b[1] - a[1] > 10 and klipper_mesh_error(more, a, b, (3, 3)) != ''
+        lo, hi, n = mesh(lo0, hi0, **more)
+        why = klipper_mesh_error(s['bed_mesh'], lo, hi, n)
+        if why:
+            err('[faulty region] %s: mesh %s to %s %s, print %s to %s, %s' % (why, lo, hi, n, lo0, hi0, more))
+        if min(lo) < 20 or max(hi) > 280 or lo[0] > max(20, lo0[0] - margin) + 0.01 or hi[1] < min(280, hi0[1] + margin) - 0.01:
+            err('[faulty region] the mesh misses the print or the bed: %s to %s' % (lo, hi))
+    if saved < 20:
+        err('[faulty region] only %d of the prints had the problem, so this tests nothing' % saved)
 
 
 def scenario_test_list(macros, delayed):
@@ -6948,7 +7163,7 @@ def main():
     import subprocess
     if subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'make_test_files.py'), '--check']):
         err('test_files/ is out of date')
-    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_places, scenario_soak_count, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_mmu_cal, scenario_first_check):
+    for fn in (scenario_safety, scenario_limits, scenario_chris, scenario_happy_hare, scenario_cal, scenario_cal_more, scenario_cal_tune, scenario_dry, scenario_purge, scenario_wear, scenario_swaps, scenario_flow_guard, scenario_smart_soak, scenario_soak_places, scenario_soak_count, scenario_orca_boxes, scenario_soak_wait, scenario_speed_auto, scenario_size, scenario_belts, scenario_shaper, scenario_cal_order, scenario_larry, scenario_delta, scenario_tools, scenario_extras, scenario_other_mmus, scenario_cooldown, scenario_motors, scenario_help, scenario_bug_report, scenario_engine, scenario_speed, scenario_setup, scenario_setup_nosv, scenario_slicer, scenario_stl, scenario_drift, scenario_scanner, scenario_bdsensor, scenario_faulty_region, scenario_test_list, scenario_probe_xy, scenario_mmu_tests, scenario_mmu_cal, scenario_first_check):
         m, d = build(load())
         try:
             fn(m, d)
