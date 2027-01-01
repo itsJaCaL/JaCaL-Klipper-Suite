@@ -1870,7 +1870,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.11-macro', 'version in the link')
+    sim.require('jks_version=0.7.12-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')
@@ -6188,6 +6188,74 @@ def scenario_shaper(macros, delayed):
     sim.require('No answer from JKS Engine', 'watchdog')
     if p['gcode_macro _JKS_SHAPER']['running']:
         err('[Shaper] watchdog left it running')
+    # a bed slinger with one sensor: X, wait for the sensor to be moved, then Y. Never homes with the sensor on the bed
+    def slinger(name, features, **tester):
+        sim, p = run(name)
+        p['configfile']['settings']['printer']['kinematics'] = 'cartesian'
+        p['configfile']['settings']['resonance_tester'] = tester or {'accel_chip': 'adxl345'}
+        sim.step('_JKS_ENGINE_HELLO VERSION=0.6.15 FEATURES=' + features)
+        sim.log.clear(); sim.out.clear()
+        return sim, p
+    sv = lambda p: p['save_variables']['variables']
+    sim, p = slinger('one sensor', 'shaper,shaper_axis')
+    sim.step('_JKS_CAL_DO ACTION=shaper')
+    sim.require('On the head: measure X|_JKS_SHAPER AXIS=X', 'asks where the sensor is')
+    if sim.saw('REMOTE') or sim.saw('G28') or sim.saw('SHAPER_CALIBRATE'):
+        err('[Shaper] moved before the question was answered')
+    sim.step('_JKS_SHAPER AXIS=X')
+    sim.require("REMOTE jks_engine {'action': 'shaper', 'args': {'axis': 'X'}}", 'only X')
+    p['toolhead']['homed_axes'] = 'xyz'
+    sim.log.clear(); sim.out.clear()
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper results" MSG="X rings at about 52 Hz." X="mzv:52.6" ACCEL=8500')
+    sim.require('X rings at about 52 Hz.', 'the X result is shown')
+    sim.require('It is on the bed: measure Y|_JKS_SHAPER AXIS=Y', 'waits for the sensor')
+    if sim.saw('REMOTE') or sim.saw('G28') or sim.saw('SHAPER_CALIBRATE') or not sim.saw('G1 Z'):
+        err('[Shaper] did not wait between X and Y, or made no room')
+    p['toolhead']['homed_axes'] = ''
+    sim.log.clear(); sim.out.clear()
+    sim.step('_JKS_SHAPER AXIS=Y')
+    sim.require('The bed is empty: home|_JKS_SHAPER_BED HOME=1', 'motors off: sensor off the bed first')
+    if sim.saw('REMOTE') or sim.saw('G28'):
+        err('[Shaper] homed with the sensor on the bed')
+    sim.step('_JKS_SHAPER_BED HOME=1')
+    sim.require('G28', 'homes when told the bed is empty')
+    sim.require('It is on the bed: measure Y|_JKS_SHAPER AXIS=Y', 'and waits again')
+    p['toolhead']['homed_axes'] = 'xyz'
+    sim.log.clear(); sim.out.clear()
+    sim.step('_JKS_SHAPER AXIS=Y')
+    sim.require("REMOTE jks_engine {'action': 'shaper', 'args': {'axis': 'Y'}}", 'only Y')
+    if sim.saw('G28'):
+        err('[Shaper] homed before Y')
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper results" MSG="Y rings at about 40 Hz." Y="ei:40.2" ACCEL=3000')
+    sim.require('Save and restart|_JKS_CAL_SAVE_CONFIG NAME=shaper', 'one save for both')
+    if sv(p).get('jks_shaper_auto') != {'x': 'mzv:52.6', 'y': 'ei:40.2', 'accel': 3000, 'ax': 8500, 'ay': 3000}:
+        err('[Shaper] X and Y together: %s' % sv(p).get('jks_shaper_auto'))
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper results" MSG="Y rings at about 50 Hz." Y="mzv:50.0" ACCEL=9000')
+    if sv(p)['jks_shaper_auto']['accel'] != 8500:
+        err('[Shaper] Y again: the lowest limit does not count: %s' % sv(p)['jks_shaper_auto'])
+    for features in ('shaper', 'belts'):
+        sim, p = slinger('one sensor, older Engine ' + features, features)
+        sim.step('_JKS_SHAPER AXIS=X')
+        sim.require('SHAPER_CALIBRATE AXIS=X', 'Klipper measures X')
+        sim.require('measure Y|_JKS_SHAPER AXIS=Y' if p['toolhead']['homed_axes'] == 'xyz' else 'Input shaper: home first', 'then it waits')
+        if sim.saw('REMOTE'):
+            err('[Shaper] an older Engine would measure both')
+    sim, p = slinger('bed that only goes up and down', 'shaper,shaper_axis')
+    sim.step('_JKS_SHAPER')
+    sim.require('_JKS_SHAPER AXIS=XY STILL=1', 'a way to say that the bed stays put')
+    sim.step('_JKS_SHAPER AXIS=XY STILL=1')
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper results" MSG="Both." X="mzv:52.6" Y="ei:40.2" ACCEL=3000')
+    sim.require('My bed does move front to back|_JKS_SHAPER ASK=1', 'a way back')
+    sim.log.clear(); sim.out.clear()
+    sim.step('_JKS_SHAPER')
+    sim.require("REMOTE jks_engine {'action': 'shaper', 'args': {}}", 'asked only once')
+    sim.step('_JKS_SHAPER_DONE TITLE="Input shaper results" MSG="Both." X="mzv:52.6" Y="ei:40.2" ACCEL=3000')
+    sim.log.clear(); sim.out.clear()
+    sim.step('_JKS_SHAPER ASK=1')
+    sim.require('On the head: measure X', 'asks again when told to')
+    sim, p = slinger('two sensors', 'shaper,shaper_axis', accel_chip_x='adxl345 head', accel_chip_y='adxl345 bed')
+    sim.step('_JKS_SHAPER')
+    sim.require("REMOTE jks_engine {'action': 'shaper', 'args': {}}", 'two sensors: straight through')
 
 
 def scenario_belts(macros, delayed):

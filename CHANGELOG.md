@@ -2,6 +2,17 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.12 (Macro) and JKS Engine 0.6.15: input shaper on a bed slinger
+
+Tested on made-up printers, not on a real one yet.
+
+- **With one sensor on a bed slinger, JKS now stops between X and Y.** X is measured with the sensor on the print head. Then JKS waits while you move it to the bed, and measures Y. Before, it did both in one go, so Y was measured with the sensor in the wrong place.
+- **Did you run the input shaper that way before?** Then run it again, the old Y number is not right.
+- You can measure only Y again, without doing X over.
+- JKS does not home while the sensor is on the bed. When the motors went off, it asks you to take the sensor off first.
+- On a CoreXY, or with a sensor in both places, nothing changes: X and Y run straight after each other.
+- Update: **jks** and **JKS Deck** in the update list. Klipper restarts.
+
 ## 0.7.11: one installer, a short README, and an Update button for JKS Deck
 
 To get it: update JKS, then run `install.sh` once more. Only the installer adds the Deck's Update button.

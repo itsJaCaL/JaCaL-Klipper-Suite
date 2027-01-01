@@ -640,7 +640,7 @@ check(E.accel_query({'accel_chip_x': 'adxl345 hotend', 'accel_chip_y': 'lis2dw b
 check(E.accel_query({'accel_chip': 'cartographer'}) == [] and E.accel_query({}) == [], "a probe's own chip is not queried")
 
 
-def shaper_session(replies):
+def shaper_session(replies, axis=''):
     """shaper_run with a stand-in printer. replies: {command: console lines, or None for refused} -> (commands sent, result)."""
     sent, done = [], []
 
@@ -658,7 +658,7 @@ def shaper_session(replies):
         async def shaper_done(self, title, msg, extra=''):
             done.append((title, msg, extra))
     s = S()
-    asyncio.run(E.PrinterSession.shaper_run(s))
+    asyncio.run(E.PrinterSession.shaper_run(s, axis))
     check(s.sync_lines is None, 'shaper: stops listening to the console')
     return sent, done
 
@@ -672,6 +672,9 @@ sent, done = shaper_session(dict(GOOD, MEASURE_AXES_NOISE=[QUIET.replace('45.3',
 check('was noisy standing still' in done[0][1] and 'X rings' in done[0][1], 'noisy: still runs, with a note')
 sent, done = shaper_session({'SHAPER_CALIBRATE': SHP})
 check(done[0][1].startswith('X rings'), 'both checks refused: carries on as before')
+sent, done = shaper_session({'SHAPER_CALIBRATE AXIS=Y': SHP[6 + SHP[6:].index('// Calculating the best input shaper parameters for y axis'):]}, 'y')
+check(sent[-1] == 'SHAPER_CALIBRATE AXIS=Y' and done[0][1].startswith('Y rings') and ' Y="mzv:40.2"' in done[0][2] and ' X=' not in done[0][2], 'one axis: %r %r' % (sent, done))
+check('shaper_axis' in E.FEATURES, 'says it can do one axis')
 check(E.cfg_pairs({'opt': 'position_max', 'val': '385'}) == {'position_max': '385'}, 'cfg one setting')
 check(E.cfg_pairs({'set': 'position_endstop:-21.0,position_min:-21.0,position_max:388.0'}) == {'position_endstop': '-21.0', 'position_min': '-21.0', 'position_max': '388.0'}, 'cfg several settings')
 for bad in ({'set': 'position_max:1;rm'}, {'set': 'a:1,b:2,c:3,d:4,e:5'}, {'opt': 'x y', 'val': '1'}, {'set': 'position_max'}, {'opt': 'position_max', 'val': '1.2.3'}):

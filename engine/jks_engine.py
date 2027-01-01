@@ -44,8 +44,8 @@ import jks_convert
 import jks_page
 import jks_slicer
 
-VERSION = '0.6.14'
-FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'speed_curve', 'slice_stl', 'change_file', 'add_brim']  # every printer; 'spoolman' is added where Moonraker has Spoolman
+VERSION = '0.6.15'
+FEATURES = ['typo', 'crash', 'slicer', 'diagnostics', 'swaps', 'speed_test', 'cfg_write', 'measure', 'belts', 'plugins', 'shaper', 'shaper_axis', 'speed_curve', 'slice_stl', 'change_file', 'add_brim']  # every printer; 'spoolman' is added where Moonraker has Spoolman
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST_MACROS = ('gcode_macro _jks_cal', 'gcode_macro _jks_cal_soak', 'gcode_macro _jks_cal_drift', 'gcode_macro _jks_speed_auto')   # their 'running' says a test is on
 
@@ -3209,7 +3209,8 @@ class PrinterSession:
         log(self.name, 'motor sync: ' + (text or 'no result lines seen'))
         return text or 'SYNC_MOTORS ran. Its numbers are in the console.'
 
-    async def shaper_run(self):
+    async def shaper_run(self, axis=''):
+        """axis: x or y to measure only that one, '' for both."""
         try:
             st = await self.query({'configfile': ['settings'], 'toolhead': ['max_accel']})
             cfg_accel = int(float(st['configfile']['settings'].get('printer', {}).get('max_accel', 0) or 0))
@@ -3222,7 +3223,7 @@ class PrinterSession:
                 stop, note = accel_health(self.sync_lines)
                 if stop:
                     return await self.shaper_done('Input shaper not started', stop)
-                ok = await self.gcode('SHAPER_CALIBRATE', timeout=1200)
+                ok = await self.gcode('SHAPER_CALIBRATE' + (' AXIS=' + axis.upper() if axis else ''), timeout=1200)
                 await asyncio.sleep(0.5)
             finally:
                 lines, self.sync_lines = self.sync_lines, None
@@ -3760,7 +3761,8 @@ class PrinterSession:
             if self.speed_task and not self.speed_task.done():
                 await self.shaper_done('Input shaper', 'Another test is still finishing. Try again in a moment.')
             else:
-                self.speed_task = asyncio.ensure_future(self.shaper_run())
+                axis = str(args.get('axis', '')).lower()
+                self.speed_task = asyncio.ensure_future(self.shaper_run(axis if axis in ('x', 'y') else ''))
         elif action == 'install_plugin':
             if self.cfg_task and not self.cfg_task.done():
                 await self.say('JKS is already changing printer.cfg.')

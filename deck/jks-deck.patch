@@ -13975,7 +13975,7 @@ index 0000000..8ab087a
 +}
 diff --git a/src/jks/calibrate.ts b/src/jks/calibrate.ts
 new file mode 100644
-index 0000000..50410e6
+index 0000000..075191e
 --- /dev/null
 +++ b/src/jks/calibrate.ts
 @@ -0,0 +1,304 @@
@@ -14141,7 +14141,7 @@ index 0000000..50410e6
 +/** These have no text first: the printer moves as soon as they are sent. So the page asks first. */
 +const AT_ONCE: Record<string, string> = {
 +    _JKS_SHAPER:
-+        'The printer homes, then buzzes loudly for a minute or two per axis. Clear the bed and keep your hands clear.',
++        'The printer homes, then buzzes loudly for a minute or two per axis. Clear the bed and keep your hands clear. With one sensor on a printer whose bed moves, JKS asks where the sensor is first, and waits while you move it.',
 +    '_JKS_CAL_DO ACTION=twist':
 +        'The printer homes and probes along the bed, then asks for the paper test in a few places. Clear the bed and have a piece of paper ready.',
 +}
@@ -14774,10 +14774,10 @@ index 0000000..a890856
 +        : readable('#ffffff', on, 4.5)
 diff --git a/src/jks/jksPage.ts b/src/jks/jksPage.ts
 new file mode 100644
-index 0000000..d9003b8
+index 0000000..14a8417
 --- /dev/null
 +++ b/src/jks/jksPage.ts
-@@ -0,0 +1,408 @@
+@@ -0,0 +1,406 @@
 +/**
 + * The JKS page: what JKS's menu, setup, "I changed something", nozzle wear and help popups hold, as parts of one page.
 + * The commands don't open a popup (QUIET=1), which needs JKS Macro 0.7.10. With an older one the popups stay.
@@ -14956,9 +14956,7 @@ index 0000000..d9003b8
 +    }
 +    const open = (key: string): string => {
 +        if (key === 'shaper')
-+            return hw.has_accel && 'resonance_tester' in settingsOf(printer)
-+                ? '_JKS_CAL_DO ACTION=shaper'
-+                : '_JKS_CAL_RINGING'
++            return hw.has_accel && 'resonance_tester' in settingsOf(printer) ? '_JKS_SHAPER' : '_JKS_CAL_RINGING'
 +        if (key === 'mmu' && hw.mmu_type === 'happy_hare') return '_JKS_CAL_MMU'
 +
 +        return asList(steps[key])[1] ?? ''
@@ -21276,14 +21274,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..fe5a17a
+index 0000000..21c199e
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.11",
++    "version": "v0.7.12",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
@@ -22409,10 +22407,10 @@ index 0000000..43c296c
 +})
 diff --git a/tests/jks/calibrate.spec.ts b/tests/jks/calibrate.spec.ts
 new file mode 100644
-index 0000000..bacf420
+index 0000000..9395971
 --- /dev/null
 +++ b/tests/jks/calibrate.spec.ts
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,191 @@
 +import { describe, expect, it } from 'vitest'
 +import { buildModel } from '@/jks/model'
 +import {
@@ -22559,6 +22557,10 @@ index 0000000..bacf420
 +        expect(isLastWord('Max flow saved', [close])).toBe(true)
 +        expect(isLastWord('Saved - want it closer?', ['_JKS_CAL_PA GO=1', close])).toBe(true)
 +        expect(isLastWord('Input shaper - STILL RUNNING', [])).toBe(false)
++        const move = ['_JKS_SHAPER AXIS=Y', '_JKS_CAL_SAVE_CONFIG NAME=shaper', 'JKS_CALIBRATE']
++        expect(isCalibration(move, 'Input shaper: move the sensor to the bed')).toBe(true)
++        expect(isLastWord('Input shaper: move the sensor to the bed', move)).toBe(false)
++        expect(isCalibration(['_JKS_SHAPER_BED HOME=1'], 'Input shaper: home first')).toBe(true)
 +        expect(isLastWord('Pick the sharpest arrow', ['_JKS_CAL_PICK'])).toBe(false)
 +    })
 +
@@ -22834,7 +22836,7 @@ index 0000000..2b55547
 +})
 diff --git a/tests/jks/jksPage.spec.ts b/tests/jks/jksPage.spec.ts
 new file mode 100644
-index 0000000..92ea1cb
+index 0000000..4bd27af
 --- /dev/null
 +++ b/tests/jks/jksPage.spec.ts
 @@ -0,0 +1,150 @@
@@ -22908,7 +22910,7 @@ index 0000000..92ea1cb
 +            ['shaper', '_JKS_CAL_RINGING'],
 +        ])
 +        const fast = make({ saved, hw: { has_accel: true }, settings: { resonance_tester: {} } })
-+        expect(buildChanged(fast).left[1].open).toBe('_JKS_CAL_DO ACTION=shaper')
++        expect(buildChanged(fast).left[1].open).toBe('_JKS_SHAPER')
 +    })
 +
 +    it('counts nozzle wear like JKS does', () => {
