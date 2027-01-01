@@ -62,6 +62,7 @@ class Moon(BaseHTTPRequestHandler):
     breaks = ''             # what Klipper says when JKS is in printer.cfg
     objects = []
     saves = 0
+    where = {}              # what it says about where Klipper is
     full = 0                # from this save on the disk is full
 
     def log_message(self, *a):
@@ -94,7 +95,7 @@ class Moon(BaseHTTPRequestHandler):
             p = os.path.join(Moon.conf or '/nowhere', self.path[21:])
             return self.reply(open(p, 'rb').read()) if os.path.isfile(p) else self.reply(b'{}', 404)
         if self.path == '/printer/info':
-            return self.reply(json.dumps({'result': {'state': Moon.klipper, 'state_message': Moon.breaks if Moon.klipper == 'error' else ''}}).encode())
+            return self.reply(json.dumps({'result': {**Moon.where, 'state': Moon.klipper, 'state_message': Moon.breaks if Moon.klipper == 'error' else ''}}).encode())
         if self.path == '/printer/objects/list':
             return self.reply(json.dumps({'result': {'objects': Moon.objects}}).encode())
         body = {'result': {'status': {'print_stats': {'state': Moon.state}}} if 'query' in self.path else {'klippy_state': 'ready'}}
@@ -214,7 +215,73 @@ with open(home + '/engine/jks_engine.cfg', 'a') as f:
 code, out, _ = run(answers=['y', 'y'])
 ok('K1: again: keeps Engine settings', code == 0 and '# mine' in open(home + '/engine/jks_engine.cfg').read())
 
+# the helper that lets a slow pad start quickly. Python is a small stand-in here
+def fast(python):
+    root, conf = fake('/usr/data/printer_data')
+    clear()
+    k = root + '/usr/share/klipper'
+    os.makedirs(k + '/klippy/extras')
+    with open(root + '/python', 'w') as f:
+        f.write('#!/bin/sh\n' + python)
+    os.chmod(root + '/python', 0o755)
+    jr.KLIPPER, Moon.where = k, {'klipper_path': k, 'python_path': root + '/python'}
+    code, out, _ = run(answers=['y', 'y'])
+    jr.KLIPPER, Moon.where = '/usr/share/klipper', {}
+    return root, conf, code, out, k + '/klippy/extras'
+
+
+root, conf, code, out, ex = fast('cat "$4" > "$5"; echo "478 macros are ready"\n')
+home = root + '/usr/data/JaCaL-Klipper-Suite'
+ok('fast start: the helper and what switches it on are there', code == 0 and '478 macros are ready' in out and sorted(os.listdir(ex)) == ['jks_fast.cfg', 'jks_fast.py']
+   and open(ex + '/jks_fast.cfg').read() == '[jks_fast]\ncache: %s/.cache/macros.bin\n' % home)
+ok('fast start: it reads the JKS in the config folder', open(home + '/.cache/macros.bin').read() == '[include %s/jks/jks_loader.cfg]\n' % conf)
+for what, python in (('breaks', 'exit 1\n'), ('makes nothing', 'true\n')):
+    root, conf, code, out, ex = fast(python)
+    ok('fast start: %s: nothing of it stays, JKS goes on' % what, code == 0 and os.listdir(ex) == [] and 'the slow way' in out and os.path.exists(conf + '/jks/jks_loader.cfg'))
+ok('fast start: only on a pad that has Klipper where JKS looks', jr.KLIPPER + '/klippy/extras/jks_fast*.cfg' in open(jr.REPO + '/jks/jks_loader.cfg').read())
+sys.path.insert(0, jr.REPO + '/tools/klipper')
+import jks_fast as jf
+sys.modules.setdefault('jinja2', jf.types.ModuleType('jinja2'))
+
+
+class Env:
+    def __init__(self):
+        self.n = 0
+
+    def compile(self, source, name=None):
+        self.n += 1
+        return compile(source, 'x', 'exec')
+
+
+def start(path, *macros):
+    c, e = jf.Cache(path), Env()
+    c.hook(e)
+    got = [e.compile(m) for m in macros]
+    c.save()
+    return e.n, got
+
+
+cf = os.path.join(T, 'macros.bin')
+first, second = start(cf, 'a = 1', 'b = 2'), start(cf, 'a = 1', 'b = 2')
+ok('fast start: the second time nothing is translated, and it is the same', first[0] == 2 and second[0] == 0 and first[1] == second[1])
+ok('fast start: only a changed macro is translated', start(cf, 'a = 1', 'b = 3')[0] == 1 and len(jf.Cache(cf).known) == 2)
+with open(cf, 'r+b') as f:
+    f.truncate(20)
+ok('fast start: half a file is no problem', start(cf, 'a = 1', 'b = 3')[0] == 2 and start(cf, 'a = 1', 'b = 3')[0] == 0)
+was_version, jf.version = jf.version, lambda: 'other'
+ok('fast start: another Python or Jinja: all over again', start(cf, 'a = 1')[0] == 1)
+jf.version = was_version
+ok('fast start: a folder that is not there does not stop Klipper', start('/nowhere/x.bin', 'a = 1')[0] == 1)
+fds = jf.Fds({3: 'x'}).copy()
+del fds[3]
+ok('fast start: a program that hung up does nothing', fds[3].write_callback(0) is None and fds[3].read_callback(0) is None and 3 not in fds)
+
 # put it back
+home = root + '/usr/data/JaCaL-Klipper-Suite'
+root, conf = fake('/usr/data/printer_data')
+clear()
+run(answers=['y', 'y'])
+bk = os.path.join(BK, backups()[0])
 with open(conf + '/printer.cfg', 'w') as f:
     f.write('broken')
 before = len(backups())

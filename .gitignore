@@ -22,6 +22,9 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
+# Macros that are translated already, made by tools/klipper/jks_fast.py
+.cache/
+
 # JKS Engine - crash notes and your own settings
 engine/crashes/
 engine/jks_engine.cfg

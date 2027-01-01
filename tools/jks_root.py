@@ -44,6 +44,7 @@ import jks_pad_parts as parts  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INCLUDE = '[include jks/jks_loader.cfg]'
 MOON_PORT = 7125
+KLIPPER = '/usr/share/klipper'     # where a Creality pad has it, and where jks_loader.cfg looks for jks_fast.cfg
 WAIT = 300              # seconds Klipper gets to start: a Sonic Pad can need more than 90 to read all of JKS
 SETTLE = 6              # seconds after a restart in which an error can still be the old one
 SEND = ('install_root.sh', 'LICENSE', 'README.md', 'CHANGELOG.md', 'jks', 'jks_user', 'test_files', 'engine', 'tools')
@@ -242,6 +243,7 @@ def add_line(host, facts, sure=False):
             say('Klipper is ready, with JKS in it. Next: press JKS_SETUP in your macros.')
             return True
     say('that did not work: %s' % why)
+    say('What really went wrong is in klippy.log: in Mainsail, Machine, Logs. Send that file when you ask for help.')
     try:
         if why.startswith('printer.cfg') and get_cfg(host, facts) == old:
             raise Stop('your printer.cfg is as it was. Is the disk full? JKS is on the printer but not switched on.')
@@ -599,6 +601,30 @@ def install(remote, facts, no_engine=False, sure=False):
         raise Stop('the installer stopped. %s' % bad[-300:])
 
 
+def put_fast(host, remote, facts):
+    """A slow pad needs minutes to read all of JKS, at every start, and programs that wait for it can make Klipper stop.
+    So jks_fast.py goes next to Klipper's own extras, with everything translated beforehand. Its .py and .cfg sit together: when
+    a firmware update removes them, jks_loader.cfg finds nothing to include, and Klipper starts the slow way."""
+    info = moonraker(host, facts.get('port') or 7125, '/printer/info') or {}
+    klipper, python = str(info.get('klipper_path') or ''), str(info.get('python_path') or '')
+    if klipper != KLIPPER or not python:
+        return False
+    where = REPO if in_place(remote) else home_for(facts)
+    say('Getting the macros ready beforehand, so Klipper starts quickly. This can take some minutes on a pad...')
+    code, out, bad = remote.run(
+        'cd %s && e=%s/klippy/extras && c=$(pwd)/.cache && mkdir -p "$c" && rm -f "$e/jks_fast.cfg" && '
+        'cp tools/klipper/jks_fast.py "$e/jks_fast.py" && echo "[include "%s"/jks/jks_loader.cfg]" > "$c/all.cfg" && '
+        'nice -n 10 %s -B tools/klipper/jks_fast.py %s/klippy "$c/all.cfg" "$c/macros.bin" && [ -s "$c/macros.bin" ] && '
+        'printf "[jks_fast]\ncache: %%s\n" "$c/macros.bin" > "$e/jks_fast.new" && mv "$e/jks_fast.new" "$e/jks_fast.cfg" || '
+        '{ rm -f "$e/jks_fast.cfg" "$e/jks_fast.new" "$e/jks_fast.py"; exit 1; }'
+        % (quote(where), quote(klipper), quote(facts['conf']), quote(python), quote(klipper)))
+    if code:
+        say('that did not work, so Klipper reads JKS the slow way. %s' % (bad or out).strip()[-300:])
+        return False
+    say(out.strip().splitlines()[-1] if out.strip() else 'done.')
+    return True
+
+
 def no_moonraker(facts):
     """Why this guide can't put Moonraker on it, or ''."""
     if facts.get('moonconf') == '1':
@@ -801,6 +827,8 @@ def go(a):
     if pad:
         put_moonraker(host, remote, facts, deck)
     install(remote, facts, a.no_engine, bool(want))
+    if facts['moonraker']:
+        put_fast(host, remote, facts)
     say('To put your config back as it was:  python tools/jks_root.py %s --restore "%s"' % ('here' if here else host, os.path.abspath(path) if here else path))
     if facts.get('included') != '1' and not add_line(host, facts, bool(want)):
         say('Last step, yours: add  [include jks/jks_loader.cfg]  to printer.cfg near the top, then restart Klipper.')

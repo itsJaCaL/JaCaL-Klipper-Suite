@@ -8,6 +8,7 @@ Tested on made-up printers, not on a real one yet.
 
 - **One installer for everything.** `install.sh` shows JKS Macro, JKS Deck and JKS Engine, and installs the ones you say yes to. Run it again to update or to add a part.
 - **The same on a rooted Creality.** It used to say `install.sh: not found` there. Now it sees what it is on and does it the Creality way, straight from your git copy, so JKS shows in the update list there too.
+- **Starts quickly on a Creality pad.** On a Nebula Pad, Klipper needed more than 2 minutes to read all of JKS, and could stop with `Unhandled exception during run` when another program gave up waiting. The installer now gets the macros ready beforehand, with a small helper next to Klipper's own files (`jks_fast.py`). If a firmware update removes it, Klipper still starts, only slowly: run the installer again.
 - **Less to do by hand.** It adds JKS to `printer.cfg` by itself, and puts the old file back when Klipper does not start with it. In a new install it also turns on `[save_variables]`, `[pause_resume]`, `[exclude_object]` and `[respond]` when your printer does not have them.
 - **JKS Deck on a pad can be updated now.** Before, the guide left an older one alone.
 - **A shorter README:** what JKS does, and one way to install it. The details moved to their own pages in `docs/`.
