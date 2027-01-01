@@ -3900,10 +3900,10 @@ index fef98b0..d1bed4a 100644
          const style = document.getElementById('theme-css')
 diff --git a/src/assets/styles/jksPages.css b/src/assets/styles/jksPages.css
 new file mode 100644
-index 0000000..92870ef
+index 0000000..f73d52e
 --- /dev/null
 +++ b/src/assets/styles/jksPages.css
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,122 @@
 +/* The Settings page and the JKS page: parts on the left, on a phone on top */
 +.jks-settings {
 +    display: grid;
@@ -3937,6 +3937,21 @@ index 0000000..92870ef
 +    align-items: center;
 +    padding: 10px 0;
 +    border-top: 1px solid rgba(128, 128, 128, 0.35);
++}
++.jks-settings__label {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    gap: 4px;
++}
++.jks-settings__help {
++    flex: 1 1 100%;
++    grid-column: 1 / -1;
++    max-width: 75ch;
++    padding: 2px 0 6px;
++}
++.jks-settings__help > div + div {
++    margin-top: 6px;
 +}
 +.jks-settings__warning {
 +    margin: 8px 0;
@@ -10788,10 +10803,10 @@ index 0000000..2172f59
 +</style>
 diff --git a/src/components/jks/JksTestPanel.vue b/src/components/jks/JksTestPanel.vue
 new file mode 100644
-index 0000000..648b205
+index 0000000..10f1198
 --- /dev/null
 +++ b/src/components/jks/JksTestPanel.vue
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,250 @@
 +<template>
 +    <panel :icon="icon" :title="title" card-class="jks-test-panel">
 +        <template #buttons>
@@ -10886,13 +10901,23 @@ index 0000000..648b205
 +                    Everything is done. Run the filament tests again when you change brand, or pick a test.
 +                </p>
 +            </template>
++
++            <div
++                v-if="canTick"
++                class="d-flex flex-wrap align-center jks-test-panel__buttons jks-test-panel__known mt-5">
++                <span>Did this yourself, or know your number? Tick it off. Your own settings stay as they are.</span>
++                <v-btn class="text-none" :disabled="blocked" @click="$emit('known')">
++                    <v-icon left>{{ mdiCheck }}</v-icon>
++                    Already done
++                </v-btn>
++            </div>
 +        </v-card-text>
 +    </panel>
 +</template>
 +
 +<script lang="ts">
 +import { Component, Mixins, Prop, Watch } from 'vue-property-decorator'
-+import { mdiCheckCircle, mdiHandBackRight, mdiProgressClock, mdiTuneVertical } from '@mdi/js'
++import { mdiCheck, mdiCheckCircle, mdiHandBackRight, mdiProgressClock, mdiTuneVertical } from '@mdi/js'
 +import JksMixin from '@/components/mixins/jks'
 +import Panel from '@/components/ui/Panel.vue'
 +import MacroPromptBody from '@/components/dialogs/MacroPromptBody.vue'
@@ -10920,6 +10945,7 @@ index 0000000..648b205
 +    /** the first thing the test shows, nothing has moved yet */
 +    @Prop({ type: Boolean, default: false }) readonly fresh!: boolean
 +
++    mdiCheck = mdiCheck
 +    private settle = new Settle()
 +
 +    /** Other buttons stand here now: a press that was meant for the ones before is no answer */
@@ -10944,6 +10970,14 @@ index 0000000..648b205
 +        const name = this.run?.name || this.test?.label || 'Calibrate'
 +
 +        return name.charAt(0).toUpperCase() + name.slice(1)
++    }
++
++    /** Before a test starts you can also say that you did it yourself, on a printer that was set up before JKS */
++    get canTick(): boolean {
++        if (!this.test || this.test.done || this.list || this.run || this.model.pending) return false
++        if (this.printerIsPrinting || this.asked) return false
++
++        return this.prompt ? this.fresh : !this.waiting
 +    }
 +
 +    get over(): boolean {
@@ -11010,6 +11044,14 @@ index 0000000..648b205
 +.jks-test-panel__buttons,
 +.jks-test-panel__list {
 +    gap: 8px;
++}
++.jks-test-panel__known {
++    justify-content: space-between;
++    padding-top: 12px;
++    border-top: 1px solid rgba(128, 128, 128, 0.35);
++}
++.jks-test-panel__known > span {
++    flex: 1 1 220px;
 +}
 +.jks-test-panel__stage {
 +    white-space: nowrap;
@@ -16933,17 +16975,125 @@ index 0000000..55921e5
 +    if (typeof ui === 'object' && ui !== null) for (const key of look) delete (ui as Record<string, unknown>)[key]
 +    return copy
 +}
+diff --git a/src/jks/settingsHelp.ts b/src/jks/settingsHelp.ts
+new file mode 100644
+index 0000000..8fbbf8c
+--- /dev/null
++++ b/src/jks/settingsHelp.ts
+@@ -0,0 +1,101 @@
++/**
++ * What the i next to a setting says: first what it does, then what the choices mean.
++ * Checked against JKS Macro: print_lifecycle.cfg, kinematics_park.cfg, plates.cfg, nozzle_wear.cfg, flow_guard.cfg.
++ */
++export const SETTINGS_HELP: Record<string, string[]> = {
++    presets: [
++        'Sets all the steps below in one go.',
++        'Everything: checks, soaks, levels, meshes and purges before each print.',
++        'Quick: no heat soak, levels only when needed, and uses your saved mesh if there is one.',
++        'Bare minimum: only heats and homes. The CF / GF check stays as you set it.',
++    ],
++    material: [
++        'Before anything heats up, JKS compares the material and nozzle in the sliced file with what you told JKS is on the printer. If they differ it stops and asks you.',
++    ],
++    abrasive: [
++        'Filament with carbon or glass fibre wears out a brass or stainless steel nozzle fast. With this on, JKS stops and asks before it prints it on a soft nozzle.',
++    ],
++    soak: [
++        'Waits with a hot bed before the print starts, so the bed can finish expanding and the first layer stays the same.',
++        'Soak test time: the time your own heat soak test found for that material. No wait if you have not done the test.',
++        'Smart: waits until the bed needs steady power. That takes 3 minutes or more.',
++        'Minutes: waits that long. If your soak test found a longer time, that one is used.',
++    ],
++    level: [
++        'Makes the gantry or bed straight with its own motors before the print.',
++        'Every print: always does it.',
++        'When needed: only if it was not done since the motors were last off.',
++        'Off: never. Do it yourself after the motors were off.',
++    ],
++    mesh: [
++        'Measures how flat the bed is, so the first layer can follow it.',
++        'Print area: only measures under your print. The start line in your slicer tells JKS where that is.',
++        'Full bed: measures everything, and takes longer.',
++        'Saved mesh: measures nothing and uses the one you saved.',
++    ],
++    wipe: ['Wipes the nozzle on your brush before the print.'],
++    purge: [
++        'Pushes out some filament before the print, so it flows well from the first line.',
++        'Line: a thick line next to your print.',
++        'Flush: a bigger amount to clear old colour, into your purge bucket or onto a pad in a corner of the bed.',
++    ],
++    purge_amount: [
++        'How much filament goes into the purge line. More cleans the nozzle better and uses a bit more filament.',
++    ],
++    purge_change_amount: [
++        'The first print after you change filament uses this longer purge line, to get the old filament out. After that it goes back to the normal amount by itself.',
++        'With Flush and line it is not used, because the flush already clears the old filament.',
++    ],
++    flush_amount: ['How much filament a flush uses. Going from a dark to a light colour needs more.'],
++    loaded: [
++        'The filament that is in the printer now. JKS uses it for loading and for the tests, and compares it with the sliced file before a print.',
++    ],
++    nozzle: [
++        'The size of the nozzle that is on the printer. JKS uses it for the tests, and warns you if a file was sliced for another size.',
++    ],
++    nozzle_type: [
++        'What your nozzle is made of. JKS uses it to warn you about carbon and glass fibre, and to work out when the nozzle is worn.',
++    ],
++    nozzle_style: [
++        'The shape inside the nozzle. A high flow one melts filament faster, so JKS can purge faster. Not sure? Pick Standard.',
++    ],
++    plate: [
++        'The build plate that is on the printer now. Each plate keeps its own Z offset, so the first layer is right after you swap plates.',
++    ],
++    park_pause: ['Where the nozzle waits while a print is paused, for example to change filament.'],
++    park_end: ['Where the nozzle goes when a print is done, so you can take your part off.'],
++    pause_cool_after_min: [
++        'Turns only the nozzle heater off when a print stays paused this long, so the filament does not cook. The bed stays warm, and the nozzle heats up again when you resume.',
++    ],
++    slow_cooldown: [
++        'Cools the bed in small steps after a print, so the part does not warp or crack. Leave the part on the plate until it is done.',
++        'Auto: only for materials that need it, like ABS, ASA, PC and nylon.',
++        'Always: after every print.',
++    ],
++    end_motors_off: [
++        'Lets go of the motors when a print is done. They stay cool and you can move things by hand. The next print homes again.',
++    ],
++    power_off_after_print: [
++        'Cuts the power of the printer after every print, once the nozzle is below {off} °C.',
++        'You need something that can switch the power, like a smart plug, and it has to be called "{device}" in Moonraker. Without that, leave it off.',
++    ],
++    flow_guard: [
++        'Limits the speed of a print to what your max flow test says the nozzle can melt. It does nothing until you have done that test for the material.',
++        'Moves without printing get slower too. If you slice the file yourself, set Max volumetric speed in the slicer instead.',
++    ],
++    beeper: ['Beeps when a print is done, when it pauses, and when JKS needs you.'],
++    ui_mode: [
++        'How JKS asks you something, like when filament runs out.',
++        'Popup and console: a popup, and a line in the console.',
++        'Popup only: just the popup.',
++        'Console only: a list in the console, for old screens that have no popups.',
++    ],
++}
++
++export function settingHelp(key: string, cfg: Record<string, unknown> = {}): string[] {
++    return (SETTINGS_HELP[key] ?? []).map((line) =>
++        line
++            .replace('{off}', String(cfg.power_off_below_temp ?? 50))
++            .replace('{device}', String(cfg.power_device ?? 'printer'))
++    )
++}
 diff --git a/src/jks/settingsPage.ts b/src/jks/settingsPage.ts
 new file mode 100644
-index 0000000..d463070
+index 0000000..ec16e2d
 --- /dev/null
 +++ b/src/jks/settingsPage.ts
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,451 @@
 +/**
 + * The Settings page: every JKS setting with all its choices, and the command that picks one without a popup.
 + * The same steps and choices as _JKS_START_MENU and _JKS_SETTINGS_MENU in JKS Macro. Needs JKS Macro 0.7.9.
 + */
 +import { macroOf } from './calibrate'
++import { settingHelp } from './settingsHelp'
 +
 +type Dict = Record<string, unknown>
 +const asDict = (value: unknown): Dict =>
@@ -16967,6 +17117,8 @@ index 0000000..d463070
 +    choices: SettingChoice[]
 +    /** the start line of the slicer sets this step itself */
 +    slicer?: boolean
++    /** what the i says, a line for each choice that needs one */
++    help?: string[]
 +}
 +
 +export interface SettingPreset {
@@ -17358,6 +17510,7 @@ index 0000000..d463070
 +            'Console only is for old screens that have no popups. In JKS Deck you want a popup.'
 +        ),
 +    ]
++    for (const row of parts.flatMap((item) => item.rows)) row.help = settingHelp(row.key, cfg)
 +
 +    return {
 +        problem: '',
@@ -18794,10 +18947,10 @@ index 0a6b3da..8bb1ebc 100644
              "LockSlidersDelayDescription": "Sliders will lock after a given delay. If set to 0 or left blank, sliders will only lock on page change/reload.",
 diff --git a/src/pages/Calibrate.vue b/src/pages/Calibrate.vue
 new file mode 100644
-index 0000000..3100585
+index 0000000..fb1c512
 --- /dev/null
 +++ b/src/pages/Calibrate.vue
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,626 @@
 +<template>
 +    <div class="jks-calibrate">
 +        <v-row v-if="!tests.length">
@@ -18970,6 +19123,7 @@ index 0000000..3100585
 +                    @command="press"
 +                    @close="closePrompt"
 +                    @start="start(current)"
++                    @known="known(current)"
 +                    @next="open(following)" />
 +                <panel v-if="hints.length" :icon="mdiInformation" title="Good to know" card-class="jks-hints-panel">
 +                    <v-card-text>
@@ -19211,6 +19365,15 @@ index 0000000..3100585
 +        if (!test) return
 +        this.picked = test.key
 +        this.ask(openCommand(test, this.printerState))
++    }
++
++    /** Done before JKS was on the printer: only the tick, nothing runs and no number changes */
++    known(test: JksTest | null): void {
++        if (!test) return
++        // stay on it, so you see the tick
++        this.picked = test.key
++        if (this.showDialog) this.closePrompt()
++        this.press(`_JKS_CAL_MARK NAME=${test.key}`)
 +    }
 +
 +    /** A menu or a test that has no place in the list */
@@ -20257,10 +20420,10 @@ index 0000000..f77d359
 +<style src="@/assets/styles/jksPages.css"></style>
 diff --git a/src/pages/JksSettings.vue b/src/pages/JksSettings.vue
 new file mode 100644
-index 0000000..7dd2a7e
+index 0000000..ed32d38
 --- /dev/null
 +++ b/src/pages/JksSettings.vue
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,168 @@
 +<template>
 +    <div class="jks-settings">
 +        <panel v-if="page.problem" :icon="mdiCog" title="Settings" card-class="jks-settings-panel">
@@ -20298,6 +20461,17 @@ index 0000000..7dd2a7e
 +                            @click="send(preset.command)">
 +                            {{ preset.name }}
 +                        </v-btn>
++                        <v-btn
++                            icon
++                            aria-label="What do the presets do?"
++                            title="What do the presets do?"
++                            :aria-expanded="String(shown === 'presets')"
++                            @click="explain('presets')">
++                            <v-icon>{{ mdiInformationOutline }}</v-icon>
++                        </v-btn>
++                        <div v-if="shown === 'presets'" class="jks-settings__help" role="status">
++                            <div v-for="line in presetHelp" :key="line">{{ line }}</div>
++                        </div>
 +                    </div>
 +                    <p v-for="warning in part.warnings" :key="warning" class="jks-settings__warning">{{ warning }}</p>
 +                    <div
@@ -20307,8 +20481,19 @@ index 0000000..7dd2a7e
 +                        role="group"
 +                        :aria-label="row.label">
 +                        <div class="jks-settings__label">
-+                            {{ row.label }}
-+                            <v-chip v-if="row.slicer" x-small outlined>slicer</v-chip>
++                            <span>
++                                {{ row.label }}
++                                <v-chip v-if="row.slicer" x-small outlined>slicer</v-chip>
++                            </span>
++                            <v-btn
++                                v-if="row.help.length"
++                                icon
++                                :aria-label="`What does ${row.label} do?`"
++                                :title="`What does ${row.label} do?`"
++                                :aria-expanded="String(shown === row.key)"
++                                @click="explain(row.key)">
++                                <v-icon>{{ mdiInformationOutline }}</v-icon>
++                            </v-btn>
 +                        </div>
 +                        <div class="jks-settings__choices">
 +                            <v-btn
@@ -20326,6 +20511,9 @@ index 0000000..7dd2a7e
 +                                @click="pick(row, choice)">
 +                                {{ choice.label }}
 +                            </v-btn>
++                        </div>
++                        <div v-if="shown === row.key" class="jks-settings__help" role="status">
++                            <div v-for="line in row.help" :key="line">{{ line }}</div>
 +                        </div>
 +                    </div>
 +                    <p v-if="part.note" class="text--secondary mt-4 mb-0">{{ part.note }}</p>
@@ -20349,18 +20537,23 @@ index 0000000..7dd2a7e
 +
 +<script lang="ts">
 +import { Component, Mixins } from 'vue-property-decorator'
-+import { mdiCog } from '@mdi/js'
++import { mdiCog, mdiInformationOutline } from '@mdi/js'
 +import JksMixin from '@/components/mixins/jks'
 +import Panel from '@/components/ui/Panel.vue'
 +import { buildSettings, Setting, SettingChoice, SettingPart, SettingsPage } from '@/jks/settingsPage'
++import { SETTINGS_HELP } from '@/jks/settingsHelp'
 +
 +@Component({ components: { Panel } })
 +export default class PageJksSettings extends Mixins(JksMixin) {
 +    mdiCog = mdiCog
++    mdiInformationOutline = mdiInformationOutline
++    presetHelp = SETTINGS_HELP.presets
 +
 +    /** what was pressed, until the printer says it is so */
 +    asked: Record<string, string> = {}
 +    sure = false
++    /** the setting whose i is open */
++    shown = ''
 +
 +    get page(): SettingsPage {
 +        return buildSettings(this.printerState)
@@ -20374,8 +20567,13 @@ index 0000000..7dd2a7e
 +        return !this.klippyIsConnected || !this.klipperReadyForGui || this.page.starting
 +    }
 +
++    explain(key: string): void {
++        this.shown = this.shown === key ? '' : key
++    }
++
 +    open(key: string): void {
 +        this.sure = false
++        this.shown = ''
 +        if (key !== this.part.key) this.$router.replace({ path: this.$route.path, query: { part: key } })
 +    }
 +
@@ -23768,13 +23966,14 @@ index 0000000..a474f97
 +})
 diff --git a/tests/jks/settingsPage.spec.ts b/tests/jks/settingsPage.spec.ts
 new file mode 100644
-index 0000000..41a5afd
+index 0000000..b33f645
 --- /dev/null
 +++ b/tests/jks/settingsPage.spec.ts
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,123 @@
 +import { describe, expect, it } from 'vitest'
 +import demo from '../../tools/demo_settings.json'
 +import { buildSettings, isFrom, Setting, settingsRoute } from '@/jks/settingsPage'
++import { SETTINGS_HELP } from '@/jks/settingsHelp'
 +
 +type Dict = Record<string, unknown>
 +const macros = demo as unknown as Record<string, Dict>
@@ -23814,6 +24013,27 @@ index 0000000..41a5afd
 +            for (const { command } of row.choices)
 +                expect(command).toMatch(/ QUIET=1$|^_JKS_SET_(NOZZLE|MATERIAL) \S+=\S+$/)
 +        }
++    })
++
++    it('explains every setting, and has no explanation too many', () => {
++        const all = {
++            ...rows(
++                make({ cfg: { brush_enabled: true, purge_mode: 'both' }, hw: { leveling: 'qgl', beeper: 'beeper' } })
++            ),
++        }
++        for (const row of Object.values(all)) expect(row.help?.[0], row.key).toBeTruthy()
++        expect(Object.keys(SETTINGS_HELP).sort()).toEqual(['presets', ...Object.keys(all)].sort())
++        expect(
++            Object.values(all)
++                .flatMap((row) => row.help)
++                .join()
++        ).not.toMatch(/[{}]/)
++    })
++
++    it('names the power switch of this printer', () => {
++        const row = rows(make({ cfg: { power_device: 'plug', power_off_below_temp: 45 } })).power_off_after_print
++        expect(row.help?.join(' ')).toContain('below 45 °C')
++        expect(row.help?.join(' ')).toContain('"plug"')
 +    })
 +
 +    it('leaves out what the printer does not have', () => {
@@ -26497,10 +26717,10 @@ index 0000000..21f274e
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..caea7c0
+index 0000000..9f1d69c
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,799 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -26902,6 +27122,7 @@ index 0000000..caea7c0
 +        })
 +    } else if (name === '_JKS_SWAP_STEP' && at('DONE'))
 +        save({ ...without(at('KEY')), jks_cal_done: [...vars.jks_cal_done, at('KEY')] })
++    else if (name === '_JKS_CAL_MARK') save({ jks_cal_done: [...new Set([...vars.jks_cal_done, at('NAME')])] })
 +    else if (name === '_JKS_SWAP_LIST' && at('SKIP')) save(without(at('SKIP')))
 +    else if (name === '_JKS_SWAP_UNDO') save({ jks_cal_done: swap.undo.done, jks_swap: {} })
 +    else if (name === '_JKS_NOZZLE_WEAR' && at('RESET'))
