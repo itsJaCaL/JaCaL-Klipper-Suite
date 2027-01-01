@@ -2,9 +2,11 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
-## One installer, and a short README
+## 0.7.11: one installer, a short README, and an Update button for JKS Deck
 
-Tested on made-up printers, not on a real one yet.
+To get it: update JKS, then run `install.sh` once more. Only the installer adds the Deck's Update button.
+
+The one installer and the quick start run on a real Nebula Pad. The Update button is tested on a PC with a real Moonraker, not on a printer yet.
 
 - **One installer for everything.** `install.sh` shows JKS Macro, JKS Deck and JKS Engine, and installs the ones you say yes to. Run it again to update or to add a part.
 - **The same on a rooted Creality.** It used to say `install.sh: not found` there. Now it sees what it is on and does it the Creality way, straight from your git copy, so JKS shows in the update list there too.
