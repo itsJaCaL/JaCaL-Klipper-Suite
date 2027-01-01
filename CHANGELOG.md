@@ -2,6 +2,19 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.14: make your own look for JKS Deck, and share it
+
+Tested in a browser on a PC, in PC, tablet and phone sizes. Not on a real printer, phone or touch screen yet.
+
+- **A new page, Edit look.** Open it from the menu, or from Interface settings. It is there when you use one of the six looks, not with Panels.
+- **PC:** drag the boxes of the dashboard to another place, make them bigger or smaller, or hide them. **Phone:** put them in the order you like.
+- **Style:** start from any look and change its colors, corners, lines, letters and buttons. Dark and light each have their own colors, and one box can have its own. The whole Deck shows it while you change it.
+- If a color makes the text hard to read, the Deck adjusts the text.
+- The six looks never change. Your style is saved as a new look with your own name.
+- **Share:** save your look as a file, or copy it as a code that fits in one chat message. Someone else opens it on the same page. It holds the look and where the boxes are, nothing about you or your printer.
+- A look is saved on the printer, but every device picks its own look.
+- Update: **jks** and **JKS Deck** in the update list. Klipper restarts.
+
 ## 0.7.13: a guide for the Happy Hare calibration, and five more filament units in the Deck
 
 Tested on made-up changers with Happy Hare 3 and 4, not on a real one yet.

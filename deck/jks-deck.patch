@@ -749,10 +749,10 @@ index b31df1f..abaa99d 100644
 +jks-deck.zip
 diff --git a/JKS-DECK.md b/JKS-DECK.md
 new file mode 100644
-index 0000000..81611f0
+index 0000000..b8b3edf
 --- /dev/null
 +++ b/JKS-DECK.md
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,96 @@
 +# JKS Deck
 +
 +Mainsail with JKS (JaCaL Klipper Suite) built in. This is a changed copy of
@@ -788,6 +788,8 @@ index 0000000..81611f0
 +  8-Bit, Boot Level and Strata. The one you know is called Panels and stays the default. A look has one board as its dashboard, with a drawing that follows
 +  the printer. Mainsail's panels, and your own macro groups, are then on the page **Controls** (behind More on a phone).
 +  The choice is kept in the browser. There is also a switch for the animations.
++- **Edit look**, a page to move, resize and hide the boxes of a look, change its colors and shapes, and share it as a
++  file or a code. It is saved on the printer as a look of your own. See `src/pages/EditLook.vue`.
 +- **A look is one file** in `src/jks/themes`: colors, font, layout and drawing, no code. `src/jks/themes/README.md` says
 +  how to make one.
 +- **Docs links** in the config editor: a "docs" button behind every `[section]`, for Klipper, Moonraker, JKS and
@@ -822,7 +824,8 @@ index 0000000..81611f0
 +Klipper Suite: when a step or result is added there, add it here too.
 +
 +The tests on the Calibrate page need no table: they come from the printer (`_JKS_CAL_TESTS`, JKS Macro 0.7.0).
-+`tools/demo_jks.json` holds JKS's real popups for the demo printer and the tests. `SWAP=1` shows the list after a
++`tools/demo_jks.json` holds JKS's real popups for the demo printer and the tests. `ACCEL=1` adds an accelerometer. Pressure advance and
++flow really run there, from the start to the result. `SWAP=1` shows the list after a
 +change, `OLD_JKS=1` a printer with an older JKS.
 +
 +## Put it on a printer
@@ -3786,7 +3789,7 @@ index 0000000..29ea675
 +<g fill="none" stroke="#ff2e93" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M196 76 V88 M196 112 V124 Q196 146 178 146 Q162 146 160 131"/><polygon points="182,88 210,88 196,110" fill="#ff2e93"/><line x1="181" y1="112" x2="211" y2="112"/><circle cx="160" cy="126" r="4.5" fill="#0b0b0d" stroke="#3dff7a" stroke-width="1"/></g></g></svg>
 \ No newline at end of file
 diff --git a/src/App.vue b/src/App.vue
-index fef98b0..d1bed4a 100644
+index fef98b0..a6487f7 100644
 --- a/src/App.vue
 +++ b/src/App.vue
 @@ -1,7 +1,8 @@
@@ -3808,12 +3811,13 @@ index fef98b0..d1bed4a 100644
          </template>
          <the-select-printer-dialog v-else-if="instancesDB !== 'moonraker'" />
          <the-connecting-dialog v-else />
-@@ -46,11 +48,23 @@ import TheBedScrewsDialog from '@/components/dialogs/TheBedScrewsDialog.vue'
+@@ -46,11 +48,25 @@ import TheBedScrewsDialog from '@/components/dialogs/TheBedScrewsDialog.vue'
  import TheScrewsTiltAdjustDialog from '@/components/dialogs/TheScrewsTiltAdjustDialog.vue'
  import { setAndLoadLocale } from './plugins/i18n'
  import TheMacroPrompt from '@/components/dialogs/TheMacroPrompt.vue'
 +import TheJksNotice from '@/components/jks/TheJksNotice.vue'
  import { AppRoute } from '@/routes'
++import { setOwnLooks } from '@/jks/looks'
 +import { themeClasses, themeVars } from '@/jks/themeFile'
 +import { moves } from '@/jks/motion'
 +import DeckNav from '@/components/deck/DeckNav.vue'
@@ -3821,6 +3825,7 @@ index fef98b0..d1bed4a 100644
 +import '@/assets/styles/looks/fonts.css'
 +import '@/assets/styles/looks/boxes.css'
 +import '@/assets/styles/looks/layouts.css'
++import '@/assets/styles/looks/own.css'
 +import '@/assets/styles/looks/drawings.css'
 +import '@/assets/styles/looks/pages.css'
  
@@ -3832,7 +3837,7 @@ index fef98b0..d1bed4a 100644
          TheTimelapseRenderingSnackbar,
          TheEditor,
          TheEditorTransferSnackbar,
-@@ -95,7 +109,7 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -95,7 +111,7 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          }
  
          // overwrite padding left for the sidebar
@@ -3841,7 +3846,7 @@ index fef98b0..d1bed4a 100644
              if (this.navigationStyle === 'iconsAndText') style.paddingLeft = '220px'
              if (this.navigationStyle === 'iconsOnly') style.paddingLeft = '56px'
          }
-@@ -119,8 +133,14 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -119,8 +135,14 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          return this.$store.state.printer.print_stats?.filename ?? ''
      }
  
@@ -3857,7 +3862,7 @@ index fef98b0..d1bed4a 100644
      }
  
      get logoColor(): string {
-@@ -220,14 +240,28 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -220,14 +242,34 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          this.$store.dispatch('files/fetchMetadata', newVal)
      }
  
@@ -3884,11 +3889,17 @@ index fef98b0..d1bed4a 100644
 +        for (const [name, value] of Object.entries(newVal)) document.documentElement.style.setProperty(name, value)
 +    }
 +
++    /** The looks the user made are saved on the printer */
++    @Watch('$store.state.gui.uiSettings.deckThemes', { immediate: true, deep: true })
++    ownLooksChanged(saved: unknown): void {
++        setOwnLooks(saved)
++    }
++
 +    @Watch('mode', { immediate: true })
      modeChanged(newVal: string): void {
          const dark = newVal !== 'light'
          this.$vuetify.theme.dark = dark
-@@ -352,7 +386,8 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
+@@ -352,7 +394,8 @@ export default class App extends Mixins(BaseMixin, ThemeMixin) {
          this.drawFavicon(this.print_percent)
      }
  
@@ -4857,7 +4868,7 @@ index 0000000..6333f47
 +}
 diff --git a/src/assets/styles/looks/boxes.css b/src/assets/styles/looks/boxes.css
 new file mode 100644
-index 0000000..4320850
+index 0000000..bc81173
 --- /dev/null
 +++ b/src/assets/styles/looks/boxes.css
 @@ -0,0 +1,783 @@
@@ -5044,7 +5055,7 @@ index 0000000..4320850
 +}
 +
 +/* buttons */
-+.jks-look :is(.deck-box, .deck-layer, .look-headline, .deck-controls__jumps) button {
++.jks-look :is(.deck-box, .deck-layer, .look-headline, .deck-controls__jumps, .look-edit, .deck-side) button {
 +    min-width: 40px;
 +    min-height: 38px;
 +    padding: 0 13px;
@@ -5067,7 +5078,7 @@ index 0000000..4320850
 +.t-numbers-title .deck-box button.deck-main {
 +    font-size: calc(var(--deck-text, 15px) * var(--t-title-size));
 +}
-+.jks-look :is(.deck-box, .deck-layer, .look-headline, .deck-part__in) button:disabled {
++.jks-look :is(.deck-box, .deck-layer, .look-headline, .deck-part__in, .look-edit) button:disabled {
 +    background: var(--t-off);
 +    color: var(--t-on-off);
 +}
@@ -6994,6 +7005,545 @@ index 0000000..b535e6e
 +    .t-heading-headline .deck-scene > :not(.look-headline, .deck-layer, .deck-bubble) {
 +        flex: none;
 +        height: 200px;
++    }
++}
+diff --git a/src/assets/styles/looks/own.css b/src/assets/styles/looks/own.css
+new file mode 100644
+index 0000000..9516cb5
+--- /dev/null
++++ b/src/assets/styles/looks/own.css
+@@ -0,0 +1,533 @@
++/* A board the user made, see src/jks/ownBoard.ts and the page Edit look. Every box stands alone in its own place, and
++   grows and shrinks with it. What does not fit scrolls. */
++@media (min-width: 1100px) {
++    /* the page Edit look measures with these on the board of the look itself */
++    .deck-board {
++        --own-row: max(13px, calc(var(--deck-free) / 48));
++        --own-room: 5px;
++    }
++    .t-shadow-hard .deck-board {
++        --own-room: 5px 11px 11px 5px;
++    }
++    /* the title sticks out on top */
++    .t-titles-caption .deck-board {
++        --own-room: 18px 5px 5px;
++    }
++    .t-titles-caption.t-shadow-hard .deck-board {
++        --own-room: 18px 11px 11px 5px;
++    }
++    .deck-board--own {
++        grid-template-columns: repeat(48, minmax(0, 1fr));
++        grid-auto-rows: var(--own-row);
++        gap: 0;
++        margin-bottom: 0;
++    }
++    .deck-board--own > .deck-scene {
++        width: 100%;
++        min-height: 0;
++        margin: 0;
++        contain: size;
++    }
++    .jks-look .deck-board--own .deck-side {
++        z-index: 1;
++        display: block;
++        overflow: auto;
++        padding: var(--own-room);
++        container-type: size;
++    }
++    .jks-look .deck-board--own .deck-box {
++        min-height: 100%;
++    }
++    .jks-look.t-shape-notched .deck-board--own .deck-box:not(.deck-box--camera) {
++        min-height: calc(100% - 2 * var(--t-width));
++    }
++    .jks-look:not(.t-shape-open) .deck-board--own .deck-box:not(.deck-box--camera) {
++        padding-block: 8px;
++    }
++    .jks-look.t-titles-caption .deck-board--own .deck-box:not(.deck-box--camera) {
++        padding-top: 13px;
++    }
++    .jks-look .deck-board--own .deck-box--camera {
++        width: 100%;
++        min-height: 0;
++        max-width: min(100%, calc((100cqh - 30px) * var(--cam-ratio, 99)));
++        margin-inline: auto;
++    }
++    /* these have a list that scrolls by itself */
++    .jks-look .deck-board--own :is(.deck-box--console, .deck-box--job:has(.deck-job__files)) {
++        display: flex;
++        flex-direction: column;
++        height: 100%;
++        min-height: max-content;
++    }
++    .jks-look.t-shape-notched .deck-board--own :is(.deck-box--console, .deck-box--job:has(.deck-job__files)) {
++        height: calc(100% - 2 * var(--t-width));
++    }
++    .jks-look .deck-board--own .deck-log {
++        flex: 1 0 0;
++        height: 0;
++        min-height: 60px;
++    }
++    .jks-look .deck-board--own .deck-job__files {
++        display: flex;
++        flex: 1;
++        flex-direction: column;
++    }
++    .jks-look .deck-board--own .deck-files {
++        flex: 1 0 0;
++        height: 0;
++        min-height: 74px;
++        max-height: none;
++    }
++    .jks-look .deck-board--own .deck-job__files > :not(.deck-files) {
++        flex: none;
++    }
++    .jks-look .deck-board--own .deck-macros {
++        display: grid;
++        grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--deck-text) * 7)), 1fr));
++        gap: 6px;
++    }
++    .jks-look .deck-board--own .deck-macros button {
++        min-width: 0;
++    }
++}
++/* a narrow box for the nozzle or the bed: no room for the word "set" */
++@container (max-width: 260px) {
++    .jks-look .deck-board--own .deck-box {
++        padding-inline: 9px;
++    }
++    .jks-look .deck-board--own :is(.deck-box--nozzle, .deck-box--bed) .deck-value {
++        font-size: calc(var(--deck-text) * 1.95);
++    }
++    .jks-look .deck-board--own .deck-step {
++        gap: 2px;
++    }
++    .jks-look .deck-board--own .deck-step button {
++        flex: none;
++        min-width: 32px;
++        padding: 0;
++    }
++    .jks-look .deck-board--own .deck-step label {
++        min-width: 0;
++    }
++    .jks-look .deck-board--own .deck-step label span {
++        display: none;
++    }
++    .jks-look .deck-board--own .deck-step input {
++        width: 100%;
++    }
++}
++/* a wide box: the buttons beside the files, and JKS on one line */
++@container (min-width: 520px) {
++    .jks-look .deck-board--own .deck-box--job:has(.deck-job__files) {
++        display: grid;
++        grid-template-rows: auto minmax(0, 1fr) auto;
++        grid-template-columns: max-content minmax(0, 1fr);
++        column-gap: 20px;
++        min-height: 0;
++    }
++    .jks-look .deck-board--own .deck-box--job:has(.deck-job__files) > .deck-box__title {
++        grid-area: 1 / 1;
++        justify-self: start;
++    }
++    .jks-look .deck-board--own .deck-job__start {
++        grid-area: 2 / 1;
++    }
++    .jks-look .deck-board--own .deck-job__start .deck-buttons {
++        flex-direction: column;
++        align-items: stretch;
++    }
++    .jks-look .deck-board--own .deck-job__files {
++        grid-area: 1 / 2 / 4 / 3;
++    }
++    .jks-look .deck-board--own .deck-files {
++        margin-top: 0;
++    }
++    .jks-look .deck-board--own .deck-job__message {
++        grid-area: 3 / 1;
++    }
++}
++@container (min-width: 760px) {
++    .jks-look .deck-board--own .deck-box--jks {
++        display: flex;
++        align-items: center;
++        gap: 24px;
++    }
++    .jks-look .deck-board--own .deck-box--jks .deck-buttons {
++        flex: none;
++        margin: 0;
++    }
++    .jks-look .deck-board--own .deck-box--jks .deck-leds {
++        flex: 1;
++        margin-top: 0;
++    }
++    .jks-look .deck-board--own .deck-box--jks .deck-tests {
++        display: flex;
++        flex: 1;
++        flex-wrap: wrap;
++        gap: 0 18px;
++    }
++}
++/* phones and tablets: the order of the user, on a tablet in two columns */
++@media (max-width: 1099px) {
++    .jks-look .deck-board--list {
++        display: block;
++        columns: 2;
++        column-gap: 14px;
++    }
++    .jks-look .deck-board--list > .deck-side,
++    .jks-look .deck-board--list > .deck-scene {
++        display: flex;
++        break-inside: avoid;
++        margin-bottom: 12px;
++    }
++    .jks-look .deck-board--list > .deck-side {
++        flex-wrap: wrap;
++        gap: 12px;
++    }
++    .t-titles-caption .deck-board--list > :is(.deck-side, .deck-scene) {
++        margin-bottom: 0;
++        padding: 12px 0 14px;
++    }
++    .jks-look .deck-board--list .deck-box {
++        flex: 1 1 0;
++        min-width: 0;
++    }
++    .jks-look .deck-board--list .deck-box--camera {
++        margin-inline: auto;
++    }
++    .jks-look .deck-board--list .deck-fold {
++        display: flex;
++        flex: 1 0 100%;
++        align-items: center;
++        justify-content: space-between;
++        min-height: 48px;
++        padding: 0 15px;
++        font-weight: 700;
++    }
++}
++@media (max-width: 599px) {
++    .jks-look .deck-board--list {
++        columns: 1;
++    }
++}
++
++/* the page Edit look */
++.look-edit__bar {
++    position: sticky;
++    top: var(--deck-bar);
++    z-index: 4;
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    gap: 8px;
++    margin-bottom: 10px;
++    padding: 8px 10px;
++    border: var(--t-width) solid var(--t-line);
++    border-radius: var(--t-corner-small);
++    background: var(--t-panel);
++    color: var(--t-text);
++}
++.look-edit__bar p {
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    gap: 6px;
++    margin: 0;
++}
++.look-edit__bar [role='group'],
++.look-edit__list [role='group'] {
++    display: flex;
++    gap: 4px;
++}
++.look-edit__space {
++    flex: 1;
++}
++.jks-look .look-edit button[aria-pressed='true'],
++.jks-look .look-edit .look-edit__save:not(:disabled) {
++    background: var(--t-main);
++    color: var(--t-on-main);
++}
++.look-edit__say {
++    position: absolute;
++    overflow: hidden;
++    width: 1px;
++    height: 1px;
++    clip-path: inset(50%);
++}
++.look-edit__note {
++    margin: 10px 2px;
++}
++.jks-look .look-edit__board {
++    margin-bottom: 160px;
++}
++.look-edit__row {
++    position: absolute;
++    visibility: hidden;
++    height: var(--own-row);
++    margin: var(--own-room);
++}
++.look-edit__box {
++    position: absolute;
++    z-index: 3;
++    border: 2px dashed var(--t-line);
++    border-radius: 8px;
++    cursor: grab;
++    touch-action: none;
++    user-select: none;
++}
++.look-edit__box:is(:hover, :focus-visible, .is-held) {
++    border-style: solid;
++    outline: 2px solid var(--t-text);
++}
++.look-edit__box.is-held {
++    z-index: 4;
++    background: color-mix(in srgb, var(--t-main) 35%, transparent);
++    cursor: grabbing;
++}
++.look-edit__box b {
++    position: absolute;
++    top: 0;
++    left: 0;
++    padding: 2px 9px;
++    border-radius: 6px 0 6px;
++    background: var(--t-main);
++    color: var(--t-on-main);
++    font-size: 14px;
++}
++.jks-look .look-edit .look-edit__hide {
++    position: absolute;
++    top: 0;
++    right: 0;
++    min-width: 32px;
++    min-height: 32px;
++    padding: 0;
++}
++.look-edit__corner {
++    position: absolute;
++    right: 0;
++    bottom: 0;
++    width: 28px;
++    height: 28px;
++    border-radius: 8px 0 6px;
++    background: linear-gradient(135deg, transparent 50%, var(--t-main) 50%);
++    cursor: nwse-resize;
++}
++.jks-look .look-edit__list {
++    max-width: 560px;
++    margin: 0;
++    padding: 0;
++    list-style: none;
++}
++.look-edit__list li {
++    display: flex;
++    align-items: center;
++    gap: 4px;
++    margin-bottom: 6px;
++    padding: 4px 4px 4px 10px;
++    border: var(--t-width) solid var(--t-line);
++    border-radius: var(--t-corner-small);
++    background: var(--t-panel);
++    color: var(--t-text);
++}
++.look-edit__list li > span {
++    flex: 1;
++    min-width: 0;
++}
++.jks-look .look-edit__list button {
++    min-width: 40px;
++    min-height: 44px;
++    padding: 0 7px;
++}
++.look-edit__title {
++    margin: 18px 0 10px;
++}
++
++/* Style and Share: a sheet over the board, so you see the real thing while you change it */
++.look-edit__name {
++    display: flex;
++    align-items: center;
++    gap: 6px;
++}
++.look-edit :is(input[type='text'], select, textarea) {
++    min-width: 0;
++    min-height: 38px;
++    padding: 4px 8px;
++    border: 1px solid var(--t-line);
++    border-radius: var(--t-corner-small);
++    background: var(--t-field);
++    color: var(--t-on-field);
++    font: inherit;
++}
++.look-edit__name input {
++    width: 180px;
++}
++.look-edit__show {
++    pointer-events: none;
++}
++.look-sheet {
++    position: fixed;
++    top: calc(var(--deck-bar) + 92px);
++    right: 24px;
++    bottom: calc(var(--deck-menu) + 14px);
++    z-index: 4;
++    overflow: auto;
++    width: 350px;
++    padding: 12px 14px;
++    border: max(2px, var(--t-width)) solid var(--t-line);
++    border-radius: var(--t-corner-small);
++    background: var(--t-panel);
++    box-shadow: 0 8px 30px #0009;
++    color: var(--t-text);
++    font-size: 15px;
++}
++.look-sheet.is-left {
++    right: auto;
++    left: 24px;
++}
++.jks-look .look-sheet__side {
++    width: 100%;
++}
++.look-style h2 {
++    margin: 16px 0 6px;
++    color: var(--t-title);
++    font-size: 18px;
++    line-height: 1.2;
++}
++.look-style p {
++    margin: 6px 0;
++}
++.look-style__row {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 5px;
++}
++.look-style__cards {
++    display: grid;
++    grid-template-columns: repeat(auto-fill, minmax(95px, 1fr));
++    max-width: 760px;
++    gap: 6px;
++}
++.jks-look .look-edit .look-style__cards button {
++    padding: 3px 3px 5px;
++    font-size: 13px;
++    line-height: 1.15;
++    overflow-wrap: anywhere;
++}
++.look-style__cards svg {
++    display: block;
++    width: 100%;
++    margin-bottom: 4px;
++    border-radius: 4px;
++}
++.look-style__colors {
++    display: grid;
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++    gap: 6px 10px;
++}
++.look-style__colors--rows {
++    grid-template-columns: minmax(0, 1fr);
++}
++.look-style__colors > div {
++    display: flex;
++    align-items: center;
++    gap: 4px;
++}
++.look-style__colors label {
++    display: flex;
++    flex: 1;
++    align-items: center;
++    gap: 8px;
++    min-width: 0;
++    min-height: 44px;
++    line-height: 1.15;
++    cursor: pointer;
++}
++.look-style__colors input {
++    flex: none;
++    width: 42px;
++    height: 38px;
++    padding: 2px;
++    border: 2px solid var(--t-text);
++    border-radius: 8px;
++    background: none;
++    cursor: pointer;
++}
++.look-style summary {
++    min-height: 40px;
++    padding: 8px 0;
++    font-weight: 600;
++    cursor: pointer;
++}
++.look-style__pick {
++    display: grid;
++    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
++    align-items: center;
++    gap: 8px;
++    margin: 6px 0;
++    line-height: 1.15;
++}
++.look-style__pick option {
++    background: var(--t-field);
++    color: var(--t-on-field);
++}
++.look-style__tick {
++    display: flex;
++    align-items: center;
++    gap: 10px;
++    min-height: 40px;
++}
++.look-style__tick input {
++    flex: none;
++    width: 22px;
++    height: 22px;
++    accent-color: var(--t-main);
++}
++.look-style textarea {
++    display: block;
++    width: 100%;
++    margin: 6px 0;
++    font-size: 13px;
++    resize: vertical;
++}
++.look-style__file {
++    position: relative;
++    display: block;
++    margin-bottom: 8px;
++}
++.look-style__file span {
++    display: block;
++    padding: 10px 13px;
++    border: 2px dashed var(--t-line);
++    border-radius: var(--t-corner-small);
++    text-align: center;
++}
++.look-style__file input {
++    position: absolute;
++    inset: 0;
++    width: 100%;
++    opacity: 0;
++    cursor: pointer;
++}
++.look-style__file:focus-within span {
++    outline: 2px solid var(--t-text);
++}
++@media (max-width: 1099px) {
++    .look-edit__bar {
++        position: static;
++    }
++    .look-sheet,
++    .look-sheet.is-left {
++        top: auto;
++        right: 0;
++        bottom: calc(var(--deck-menu) + env(safe-area-inset-bottom));
++        left: 0;
++        width: auto;
++        height: 46dvh;
++        border-width: 2px 0 0;
++        border-radius: 0;
++    }
++    .look-edit__show {
++        margin-bottom: 48dvh;
 +    }
 +}
 diff --git a/src/assets/styles/looks/pages.css b/src/assets/styles/looks/pages.css
@@ -11285,12 +11835,12 @@ index 0000000..50a917d
 +</style>
 diff --git a/src/components/looks/LookBoard.vue b/src/components/looks/LookBoard.vue
 new file mode 100644
-index 0000000..639d21b
+index 0000000..4ffac34
 --- /dev/null
 +++ b/src/components/looks/LookBoard.vue
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,306 @@
 +<template>
-+    <div ref="board" class="deck-board" :class="[`deck-board--${skin.layout}`, { 'has-tall-camera': tallCamera }]">
++    <div ref="board" class="deck-board" :class="[`deck-board--${kind}`, { 'has-tall-camera': tallCamera }]">
 +        <svg v-if="skin.wires !== 'none'" class="circuit-wires" aria-hidden="true">
 +            <template v-for="wire in wires">
 +                <path :key="`${wire.name}-wire`" :d="wire.path" :class="{ 'is-fault': faults[wire.name] }" />
@@ -11312,36 +11862,64 @@ index 0000000..639d21b
 +                :d="signal.path"
 +                @animationend="ended(signal.id)" />
 +        </svg>
-+        <div class="deck-scene" :class="{ 'is-idle': !hasPart }">
-+            <look-heading :kind="skin.heading" :has-part="hasPart" />
-+            <component
-+                :is="`${skin.drawing}-drawing`"
-+                ref="drawing"
-+                :picked="picked"
-+                :look="look"
-+                @pick="pick"
-+                @part="open"
-+                @hover="hovered = $event" />
-+            <deck-bubble v-if="skin.bubble" />
-+            <deck-layer v-if="showLayer" :open="layerOpen" :look="look" @look="look = $event" @close="closeLayer" />
-+        </div>
-+        <div v-for="(boxes, zone) in zones" :key="zone" class="deck-side" :class="`deck-side--${zone}`">
-+            <component
-+                :is="PARTS[name]"
-+                v-for="name in boxes"
-+                :key="name"
-+                v-bind="propsOf(name)"
-+                @pick="pick"
-+                @changed="picked = null"
-+                @tall="tallCamera = $event" />
-+        </div>
++        <template v-for="group in groups">
++            <div
++                v-if="group.scene"
++                :key="group.key"
++                class="deck-scene"
++                :class="{ 'is-idle': !hasPart }"
++                :style="group.style"
++                :inert="editing">
++                <look-heading :kind="skin.heading" :has-part="hasPart" />
++                <component
++                    :is="`${skin.drawing}-drawing`"
++                    ref="drawings"
++                    :picked="picked"
++                    :look="look"
++                    @pick="pick"
++                    @part="open"
++                    @hover="hovered = $event" />
++                <deck-bubble v-if="skin.bubble" />
++                <deck-layer v-if="showLayer" :open="layerOpen" :look="look" @look="look = $event" @close="closeLayer" />
++            </div>
++            <div
++                v-else
++                :key="group.key"
++                class="deck-side"
++                :class="`deck-side--${group.key}`"
++                :style="group.style"
++                :inert="editing">
++                <button
++                    v-if="group.fold"
++                    type="button"
++                    class="deck-fold"
++                    :aria-expanded="String(unfolded.includes(group.key))"
++                    @click="fold(group.key)">
++                    {{ group.fold }}
++                    <v-icon small>{{ unfolded.includes(group.key) ? mdiChevronUp : mdiChevronDown }}</v-icon>
++                </button>
++                <template v-if="!group.fold || unfolded.includes(group.key)">
++                    <component
++                        :is="PARTS[name]"
++                        v-for="name in group.boxes"
++                        :key="name"
++                        v-bind="propsOf(name)"
++                        @pick="pick"
++                        @changed="picked = null"
++                        @tall="tallCamera = $event" />
++                </template>
++            </div>
++        </template>
++        <!-- what the page Edit look puts over the boxes -->
++        <slot />
 +        <deck-part :part="part" :picked="picked" @close="part = null" />
 +    </div>
 +</template>
 +
 +<script lang="ts">
 +import Vue from 'vue'
-+import { Component, Mixins, Ref, Watch } from 'vue-property-decorator'
++import { Component, Mixins, Prop, Ref, Watch } from 'vue-property-decorator'
++import { mdiChevronDown, mdiChevronUp } from '@mdi/js'
 +import DeckBoardMixin from '@/components/mixins/deckBoard'
 +import { deckBoxes } from '@/components/deck'
 +import LookHeading from '@/components/looks/LookHeading.vue'
@@ -11350,16 +11928,40 @@ index 0000000..639d21b
 +import TowerDrawing from '@/components/looks/TowerDrawing.vue'
 +import { circuitWire, CircuitWire } from '@/jks/circuit'
 +import { LAYOUTS } from '@/jks/layouts'
++import { inRows, OwnBoard, readBoard, Spot, TITLES } from '@/jks/ownBoard'
 +import type { BoxName } from '@/jks/themeFile'
++
++type Drawing = Vue & {
++    places?: { name: string; x: number; y: number }[]
++    paper?: { x: number; y: number; width: number; height: number }
++}
++
++/** What stands together on the board: boxes, or the drawing */
++interface Group {
++    key: string
++    scene?: boolean
++    boxes?: BoxName[]
++    style?: Record<string, string>
++    /** the name on the button that opens it */
++    fold?: string
++}
++const SCENE: Group = { key: 'scene', scene: true }
 +
 +/** The board of every look. Its theme file says which layout, drawing and wires. */
 +@Component({ components: { ...deckBoxes, LookHeading, MachineDrawing, SceneDrawing, TowerDrawing } })
 +export default class LookBoard extends Mixins(DeckBoardMixin) {
 +    @Ref() readonly board!: HTMLElement
-+    @Ref() readonly drawing!: Vue & {
-+        places?: { name: string; x: number; y: number }[]
-+        paper?: { x: number; y: number; width: number; height: number }
-+    }
++    @Ref() readonly drawings!: Drawing[] | undefined
++
++    /** Only for the page Edit look: this one instead of what is saved */
++    @Prop({ type: Object, default: null }) readonly draft!: OwnBoard | null
++    /** No box answers then: you only move them */
++    @Prop({ type: Boolean }) readonly editing!: boolean
++
++    mdiChevronDown = mdiChevronDown
++    mdiChevronUp = mdiChevronUp
++    /** the small boxes that are open now */
++    unfolded: string[] = []
 +
 +    readonly PARTS: Record<BoxName, string> = {
 +        nozzle: 'deck-heater',
@@ -11383,8 +11985,46 @@ index 0000000..639d21b
 +    signals: { id: number; name: string }[] = []
 +    signalId = 0
 +
-+    get zones(): Record<string, BoxName[]> {
-+        return LAYOUTS[this.skin?.layout ?? 'board']
++    /** Where the user put the boxes, or nulls where the look decides */
++    get own(): OwnBoard {
++        return this.draft ?? readBoard(this.$store.state.gui.uiSettings.deckBoards?.[this.skin?.name ?? ''])
++    }
++
++    /** the same width as in layouts.css */
++    get wide(): boolean {
++        return this.$vuetify.breakpoint.width >= 1100
++    }
++
++    get kind(): string {
++        if (this.wide && this.own.pc) return 'own'
++        if (!this.wide && this.own.phone) return 'list'
++
++        return this.skin?.layout ?? 'board'
++    }
++
++    get groups(): Group[] {
++        if (this.kind === 'own') return (this.own.pc ?? []).map(this.ownSpot)
++        if (this.kind === 'list')
++            return inRows(this.own.phone ?? []).map(([first, second]) => {
++                const fold = first.size === 'small' ? TITLES[first.name] : undefined
++                if (first.name === 'drawing') return SCENE
++                const boxes = [first, second].flatMap((line) => (line ? [line.name as BoxName] : []))
++
++                return { key: boxes.join('-'), boxes, fold }
++            })
++
++        return [SCENE, ...Object.entries(LAYOUTS[this.skin?.layout ?? 'board']).map(([key, boxes]) => ({ key, boxes }))]
++    }
++
++    ownSpot({ name, x, y, w, h }: Spot): Group {
++        const style = { gridArea: `${y + 1} / ${x + 1} / span ${h} / span ${w}` }
++
++        return name === 'drawing' ? { ...SCENE, style } : { key: name, boxes: [name], style }
++    }
++
++    fold(key: string): void {
++        const open = this.unfolded.includes(key)
++        this.unfolded = open ? this.unfolded.filter((one) => one !== key) : [...this.unfolded, key]
 +    }
 +
 +    propsOf(name: BoxName): Record<string, unknown> {
@@ -11431,10 +12071,22 @@ index 0000000..639d21b
 +        this.observer = new ResizeObserver(() => this.later())
 +        this.observer.observe(this.board)
 +        this.watchBoxes()
-+        this.$watch(
-+            () => this.drawing?.places,
-+            () => this.later()
-+        )
++    }
++
++    /** The user can hide the drawing and bring it back: that is another one */
++    watched: Drawing | null = null
++    unwatch: (() => void) | null = null
++    watchDrawing(): void {
++        const drawing = this.drawings?.[0] ?? null
++        if (drawing === this.watched) return
++        this.watched = drawing
++        this.unwatch?.()
++        this.unwatch =
++            drawing &&
++            this.$watch(
++                () => drawing.places,
++                () => this.later()
++            )
 +    }
 +
 +    /** The head, a new box, another text or another theme can all move an end of a trace */
@@ -11443,6 +12095,7 @@ index 0000000..639d21b
 +    }
 +
 +    watchBoxes(): void {
++        this.watchDrawing()
 +        this.board.querySelectorAll('[data-box]').forEach((box) => this.observer?.observe(box))
 +        this.later()
 +    }
@@ -11465,8 +12118,9 @@ index 0000000..639d21b
 +    trace(): CircuitWire[] {
 +        const shape = this.skin?.wires ?? 'none'
 +        const board = this.board?.getBoundingClientRect()
-+        const place = this.drawing?.$el.getBoundingClientRect()
-+        const { places, paper } = this.drawing ?? {}
++        const drawing = this.drawings?.[0]
++        const place = drawing?.$el.getBoundingClientRect()
++        const { places, paper } = drawing ?? {}
 +        if (shape === 'none' || !board || !place || !places || !paper) return []
 +        // the wires come with the layout where the drawing stands on the lower side
 +        const scale = Math.min(place.width / paper.width, place.height / paper.height)
@@ -11578,6 +12232,376 @@ index 0000000..dc98ab2
 +                text: status.target ? `${now}/${Math.round(status.target)}°` : `${now}°`,
 +            }
 +        })
++    }
++}
++</script>
+diff --git a/src/components/looks/LookShare.vue b/src/components/looks/LookShare.vue
+new file mode 100644
+index 0000000..c99fff2
+--- /dev/null
++++ b/src/components/looks/LookShare.vue
+@@ -0,0 +1,125 @@
++<template>
++    <div class="look-style">
++        <h2>Share this look</h2>
++        <p>It holds the colors, the shapes and where your boxes stand. Nothing about you or your printer goes along.</p>
++        <div class="look-style__row">
++            <button type="button" class="look-edit__save" @click="download">Save theme file</button>
++            <button type="button" :disabled="!code" @click="copy">{{ copied ? 'Copied' : 'Copy code' }}</button>
++        </div>
++        <p>Paste the code in a chat, or send the file. The other one opens it on this same page.</p>
++        <p v-if="failed" role="alert">Your browser did not copy it. Select the code here and copy it yourself.</p>
++        <textarea
++            ref="field"
++            readonly
++            rows="3"
++            aria-label="The code of this look"
++            :value="code"
++            @focus="$event.target.select()" />
++
++        <h2>Open a look from someone else</h2>
++        <label class="look-style__file">
++            <span>Choose a theme file</span>
++            <input type="file" accept=".json,.txt,application/json" @change="file" />
++        </label>
++        <textarea
++            v-model="pasted"
++            rows="3"
++            aria-label="Paste a code here"
++            placeholder="Or paste a code here"
++            spellcheck="false" />
++        <div class="look-style__row">
++            <button type="button" :disabled="!pasted.trim()" @click="open(pasted)">Open the code</button>
++        </div>
++        <p role="status">{{ said }}</p>
++
++        <template v-if="own">
++            <h2>Your looks</h2>
++            <div class="look-style__row">
++                <button type="button" @click="$emit('remove')">Delete {{ theme.displayName }}</button>
++            </div>
++        </template>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Prop, Ref, Vue, Watch } from 'vue-property-decorator'
++import { OwnBoard } from '@/jks/ownBoard'
++import { JksColors, JksTheme } from '@/jks/themeFile'
++import { fileOf, fromText, toCode } from '@/jks/themeShare'
++
++/** Give a look away, or open one. The page Edit look shows what was opened, and saves it only when you say so. */
++@Component
++export default class LookShare extends Vue {
++    @Prop({ type: Object, required: true }) readonly theme!: JksTheme
++    @Prop({ type: Object, required: true }) readonly board!: OwnBoard
++    @Prop({ type: Object, required: true }) readonly jks!: JksColors
++    @Prop({ type: Boolean }) readonly own!: boolean
++
++    @Ref() readonly field!: HTMLTextAreaElement
++
++    /** ready before you press: some browsers only copy right in the press itself */
++    code = ''
++    copied = false
++    failed = false
++    pasted = ''
++    said = ''
++
++    get shared(): Record<string, unknown> {
++        return fileOf(this.theme, this.board, this.jks)
++    }
++
++    @Watch('shared', { immediate: true })
++    async pack(): Promise<void> {
++        const from = this.shared
++        this.copied = false
++        const code = await toCode(from)
++        if (from === this.shared) this.code = code
++    }
++
++    /** Only https and localhost have a clipboard, and a browser can say no. Then it copies what is selected. */
++    async copy(): Promise<void> {
++        let done: boolean
++        try {
++            await navigator.clipboard.writeText(this.code)
++            done = true
++        } catch {
++            this.field.focus({ preventScroll: true })
++            this.field.select()
++            done = document.execCommand('copy')
++        }
++        this.copied = done
++        this.failed = !done
++    }
++
++    download(): void {
++        const url = URL.createObjectURL(new Blob([JSON.stringify(this.shared, null, 2)], { type: 'application/json' }))
++        const link = document.createElement('a')
++        link.href = url
++        link.download = `${this.theme.name}.jks-theme.json`
++        link.click()
++        setTimeout(() => URL.revokeObjectURL(url), 1000)
++    }
++
++    async file(event: Event): Promise<void> {
++        const input = event.target as HTMLInputElement
++        const file = input.files?.[0]
++        if (file) await this.open(file.size > 200000 ? '' : await file.text())
++        // the same file again is a change too
++        input.value = ''
++    }
++
++    async open(text: string): Promise<void> {
++        const shared = await fromText(text)
++        if (!shared) {
++            this.said = 'This is not a theme of JKS Deck, or a part of it is missing.'
++            return
++        }
++        this.pasted = ''
++        const skipped = shared.problems.length
++        this.said =
++            `This is how ${shared.theme.displayName} looks. Press Save to keep it.` +
++            (skipped ? ` ${skipped} ${skipped === 1 ? 'thing in it was' : 'things in it were'} not used.` : '')
++        this.$emit('opened', shared)
++    }
++}
++</script>
+diff --git a/src/components/looks/LookStyle.vue b/src/components/looks/LookStyle.vue
+new file mode 100644
+index 0000000..ee90f93
+--- /dev/null
++++ b/src/components/looks/LookStyle.vue
+@@ -0,0 +1,233 @@
++<template>
++    <div class="look-style">
++        <h2>Start from</h2>
++        <div class="look-style__cards" role="group" aria-label="Start from">
++            <button v-for="card in cards" :key="card.name" type="button" @click="$emit('base', card.look)">
++                <svg viewBox="0 0 160 100" aria-hidden="true" v-html="card.drawing" />
++                {{ card.text }}
++            </button>
++        </div>
++
++        <h2>Colors</h2>
++        <template v-if="theme.other">
++            <div class="look-style__row" role="group" aria-label="Which version">
++                <button type="button" :aria-pressed="String(!light)" @click="$emit('mode', 'dark')">Dark</button>
++                <button type="button" :aria-pressed="String(light)" @click="$emit('mode', 'light')">Light</button>
++            </div>
++            <p>You change the colors of the {{ light ? 'light' : 'dark' }} version.</p>
++        </template>
++        <div class="look-style__colors">
++            <label v-for="[name, text] in MAIN_COLORS" :key="name">
++                <input type="color" :value="colorOf(name)" @input="color('colors', name, $event)" />
++                {{ text }}
++            </label>
++        </div>
++        <p v-if="kept">{{ kept }}</p>
++        <details>
++            <summary>More colors</summary>
++            <p>Left alone, these follow the six above.</p>
++            <div class="look-style__colors look-style__colors--rows">
++                <div v-for="[name, text] in MORE_COLORS" :key="name">
++                    <label>
++                        <input type="color" :value="colorOf(name)" @input="color('colors', name, $event)" />
++                        {{ text }}
++                    </label>
++                    <button v-if="part.colors[name]" type="button" @click="clear('colors', name)">Auto</button>
++                </div>
++            </div>
++        </details>
++        <details>
++            <summary>A color for one box</summary>
++            <div class="look-style__colors look-style__colors--rows">
++                <div v-for="name in BOXES" :key="name">
++                    <label>
++                        <input type="color" :value="boxColor(name)" @input="color('boxes', name, $event)" />
++                        {{ TITLES[name] }}
++                    </label>
++                    <button v-if="part.boxes[name]" type="button" @click="clear('boxes', name)">Auto</button>
++                </div>
++            </div>
++        </details>
++
++        <h2>Boxes</h2>
++        <p id="look-corners">Corners</p>
++        <div class="look-style__row" role="group" aria-labelledby="look-corners">
++            <button
++                v-for="[text, corner] in CORNERS"
++                :key="text"
++                type="button"
++                :aria-pressed="String(theme.frame.corner === corner)"
++                @click="frame({ corner })">
++                {{ text }}
++            </button>
++        </div>
++        <p id="look-lines">Lines</p>
++        <div class="look-style__row" role="group" aria-labelledby="look-lines">
++            <button
++                v-for="[text, width] in WIDTHS"
++                :key="text"
++                type="button"
++                :aria-pressed="String(theme.frame.width === width)"
++                @click="frame({ width })">
++                {{ text }}
++            </button>
++        </div>
++        <label class="look-style__pick">
++            Frame
++            <select :value="theme.frame.shape" @change="frame({ shape: $event.target.value })">
++                <option v-for="(text, shape) in SHAPES" :key="shape" :value="shape">{{ text }}</option>
++            </select>
++        </label>
++        <label class="look-style__tick">
++            <input
++                type="checkbox"
++                :checked="theme.frame.shadow === 'hard'"
++                @change="frame({ shadow: $event.target.checked ? 'hard' : 'none' })" />
++            Shadow under the boxes
++        </label>
++
++        <h2>Letters</h2>
++        <label v-for="(text, kind) in LETTERS" :key="kind" class="look-style__pick">
++            {{ text }}
++            <select :value="theme.fonts[kind]" @change="font(kind, $event)">
++                <option v-for="name in fonts" :key="name" :value="name" :style="{ fontFamily: `'${name}'` }">
++                    {{ name }}
++                </option>
++            </select>
++        </label>
++
++        <h2>Everything else</h2>
++        <p v-if="ownPlaces">You placed the boxes of the PC yourself, so "Where the boxes start" is not used now.</p>
++        <label v-for="choice in choices" :key="choice.name" class="look-style__pick">
++            {{ choice.title }}
++            <select :value="theme[choice.name]" @change="change(choice.name, { [choice.name]: $event.target.value })">
++                <option v-for="value in choice.values" :key="value.name" :value="value.name">{{ value.text }}</option>
++            </select>
++        </label>
++        <label v-for="(text, name) in SWITCHES" :key="name" class="look-style__tick">
++            <input type="checkbox" :checked="theme[name]" @change="change(name, { [name]: $event.target.checked })" />
++            {{ text }}
++        </label>
++    </div>
++</template>
++
++<script lang="ts">
++import { Component, Prop, Vue, Watch } from 'vue-property-decorator'
++import { themePicture } from '@/jks/lookDrawings'
++import { allLooks } from '@/jks/looks'
++import {
++    ChoiceName,
++    ColorName,
++    CORNERS,
++    LABELS,
++    MAIN_COLORS,
++    MORE_COLORS,
++    paint,
++    possible,
++    put,
++    SHAPES,
++    shownPart,
++    SWITCHES,
++    WIDTHS,
++} from '@/jks/lookStyle'
++import { TITLES } from '@/jks/ownBoard'
++import { BOXES, BoxName, FONTS, inMode, JksColors, JksTheme, realColor, themeVars } from '@/jks/themeFile'
++
++/** The colors, shapes and letters of a look. It changes nothing itself: the page Edit look gets every change. */
++@Component
++export default class LookStyle extends Vue {
++    @Prop({ type: Object, required: true }) readonly theme!: JksTheme
++    /** the user's three colors */
++    @Prop({ type: Object, required: true }) readonly jks!: JksColors
++    /** is the light version on the screen now? */
++    @Prop({ type: Boolean }) readonly light!: boolean
++    @Prop({ type: Boolean }) readonly ownPlaces!: boolean
++
++    readonly BOXES = BOXES
++    readonly CORNERS = CORNERS
++    readonly MAIN_COLORS = MAIN_COLORS
++    readonly MORE_COLORS = MORE_COLORS
++    readonly SHAPES = SHAPES
++    readonly SWITCHES = SWITCHES
++    readonly TITLES = TITLES
++    readonly WIDTHS = WIDTHS
++    readonly LETTERS = { title: 'Titles', text: 'Text' }
++    readonly fonts = Object.keys(FONTS)
++
++    kept = ''
++
++    get cards(): { name: string; text: string; drawing: string; look: JksTheme }[] {
++        return allLooks().map((look) => ({
++            name: look.name,
++            text: look.displayName,
++            drawing: themePicture(inMode(look, this.jks, this.light ? 'light' : 'dark'), this.jks),
++            look,
++        }))
++    }
++
++    get part(): Pick<JksTheme, 'colors' | 'boxes'> {
++        return shownPart(this.theme, this.jks, this.light)
++    }
++
++    get vars(): Record<string, string> {
++        return themeVars({ ...this.theme, ...this.part }, this.jks)
++    }
++
++    get choices(): { name: ChoiceName; title: string; values: { name: string; text: string }[] }[] {
++        return (Object.keys(LABELS) as ChoiceName[])
++            .map((name) => ({
++                name,
++                title: LABELS[name].title,
++                values: possible(this.theme, name).map((value) => ({
++                    name: value,
++                    text: (LABELS[name].values as Record<string, string>)[value],
++                })),
++            }))
++            .filter(({ values }) => values.length > 1)
++    }
++
++    @Watch('light')
++    otherVersion(): void {
++        this.kept = ''
++    }
++
++    /** What you see now, also for a color that the Deck made itself */
++    colorOf(name: ColorName): string {
++        const own = this.part.colors[name]
++
++        return own ? realColor(this.jks)(own) : this.vars[`--t-${name}`]
++    }
++
++    boxColor(name: BoxName): string {
++        return realColor(this.jks)(this.part.boxes[name] ?? this.part.colors.panel)
++    }
++
++    color(where: 'colors' | 'boxes', name: string, event: Event): void {
++        const wanted = (event.target as HTMLInputElement).value
++        const theme = paint(this.theme, this.jks, this.light, where, name, wanted)
++        if (where === 'colors' && name === 'panel') {
++            const got = shownPart(theme, this.jks, this.light).colors.panel
++            const side = this.light ? 'light' : 'dark'
++            this.kept = got === wanted ? '' : `The boxes stay ${side} enough: this is the ${side} version.`
++        }
++        this.$emit('change', theme, `${where}-${name}`)
++    }
++
++    clear(where: 'colors' | 'boxes', name: string): void {
++        this.$emit('change', paint(this.theme, this.jks, this.light, where, name, null), '')
++    }
++
++    change(key: string, change: Partial<JksTheme>): void {
++        this.$emit('change', put(this.theme, change), key)
++    }
++
++    frame(change: Partial<JksTheme['frame']>): void {
++        this.change('frame', { frame: { ...this.theme.frame, ...change } })
++    }
++
++    font(kind: 'title' | 'text', event: Event): void {
++        const value = (event.target as HTMLSelectElement).value
++        this.change('fonts', { fonts: { ...this.theme.fonts, [kind]: value } })
 +    }
 +}
 +</script>
@@ -13411,7 +14435,7 @@ index 0000000..603fcf1
 +    }
 +}
 diff --git a/src/components/mixins/navigation.ts b/src/components/mixins/navigation.ts
-index 9d69d03..3d4de50 100644
+index 9d69d03..2a505c8 100644
 --- a/src/components/mixins/navigation.ts
 +++ b/src/components/mixins/navigation.ts
 @@ -3,6 +3,7 @@ import routes, { AppRoute } from '@/routes'
@@ -13422,12 +14446,13 @@ index 9d69d03..3d4de50 100644
  import type { KlipperConfigSettings } from '@/types/klipper/settings'
  import { GuiNavigationStateEntry } from '@/store/gui/navigation/types'
  
-@@ -197,6 +198,8 @@ export default class NavigationMixin extends Mixins(BaseMixin) {
+@@ -197,6 +198,9 @@ export default class NavigationMixin extends Mixins(BaseMixin) {
  
      showInNavi(route: AppRoute): boolean {
          if (['shutdown', 'error', 'disconnected'].includes(this.klippy_state) && !route.alwaysShow) return false
 +        // the panels of the dashboard have a page of their own when a JKS look is on
-+        else if (route.name === 'controls' && !lookOf(this.$store.getters['gui/getThemeName'])) return false
++        else if (['controls', 'look'].includes(route.name ?? '') && !lookOf(this.$store.getters['gui/getThemeName']))
++            return false
          else if (route.title === 'Webcam' && this.webcamCount === 0) return false
          else if (route.moonrakerComponent && !this.moonrakerComponents.includes(route.moonrakerComponent)) return false
          else if (route.registeredDirectory && !this.registeredDirectories.includes(route.registeredDirectory))
@@ -13995,18 +15020,13 @@ index 59ad9ad..185e88d 100644
  
      get existsJobQueue() {
 diff --git a/src/components/settings/SettingsUiSettingsTab.vue b/src/components/settings/SettingsUiSettingsTab.vue
-index 2962f25..6c49e4e 100644
+index 2962f25..7c9277e 100644
 --- a/src/components/settings/SettingsUiSettingsTab.vue
 +++ b/src/components/settings/SettingsUiSettingsTab.vue
-@@ -2,11 +2,17 @@
+@@ -2,11 +2,23 @@
      <div>
          <v-card flat>
              <v-card-text>
--                <settings-row
--                    :title="$t('Settings.UiSettingsTab.Mode')"
--                    :sub-title="$t('Settings.UiSettingsTab.ModeDescription')">
--                    <v-select v-model="mode" :items="modes" class="mt-0" hide-details outlined dense />
--                </settings-row>
 +                <!-- a look has its own dark and light, under the looks -->
 +                <template v-if="!look">
 +                    <settings-row
@@ -14017,11 +15037,20 @@ index 2962f25..6c49e4e 100644
 +                    <v-divider class="my-2" />
 +                </template>
 +                <jks-look-picker v-model="themeName" />
+                 <settings-row
+-                    :title="$t('Settings.UiSettingsTab.Mode')"
+-                    :sub-title="$t('Settings.UiSettingsTab.ModeDescription')">
+-                    <v-select v-model="mode" :items="modes" class="mt-0" hide-details outlined dense />
++                    v-if="look"
++                    title="Boxes on the dashboard"
++                    sub-title="Move them, make them bigger or hide them. Saved on this printer, for each look.">
++                    <v-btn small color="primary" to="/look">Edit look</v-btn>
+                 </settings-row>
 +                <jks-drawing-picker v-if="look" />
                  <v-divider class="my-2" />
                  <settings-row
                      :title="$t('Settings.UiSettingsTab.Theme')"
-@@ -56,6 +62,56 @@
+@@ -56,6 +68,56 @@
                      </v-menu>
                  </settings-row>
                  <v-divider class="my-2" />
@@ -14078,7 +15107,7 @@ index 2962f25..6c49e4e 100644
                  <settings-row
                      :title="$t('Settings.UiSettingsTab.GcodeThumbnails')"
                      :sub-title="$t('Settings.UiSettingsTab.GcodeThumbnailsDescription')"
-@@ -341,14 +397,18 @@ import {
+@@ -341,14 +403,18 @@ import {
      themes,
      docsUrlThumbnail,
  } from '@/store/variables'
@@ -14098,7 +15127,7 @@ index 2962f25..6c49e4e 100644
  })
  export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin) {
      mdiRestart = mdiRestart
-@@ -370,6 +430,9 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -370,6 +436,9 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
      }
  
      set themeName(newVal: string) {
@@ -14108,7 +15137,7 @@ index 2962f25..6c49e4e 100644
          const newTheme = themes.find((theme) => theme.name === newVal)
          if (this.logoColor === this.defaultLogoColor) {
              this.logoColor = newTheme?.colorLogo ?? defaultLogoColor
-@@ -378,9 +441,16 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -378,9 +447,16 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
              this.primaryColor = newTheme?.colorPrimary ?? defaultPrimaryColor
          }
  
@@ -14125,7 +15154,7 @@ index 2962f25..6c49e4e 100644
      get modes() {
          return [
              {
-@@ -395,7 +465,7 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -395,7 +471,7 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
      }
  
      get themes() {
@@ -14134,7 +15163,7 @@ index 2962f25..6c49e4e 100644
              return {
                  text: theme.displayName,
                  value: theme.name,
-@@ -427,6 +497,32 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
+@@ -427,6 +503,32 @@ export default class SettingsUiSettingsTab extends Mixins(BaseMixin, ThemeMixin)
          this.$store.dispatch('gui/saveSetting', { name: 'uiSettings.primary', value: newVal })
      }
  
@@ -15822,14 +16851,158 @@ index 0000000..437f59f
 +            .join('')}
 +        ${box(4, 93, 28, 7, `fill="${vars['--t-accent']}"`, 1)}${[36, 68, 100].map((x) => box(x, 93, 28, 7, `fill="${vars['--t-tab']}"`, 1)).join('')}`
 +}
+diff --git a/src/jks/lookStyle.ts b/src/jks/lookStyle.ts
+new file mode 100644
+index 0000000..1503928
+--- /dev/null
++++ b/src/jks/lookStyle.ts
+@@ -0,0 +1,138 @@
++/** What the user can change about a look, in words for the page Edit look */
++import { mix, onColor } from '@/jks/ink'
++import { CHOICES, isLight, JksColors, JksTheme, readTheme } from '@/jks/themeFile'
++import { fileOf } from '@/jks/themeShare'
++
++export type ChoiceName = keyof typeof CHOICES
++type Labels = { [K in ChoiceName]: { title: string; values: Record<(typeof CHOICES)[K][number], string> } }
++
++export const LABELS: Labels = {
++    layout: {
++        title: 'Where the boxes start',
++        values: { board: 'Around the printer', page: 'Panels', strip: 'Drawing on top', tower: 'Big drawing left' },
++    },
++    drawing: {
++        title: 'Drawing',
++        values: { machine: 'Your printer', scene: 'Pixel picture of the print', tower: 'The print, big' },
++    },
++    style: { title: 'Drawn with', values: { line: 'Lines', ink: 'Thick ink', pixel: 'Pixels' } },
++    wires: {
++        title: 'Lines to the printer',
++        values: { trace: 'Circuit traces', bolt: 'Lightning', steps: 'Square steps', none: 'None' },
++    },
++    heading: {
++        title: 'Text by the drawing',
++        values: { none: 'None', caption: 'Small label', headline: 'Big headline', windows: 'Game windows' },
++    },
++    titles: {
++        title: 'Titles',
++        values: { plain: 'Plain', light: 'With a small light', caption: 'Tilted label', band: 'Colored bar' },
++    },
++    words: { title: 'Words', values: { plain: 'Plain', clear: 'Extra clear', loud: 'Loud', comic: 'Comic book' } },
++    numbers: { title: 'Big numbers', values: { text: 'Text letters', title: 'Title letters' } },
++    buttons: {
++        title: 'Buttons',
++        values: { flat: 'Flat', outlined: 'With a line', hard: 'Thick line', pixel: 'Pixel' },
++    },
++    bars: { title: 'Progress bars', values: { smooth: 'Smooth', framed: 'With a frame', blocks: 'Blocks' } },
++    lights: {
++        title: 'Tests of JKS',
++        values: { bar: 'Bars', slant: 'Slanted bars', square: 'Squares', names: 'With names' },
++    },
++    pad: { title: 'Move buttons', values: { keys: 'Keys', cross: 'Game cross' } },
++    gates: {
++        title: 'Filament gates',
++        values: { drawing: 'In the drawing', buttons: 'Buttons', jars: 'Ink jars', bars: 'Bars' },
++    },
++    pattern: { title: 'Behind the page', values: { none: 'Nothing', dots: 'Dots', grid: 'Grid' } },
++    boxPattern: { title: 'In the boxes', values: { none: 'Nothing', dots: 'Dots' } },
++    stop: { title: 'Shape of the emergency stop', values: { button: 'Button', chip: 'Chip', burst: 'Burst' } },
++    popups: { title: 'Popups', values: { plain: 'Plain', chip: 'Chip' } },
++    motion: { title: 'Movement', values: { smooth: 'Smooth', steps: 'In steps' } },
++}
++
++export const SWITCHES = {
++    heatBars: 'Bars that show the heat',
++    face: 'A face on the print head',
++    bubble: 'Speech bubble',
++} as const
++
++export const SHAPES = { line: 'With a line', notched: 'Pixel corners', open: 'No frame' } as const
++export const CORNERS: [string, number][] = [
++    ['Square', 0],
++    ['Soft', 5],
++    ['Round', 12],
++    ['Extra', 20],
++]
++export const WIDTHS: [string, number][] = [
++    ['None', 0],
++    ['Thin', 1],
++    ['Normal', 2],
++    ['Thick', 4],
++    ['Extra', 6],
++]
++
++export type ColorName = keyof JksTheme['colors']
++export const MAIN_COLORS: [ColorName, string][] = [
++    ['page', 'Background'],
++    ['panel', 'Boxes'],
++    ['text', 'Text'],
++    ['line', 'Lines'],
++    ['accent', 'Highlights'],
++    ['main', 'Main buttons'],
++]
++/** Left alone, the Deck makes these from the six */
++export const MORE_COLORS: [ColorName, string][] = [
++    ['title', 'Titles'],
++    ['button', 'Other buttons'],
++    ['field', 'Fields'],
++    ['bar', 'Progress'],
++    ['wire', 'Lines to the printer'],
++    ['caption', 'Labels'],
++    ['top', 'Top bar'],
++    ['tab', 'Menu'],
++    ['heat', 'Nozzle heat'],
++    ['bed', 'Bed heat'],
++    ['shade', 'Shadow'],
++    ['scene', 'Behind the drawing'],
++]
++
++/** Through the check again, so what does not go together is put right at once */
++export const put = (theme: JksTheme, change: Partial<JksTheme>): JksTheme =>
++    readTheme(fileOf({ ...theme, ...change })).theme ?? theme
++
++/** Values that do something in this theme: no lines to a printer that is not drawn */
++export const possible = (theme: JksTheme, name: ChoiceName): string[] =>
++    CHOICES[name].filter((value) => put(theme, { [name]: value })[name] === value)
++
++/** The colors you look at: of the file itself, or of its other version */
++export const shownPart = (theme: JksTheme, jks: JksColors, light: boolean): Pick<JksTheme, 'colors' | 'boxes'> =>
++    theme.other && isLight(theme, jks) !== light ? theme.other : theme
++
++/** The boxes of the dark version stay dark, those of the light one light: dark text goes with a light box */
++export function keepSide(color: string, light: boolean): string {
++    for (let by = 0; by < 1; by += 0.05) {
++        const next = mix(color, light ? '#ffffff' : '#000000', by)
++        if ((onColor(next) !== '#ffffff') === light) return next
++    }
++
++    return light ? '#ffffff' : '#000000'
++}
++
++/** Another color in the version you look at. Null: the Deck makes it again. */
++export function paint(
++    theme: JksTheme,
++    jks: JksColors,
++    light: boolean,
++    where: 'colors' | 'boxes',
++    name: string,
++    color: string | null
++): JksTheme {
++    const part = shownPart(theme, jks, light)
++    const colors: Record<string, string | undefined> = { ...part[where] }
++    if (color === null) delete colors[name]
++    else colors[name] = where === 'colors' && name === 'panel' && theme.other ? keepSide(color, light) : color
++    const change = { [where]: colors } as Partial<JksTheme>
++
++    return put(theme, part === theme ? change : { other: { colors: part.colors, boxes: part.boxes, ...change } })
++}
 diff --git a/src/jks/looks.ts b/src/jks/looks.ts
 new file mode 100644
-index 0000000..9651e1f
+index 0000000..59f98cf
 --- /dev/null
 +++ b/src/jks/looks.ts
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,123 @@
 +/**
-+ * The looks of JKS Deck: every file in ./themes. A look changes how the Deck looks, not what it can do.
++ * The looks of JKS Deck: every file in ./themes, and the ones the user made on the page Edit look. A look changes how the Deck looks, not what it can do.
 + * The choice is kept in this browser, so a PC and a phone can each have their own. A plain theme is saved on the
 + * printer, as in Mainsail.
 + */
@@ -15840,16 +17013,20 @@ index 0000000..9651e1f
 +
 +const files = import.meta.glob('./themes/*.json', { eager: true, import: 'default' }) as Record<string, unknown>
 +
-+const list = Vue.observable<{ looks: JksTheme[] }>({ looks: [] })
++const list = Vue.observable<{ looks: JksTheme[]; own: JksTheme[]; preview: JksTheme | null }>({
++    looks: [],
++    own: [],
++    preview: null,
++})
 +
-+/** All looks there are now, in the order of their file names */
-+export const allLooks = (): JksTheme[] => list.looks
++/** All looks there are now, in the order of their file names, then the user's own */
++export const allLooks = (): JksTheme[] => [...list.looks, ...list.own]
 +
 +/** Adds a look from a file, wherever it came from. An id that is taken is left alone. Gives back what was wrong. */
 +export function addLook(file: unknown): string[] {
 +    const { theme, problems } = readTheme(file)
 +    if (!theme) return problems
-+    if (RESERVED.includes(theme.name) || lookOf(theme.name)) return [`the id "${theme.name}" is taken`]
++    if (RESERVED.includes(theme.name) || storedLook(theme.name)) return [`the id "${theme.name}" is taken`]
 +    list.looks.push(theme)
 +
 +    return problems
@@ -15858,7 +17035,37 @@ index 0000000..9651e1f
 +/** Mainsail's own themes keep their names */
 +const RESERVED = ['jks', 'mainsail', 'klipper', 'voron', 'ldo']
 +
-+export const lookOf = (name: string): JksTheme | null => list.looks.find((look) => look.name === name) ?? null
++/** As it is saved */
++export const storedLook = (name: string): JksTheme | null => allLooks().find((look) => look.name === name) ?? null
++
++/** As it has to look now */
++export const lookOf = (name: string): JksTheme | null => (list.preview?.name === name ? list.preview : storedLook(name))
++
++/** What the user is making on the page Edit look, in place of the look with the same id. The whole Deck shows it. */
++export const setPreview = (theme: JksTheme | null): void => {
++    list.preview = theme
++}
++
++export const isOwnLook = (name: string): boolean => list.own.some((look) => look.name === name)
++
++/** Names that a new look can't have */
++export const takenIds = (): string[] => [...RESERVED, ...allLooks().map((look) => look.name)]
++
++/** The looks that are saved on the printer: the text of a file for every id. An empty text was deleted. */
++export function setOwnLooks(saved: unknown): void {
++    const texts = Object.entries((saved ?? {}) as Record<string, unknown>)
++    list.own = texts.flatMap(([id, text]) => {
++        if (typeof text !== 'string' || !text) return []
++        if (RESERVED.includes(id) || list.looks.some((look) => look.name === id)) return []
++        try {
++            const { theme } = readTheme({ ...JSON.parse(text), id })
++
++            return theme ? [theme] : []
++        } catch {
++            return []
++        }
++    })
++}
 +
 +for (const path of Object.keys(files).sort()) {
 +    const problems = addLook(files[path])
@@ -16357,6 +17564,209 @@ index 0000000..9e2cb28
 +    } catch {
 +        // it still works until the page is closed
 +    }
++}
+diff --git a/src/jks/ownBoard.ts b/src/jks/ownBoard.ts
+new file mode 100644
+index 0000000..309fbb7
+--- /dev/null
++++ b/src/jks/ownBoard.ts
+@@ -0,0 +1,197 @@
++/**
++ * A board the user made: where every box stands on a wide screen, and the order of the boxes on a phone.
++ * It is saved on the printer, for every look apart. What is not in the list is hidden.
++ */
++import { BOXES } from '@/jks/themeFile'
++
++/** the drawing can be moved like any box */
++export const ITEMS = ['drawing', ...BOXES] as const
++export type Item = (typeof ITEMS)[number]
++
++export const TITLES: Record<Item, string> = {
++    drawing: 'Printer',
++    nozzle: 'Nozzle',
++    bed: 'Bed',
++    fan: 'Fan and speed',
++    job: 'Print',
++    filament: 'Filament',
++    camera: 'Camera',
++    move: 'Move',
++    macros: 'Macros',
++    console: 'Console',
++    jks: 'JKS',
++}
++
++/** In steps of the board: COLUMNS over the width, and ROWS is one screen high */
++export interface Spot {
++    name: Item
++    x: number
++    y: number
++    w: number
++    h: number
++}
++export const COLUMNS = 48
++export const ROWS = 48
++const LOWEST = 400
++const LEAST = { w: 4, h: 5 }
++
++/** small: only its name, a press opens it */
++export const SIZES = ['small', 'half', 'big'] as const
++export type Size = (typeof SIZES)[number]
++export interface Line {
++    name: Item
++    size: Size
++}
++/** the others get too narrow to use */
++const HALVES: Item[] = ['nozzle', 'bed', 'camera', 'macros']
++export const sizesOf = (name: Item): Size[] =>
++    name === 'drawing' ? ['big'] : SIZES.filter((size) => size !== 'half' || HALVES.includes(name))
++
++export interface OwnBoard {
++    pc: Spot[] | null
++    phone: Line[] | null
++}
++
++const between = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value))
++
++/** Inside the board, and not too small to use */
++export function limit(spot: Spot): Spot {
++    const w = between(spot.w, LEAST.w, COLUMNS)
++
++    return {
++        name: spot.name,
++        x: between(spot.x, 0, COLUMNS - w),
++        y: between(spot.y, 0, LOWEST),
++        w,
++        h: between(spot.h, LEAST.h, ROWS * 2),
++    }
++}
++
++const touch = (a: Spot, b: Spot): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
++
++/** No box over another: the first one keeps its place, what it lands on goes down */
++export function settle(spots: Spot[], first?: Item): Spot[] {
++    const rank = (spot: Spot) => (spot.name === first ? -1 : spot.y * COLUMNS + spot.x)
++    const placed: Spot[] = []
++    for (const spot of spots.map(limit).sort((a, b) => rank(a) - rank(b))) {
++        for (let hit = placed.find((other) => touch(spot, other)); hit; hit = placed.find((o) => touch(spot, o)))
++            spot.y = hit.y + hit.h
++        placed.push(spot)
++    }
++
++    return spots.map(({ name }) => placed.find((spot) => spot.name === name) as Spot)
++}
++
++/**
++ * A box in another place or size. A box it covers for more than half trades places: it goes where the moved one came
++ * from, or else to the nearest free place. What is only pushed a bit goes down.
++ */
++export function change(spots: Spot[], wanted: Spot): Spot[] {
++    const to = limit(wanted)
++    const old = spots.find((spot) => spot.name === to.name)
++    const moved = old && old.w === to.w && old.h === to.h
++    const after = spots.map((spot) => (spot.name === to.name ? to : spot))
++    for (const [index, spot] of after.entries()) {
++        const middle = { ...spot, x: spot.x + spot.w / 2, y: spot.y + spot.h / 2, w: 0, h: 0 }
++        if (!moved || spot === to || !touch(middle, to)) continue
++        after[index] = nearest(spot, old, [...after.filter((other) => other !== spot)])
++    }
++
++    return settle(after, to.name)
++}
++
++/** The free place nearest to where the other box was */
++function nearest(spot: Spot, from: Spot, others: Spot[]): Spot {
++    const bottom = Math.max(...others.map((other) => other.y + other.h))
++    let best = { ...spot, x: limit({ ...spot, x: from.x }).x, y: bottom }
++    const far = ({ x, y }: Spot) => Math.abs(x - from.x) + Math.abs(y - from.y)
++    for (let y = 0; y <= bottom; y++)
++        for (let x = 0; x <= COLUMNS - spot.w; x++) {
++            const here = { ...spot, x, y }
++            if (far(here) < far(best) && !others.some((other) => touch(here, other))) best = here
++        }
++
++    return best
++}
++
++/** A hidden box comes back under the others */
++export function bringBack(spots: Spot[], name: Item): Spot[] {
++    const y = Math.max(0, ...spots.map((spot) => spot.y + spot.h))
++
++    return [...spots, limit({ name, x: 0, y, w: 16, h: name === 'drawing' ? 24 : 14 })]
++}
++
++export interface Place {
++    name: Item
++    left: number
++    top: number
++    right: number
++    bottom: number
++}
++
++/** The board of a look as it stands on the screen, in steps: that is what the user starts with */
++export function fromScreen(places: Place[], width: number, row: number): Spot[] {
++    const column = width / COLUMNS
++
++    return settle(
++        places.map(({ name, left, top, right, bottom }) => {
++            const [x, y] = [Math.round(left / column), Math.round(top / row)]
++
++            return { name, x, y, w: Math.round(right / column) - x, h: Math.round(bottom / row) - y }
++        })
++    )
++}
++
++export const PHONE: Line[] = (
++    [
++        ['job', 'big'],
++        ['nozzle', 'half'],
++        ['bed', 'half'],
++        ['drawing', 'big'],
++        ['jks', 'big'],
++        ['fan', 'big'],
++        ['camera', 'big'],
++        ['filament', 'big'],
++        ['move', 'big'],
++        ['macros', 'big'],
++        ['console', 'big'],
++    ] as [Item, Size][]
++).map(([name, size]) => ({ name, size }))
++
++/** Two halves that follow each other stand side by side */
++export function inRows(lines: Line[]): Line[][] {
++    const rows: Line[][] = []
++    for (const line of lines) {
++        const last = rows[rows.length - 1]
++        if (line.size === 'half' && last?.length === 1 && last[0].size === 'half') last.push(line)
++        else rows.push([line])
++    }
++
++    return rows
++}
++
++export const hidden = (shown: { name: Item }[]): Item[] =>
++    ITEMS.filter((name) => !shown.some((entry) => entry.name === name))
++
++/** What came from the printer can be from another version, or changed by hand. Each box once, and only good numbers. */
++const known = (list: unknown): Record<string, unknown>[] => {
++    const seen = new Set<unknown>()
++
++    return (Array.isArray(list) ? list : []).filter((entry) => {
++        const name = entry?.name
++        if (!ITEMS.includes(name) || seen.has(name)) return false
++        seen.add(name)
++        return true
++    })
++}
++
++export function readBoard(from: unknown): OwnBoard {
++    const { pc, phone } = (from ?? {}) as Record<string, unknown>
++    const spots = known(pc).filter(({ x, y, w, h }) => [x, y, w, h].every(Number.isInteger)) as unknown as Spot[]
++    const lines = known(phone).map(({ name, size }) => ({
++        name: name as Item,
++        size: sizesOf(name as Item).find((one) => one === size) ?? 'big',
++    }))
++
++    return { pc: spots.length ? settle(spots) : null, phone: lines.length ? lines : null }
 +}
 diff --git a/src/jks/pickFiles.ts b/src/jks/pickFiles.ts
 new file mode 100644
@@ -18405,10 +19815,10 @@ index 0000000..726b179
 +}
 diff --git a/src/jks/themeFile.ts b/src/jks/themeFile.ts
 new file mode 100644
-index 0000000..c522eb6
+index 0000000..b19cb67
 --- /dev/null
 +++ b/src/jks/themeFile.ts
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,372 @@
 +/**
 + * A theme of JKS Deck is one file with choices, no code. This is the only way in: every file, ours too, goes through
 + * readTheme. A wrong or unknown value falls back to the default, so a broken file still gives a working Deck.
@@ -18645,7 +20055,8 @@ index 0000000..c522eb6
 +/** The user's three colors, as jksColorVars gives them */
 +export type JksColors = Record<string, string>
 +
-+const resolver =
++/** One of the user's three colors, or the color itself */
++export const realColor =
 +    (jks: JksColors) =>
 +    (color: string): string =>
 +        ({
@@ -18672,7 +20083,7 @@ index 0000000..c522eb6
 +
 +/** Dark text on it? Mainsail's own panels have two kinds of text, so the panel decides which. */
 +export const isLight = (theme: JksTheme, jks: JksColors): boolean =>
-+    onColor(resolver(jks)(theme.colors.panel)) !== '#ffffff'
++    onColor(realColor(jks)(theme.colors.panel)) !== '#ffffff'
 +
 +export type Mode = 'dark' | 'light'
 +
@@ -18685,7 +20096,7 @@ index 0000000..c522eb6
 +
 +/** Everything the styles need to know about a theme */
 +export function themeVars(theme: JksTheme, jks: JksColors): Record<string, string> {
-+    const color = resolver(jks)
++    const color = realColor(jks)
 +    const { colors, fonts, frame } = theme
 +    const [page, panel, text, line, accent, main] = COLORS.map((name) => color(colors[name]))
 +    const own = (name: (typeof MORE_COLORS)[number], other: string): string =>
@@ -18763,7 +20174,7 @@ index 0000000..c522eb6
 +export function boxVars(theme: JksTheme, name: string, jks: JksColors): Record<string, string> {
 +    const own = theme.boxes[name as BoxName]
 +    if (!own) return {}
-+    const color = resolver(jks)
++    const color = realColor(jks)
 +
 +    return onPanel(color(own), color(theme.colors.text), color(theme.colors.text), color(theme.colors.accent))
 +}
@@ -18779,6 +20190,127 @@ index 0000000..c522eb6
 +        // a narrow, tall font: Mainsail's small texts need more size
 +        ...(FONTS[theme.fonts.text] > 1.2 ? ['t-tall-font'] : []),
 +    ]
++}
+diff --git a/src/jks/themeShare.ts b/src/jks/themeShare.ts
+new file mode 100644
+index 0000000..bc63e98
+--- /dev/null
++++ b/src/jks/themeShare.ts
+@@ -0,0 +1,115 @@
++/**
++ * A theme to give away: as a file, or as a code to paste in a chat. It holds the look and where the boxes stand, and
++ * nothing about the printer or the user. What comes in goes through readTheme and readBoard, like every theme.
++ */
++import { CHOICES, JksColors, JksTheme, readTheme, realColor, THEME_FORMAT } from '@/jks/themeFile'
++import { OwnBoard, readBoard } from '@/jks/ownBoard'
++
++type Part = Pick<JksTheme, 'colors' | 'boxes'>
++
++/** The file of a theme: readTheme makes the same theme of it. With `jks` the user's own colors go in as they are now. */
++export function fileOf(theme: JksTheme, board?: OwnBoard | null, jks?: JksColors): Record<string, unknown> {
++    const plain = (colors: object) =>
++        Object.fromEntries(Object.entries(colors).map(([name, color]) => [name, jks ? realColor(jks)(color) : color]))
++    const part = ({ colors, boxes }: Part) => ({
++        colors: plain(colors),
++        ...(Object.keys(boxes).length ? { boxes: plain(boxes) } : {}),
++    })
++    const choices = Object.entries(CHOICES)
++        .map(([key, allowed]) => [key, theme[key as keyof typeof CHOICES], allowed[0]])
++        .filter(([, value, usual]) => value !== usual)
++    const yes = (['heatBars', 'face', 'bubble'] as const).filter((key) => theme[key]).map((key) => [key, true])
++
++    return {
++        format: THEME_FORMAT,
++        id: theme.name,
++        name: theme.displayName,
++        ...Object.fromEntries([...choices, ...yes]),
++        fonts: { ...theme.fonts },
++        frame: { ...theme.frame },
++        ...part(theme),
++        ...(theme.other ? { other: part(theme.other) } : {}),
++        ...(board?.pc || board?.phone ? { board } : {}),
++    }
++}
++
++/** An id that no theme has yet */
++export function newId(name: string, taken: string[]): string {
++    const short = name
++        .toLowerCase()
++        .replace(/[^a-z0-9]+/g, '-')
++        .replace(/^[^a-z]+|-+$/g, '')
++        .slice(0, 26)
++        .replace(/-+$/, '')
++    const id = short.length > 1 ? short : 'my-look'
++    for (let i = 1; ; i++) {
++        const next = i === 1 ? id : `${id}-${i}`
++        if (!taken.includes(next)) return next
++    }
++}
++
++const MARK = 'JKS1.'
++/** far more than any theme needs */
++const MOST = { code: 20000, text: 100000 }
++
++/** Everything that comes out of the stream, or an error when it is more than a theme can be */
++async function drain(from: ReadableStream<Uint8Array>, most: number): Promise<Uint8Array> {
++    const reader = from.getReader()
++    const parts: number[] = []
++    for (;;) {
++        const { done, value } = await reader.read()
++        if (done) return Uint8Array.from(parts)
++        if (parts.length + value.length > most) {
++            await reader.cancel()
++            throw new Error('too big')
++        }
++        for (const byte of value) parts.push(byte)
++    }
++}
++
++const through = (bytes: Uint8Array, way: CompressionStream | DecompressionStream, most: number): Promise<Uint8Array> =>
++    drain(new Blob([bytes as BlobPart]).stream().pipeThrough(way as unknown as TransformStream), most)
++
++/** Short enough for one message in a chat. An old browser can't press it together, then it is the text of the file. */
++export async function toCode(file: Record<string, unknown>): Promise<string> {
++    const text = JSON.stringify(file)
++    if (typeof CompressionStream === 'undefined') return text
++    const bytes = await through(new TextEncoder().encode(text), new CompressionStream('deflate'), MOST.text)
++
++    return MARK + btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
++}
++
++export interface Shared {
++    theme: JksTheme
++    board: OwnBoard
++    problems: string[]
++}
++
++/** A code, or the text of a file. Null when it is not a theme. */
++export async function fromText(raw: string): Promise<Shared | null> {
++    if (raw.length > MOST.text) return null
++    try {
++        // a chat can put spaces, line ends and quotes around it
++        const at = raw.indexOf(MARK)
++        const code =
++            at < 0 ? '' : (raw.slice(at + MARK.length).match(/^[A-Za-z0-9+/=\s]+/)?.[0] ?? '').replace(/\s/g, '')
++        if (at >= 0 && code.length > MOST.code) return null
++        const text = code
++            ? new TextDecoder().decode(
++                  await through(
++                      Uint8Array.from(atob(code), (char) => char.charCodeAt(0)),
++                      new DecompressionStream('deflate'),
++                      MOST.text
++                  )
++              )
++            : raw.replace(/^\s*```\w*|```\s*$/g, '')
++        const { board, ...file } = JSON.parse(text)
++        // every other JSON file is no theme, and would give the usual look
++        if (file.format === undefined || file.colors === undefined) return null
++        const { theme, problems } = readTheme(file)
++
++        return theme && { theme, problems, board: readBoard(board) }
++    } catch {
++        return null
++    }
 +}
 diff --git a/src/jks/themes/1-circuit.json b/src/jks/themes/1-circuit.json
 new file mode 100644
@@ -19133,10 +20665,10 @@ index 0000000..11ac850
 +}
 diff --git a/src/jks/themes/README.md b/src/jks/themes/README.md
 new file mode 100644
-index 0000000..965759e
+index 0000000..2c76c52
 --- /dev/null
 +++ b/src/jks/themes/README.md
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,111 @@
 +# A theme for JKS Deck is one file
 +
 +Copy a file in this folder, give it another `id` and `name`, change what you like, build. The theme is then in Settings,
@@ -19239,12 +20771,17 @@ index 0000000..965759e
 +groups in `layouts.ts` and their places in `layouts.css`. From then on every theme file can choose it. Don't write
 +styles for one theme by its name.
 +
-+## Later
++## Made by a user
 +
-+`addLook(file)` in `looks.ts` takes a theme from anywhere and does the same check, so a file from the printer's config
-+folder can come in there. Not built yet: loading such files, a page to make a theme, and sharing.
++The page **Edit look** (`src/pages/EditLook.vue`) makes these files without an editor: boxes, colors, shapes and letters.
++What a user makes is saved on the printer, in `uiSettings.deckThemes` (the text of the file) and `uiSettings.deckBoards`
++(where the boxes stand, see `ownBoard.ts`). **Share** gives the file, or the same thing as a code that fits in one chat
++message. Such a file can also have `board`, with the places of the boxes.
++
++A file from someone else goes through the same `readTheme`, plus `readBoard`. It can't take the place of a theme in this
++folder. To add a good one here, save its file, take out `board` and give it a number.
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 0a6b3da..8bb1ebc 100644
+index 0a6b3da..18f1b49 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -372,9 +372,9 @@
@@ -19259,7 +20796,7 @@ index 0a6b3da..8bb1ebc 100644
          "InvalidNameAlreadyExists": "Profile name already exists, please choose another profile name.",
          "InvalidNameAscii": "Name is invalid. Only ascii character are allowed.",
          "InvalidNameEmpty": "Input must not be empty!",
-@@ -1108,16 +1108,21 @@
+@@ -1108,16 +1108,22 @@
          "TurnDeviceOn": "Turn {device} on"
      },
      "Router": {
@@ -19272,6 +20809,7 @@ index 0a6b3da..8bb1ebc 100644
 -        "Heightmap": "Heightmap",
 -        "History": "History",
 -        "Machine": "Machine",
++        "Edit look": "Edit look",
 +        "G-Code Files": "Print files",
 +        "G-Code Viewer": "Print preview",
 +        "Heightmap": "Bed mesh",
@@ -19288,7 +20826,7 @@ index 0a6b3da..8bb1ebc 100644
      },
      "ScrewsTiltAdjust": {
          "Accept": "accept",
-@@ -1282,7 +1287,7 @@
+@@ -1282,7 +1288,7 @@
              "ColorSchemes": "Color Schemes",
              "DefaultOrientation": "Default Orientation",
              "DefaultOrientationDescription": "Select the default orientation for the bed mesh visualization.",
@@ -19297,7 +20835,7 @@ index 0a6b3da..8bb1ebc 100644
              "IsDefault": "(Default)",
              "Orientations": {
                  "Front": "Front",
-@@ -1519,6 +1524,10 @@
+@@ -1519,6 +1525,10 @@
              "HideSaveConfigButtonForBedMeshDescription": "Hide SAVE_CONFIG, if only bed_mesh changes are pending to be saved in Klipper.",
              "HideUpdateWarnings": "Hide Update Warnings",
              "HideUpdateWarningsDescription": "This option will hide all update warnings in the update manager.",
@@ -20191,6 +21729,685 @@ index 7327676..9f7357c 100644
 +@Component({ components: { DashboardPanels, KlippyStatePanel, LookBoard, MinSettingsPanel } })
 +export default class PageDashboard extends Mixins(BaseMixin, ThemeMixin) {}
  </script>
+diff --git a/src/pages/EditLook.vue b/src/pages/EditLook.vue
+new file mode 100644
+index 0000000..2d3dc4f
+--- /dev/null
++++ b/src/pages/EditLook.vue
+@@ -0,0 +1,673 @@
++<template>
++    <div v-if="look && klipperReadyForGui" class="look-edit">
++        <div class="look-edit__bar">
++            <div role="group" aria-label="What to change">
++                <button
++                    v-for="(text, tab) in TABS"
++                    :key="tab"
++                    type="button"
++                    :aria-pressed="String(screen === tab)"
++                    @click="screen = tab">
++                    {{ text }}
++                </button>
++            </div>
++            <p v-if="usable && off.length" class="look-edit__off">
++                Hidden:
++                <button
++                    v-for="name in off"
++                    :key="name"
++                    type="button"
++                    :aria-label="`Show ${TITLES[name]}`"
++                    @click="show(name)">
++                    + {{ TITLES[name] }}
++                </button>
++            </p>
++            <p v-else-if="usable && screen === 'pc'">Drag a box to move it. Drag its corner to make it bigger.</p>
++            <label v-if="sheet && named" class="look-edit__name">
++                Name
++                <input v-model="title" type="text" maxlength="30" @keydown.enter="$event.target.blur()" />
++            </label>
++            <span class="look-edit__space" />
++            <template v-if="usable">
++                <button type="button" :disabled="!past.length" @click="undo">Undo</button>
++                <button type="button" :disabled="!canReset" @click="reset">Put it all back</button>
++            </template>
++            <button type="button" class="look-edit__save" :disabled="!changed" @click="save">
++                {{ changed ? (isNew ? 'Save as my look' : 'Save') : 'Saved' }}
++            </button>
++        </div>
++        <p class="look-edit__say" role="status">{{ said }}</p>
++
++        <p v-if="!usable" class="look-edit__note">
++            This screen is too narrow to move the boxes of the PC. Open this page on a PC, or turn a tablet on its side.
++        </p>
++        <look-board
++            v-else-if="screen === 'pc'"
++            :key="look.name"
++            ref="board"
++            class="look-edit__board"
++            editing
++            :draft="{ pc: draft.pc, phone: null }">
++            <i ref="row" class="look-edit__row" />
++            <div
++                v-for="spot in shown"
++                :key="`edit-${spot.name}`"
++                class="look-edit__box"
++                :class="{ 'is-held': held === spot.name }"
++                :style="placeOf(spot)"
++                :data-edit="spot.name"
++                role="group"
++                tabindex="0"
++                :aria-label="`${TITLES[spot.name]}. Arrows move it, shift and arrows change its size, delete hides it.`"
++                @keydown="key($event, spot)"
++                @pointerdown="grab($event, spot)">
++                <b>{{ TITLES[spot.name] }}</b>
++                <button
++                    type="button"
++                    class="look-edit__hide"
++                    :aria-label="`Hide ${TITLES[spot.name]}`"
++                    @pointerdown.stop
++                    @click="hide(spot.name)">
++                    <v-icon small>{{ mdiClose }}</v-icon>
++                </button>
++                <i class="look-edit__corner" data-corner />
++            </div>
++        </look-board>
++        <template v-else-if="sheet">
++            <look-board
++                :key="look.name"
++                editing
++                :draft="{ pc: draft.pc, phone: draft.phone }"
++                class="look-edit__show" />
++            <aside class="look-sheet" :class="{ 'is-left': sheetLeft }" :aria-label="TABS[screen]">
++                <button v-if="wide" type="button" class="look-sheet__side" @click="sheetLeft = !sheetLeft">
++                    {{ sheetLeft ? 'Put this at the right' : 'Put this at the left' }}
++                </button>
++                <look-style
++                    v-if="screen === 'style'"
++                    :theme="theme"
++                    :jks="jksColors"
++                    :light="themeMode === 'light'"
++                    :own-places="wide && !!draft.pc"
++                    @change="restyle"
++                    @base="startFrom"
++                    @mode="pickMode" />
++                <look-share
++                    v-else
++                    :theme="{ ...theme, displayName: name }"
++                    :board="draft"
++                    :jks="jksColors"
++                    :own="own"
++                    @opened="opened"
++                    @remove="removing = true" />
++            </aside>
++        </template>
++        <template v-else>
++            <ol class="look-edit__list">
++                <li v-for="(line, index) in lines" :key="line.name">
++                    <span>{{ TITLES[line.name] }}</span>
++                    <div v-if="sizesOf(line.name).length > 1" role="group" :aria-label="`Size of ${TITLES[line.name]}`">
++                        <button
++                            v-for="size in sizesOf(line.name)"
++                            :key="size"
++                            type="button"
++                            :aria-pressed="String(line.size === size)"
++                            @click="resize(line.name, size)">
++                            {{ SIZE_NAMES[size] }}
++                        </button>
++                    </div>
++                    <button
++                        type="button"
++                        :aria-label="`${TITLES[line.name]} up`"
++                        :disabled="!index"
++                        @click="swap(index, -1)">
++                        <v-icon small>{{ mdiChevronUp }}</v-icon>
++                    </button>
++                    <button
++                        type="button"
++                        :aria-label="`${TITLES[line.name]} down`"
++                        :disabled="index === lines.length - 1"
++                        @click="swap(index, 1)">
++                        <v-icon small>{{ mdiChevronDown }}</v-icon>
++                    </button>
++                    <button type="button" :aria-label="`Hide ${TITLES[line.name]}`" @click="hide(line.name)">
++                        <v-icon small>{{ mdiClose }}</v-icon>
++                    </button>
++                </li>
++            </ol>
++            <p class="look-edit__note">
++                Small shows only the name, and a press opens it. This is for phones and tablets.
++            </p>
++            <template v-if="!wide">
++                <h2 class="look-edit__title">This is how it looks</h2>
++                <look-board :key="look.name" editing :draft="{ pc: null, phone: lines }" />
++            </template>
++        </template>
++
++        <confirmation-dialog
++            v-model="leaving"
++            title="Leave without saving?"
++            text="You changed something here and did not save it yet."
++            action-button-text="Leave"
++            cancel-button-text="Stay"
++            @action="leave" />
++        <confirmation-dialog
++            v-model="removing"
++            :title="`Delete ${look.displayName}?`"
++            text="It goes away on every device of this printer. You can't get it back, unless you saved its file."
++            action-button-text="Delete"
++            @action="remove" />
++    </div>
++    <p v-else-if="look">Klipper is not running. The boxes show up here when it is.</p>
++    <p v-else>Pick a look of JKS Deck first, in Interface settings.</p>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Ref, Vue, Watch } from 'vue-property-decorator'
++import type { NavigationGuardNext, Route } from 'vue-router'
++import { mdiChevronDown, mdiChevronUp, mdiClose } from '@mdi/js'
++import BaseMixin from '@/components/mixins/base'
++import ThemeMixin from '@/components/mixins/theme'
++import ConfirmationDialog from '@/components/dialogs/ConfirmationDialog.vue'
++import LookBoard from '@/components/looks/LookBoard.vue'
++import LookShare from '@/components/looks/LookShare.vue'
++import LookStyle from '@/components/looks/LookStyle.vue'
++import {
++    DeviceMode,
++    deviceMode,
++    isOwnLook,
++    setDeviceMode,
++    setDeviceTheme,
++    setOwnLooks,
++    setPreview,
++    storedLook,
++    takenIds,
++} from '@/jks/looks'
++import {
++    bringBack,
++    change,
++    COLUMNS,
++    fromScreen,
++    hidden,
++    Item,
++    limit,
++    Line,
++    OwnBoard,
++    PHONE,
++    Place,
++    readBoard,
++    settle,
++    Size,
++    sizesOf,
++    Spot,
++    TITLES,
++} from '@/jks/ownBoard'
++import type { JksTheme } from '@/jks/themeFile'
++import { fileOf, newId, Shared } from '@/jks/themeShare'
++
++const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
++const ARROWS: Record<string, [number, number]> = {
++    ArrowLeft: [-1, 0],
++    ArrowRight: [1, 0],
++    ArrowUp: [0, -1],
++    ArrowDown: [0, 1],
++}
++
++type Tab = 'pc' | 'phone' | 'style' | 'share'
++/** Everything you can undo */
++interface Step {
++    screen: Tab
++    draft: OwnBoard
++    style: JksTheme | null
++    title: string
++    asNew: boolean
++}
++const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
++
++/**
++ * Make a look your own: move, resize and hide the boxes of the dashboard, change colors and shapes, and share it. The
++ * whole Deck shows what you are making. One of our looks stays as it is: a changed style is saved as a look of your own.
++ */
++@Component<EditLook>({
++    components: { ConfirmationDialog, LookBoard, LookShare, LookStyle },
++    beforeRouteLeave(to: Route, _from: Route, next: NavigationGuardNext) {
++        if (!this.changed || this.goTo) return next()
++        this.leaveTo = to.fullPath
++        this.leaving = true
++        next(false)
++    },
++})
++export default class EditLook extends Mixins(BaseMixin, ThemeMixin) {
++    readonly TITLES = TITLES
++    readonly SIZE_NAMES: Record<Size, string> = { small: 'Small', half: 'Half', big: 'Big' }
++    readonly sizesOf = sizesOf
++    mdiChevronDown = mdiChevronDown
++    mdiChevronUp = mdiChevronUp
++    mdiClose = mdiClose
++
++    @Ref() readonly board!: Vue | undefined
++    @Ref() readonly row!: HTMLElement | undefined
++
++    readonly TABS: Record<Tab, string> = { pc: 'PC', phone: 'Phone', style: 'Style', share: 'Share' }
++    screen: Tab = 'pc'
++    /** null: as the look has it */
++    draft: OwnBoard = { pc: null, phone: null }
++    /** null: as it is saved */
++    style: JksTheme | null = null
++    title = ''
++    /** opened from someone else: it never goes over a look that is there */
++    asNew = false
++    past: Step[] = []
++    /** dragging over a color gives many changes, and they are one step to undo */
++    lastKey = ''
++    lastTime = 0
++    sheetLeft = false
++    removing = false
++    /** dark or light as it was before this page */
++    modeBefore: DeviceMode | null = null
++    /** the board of the look, in steps, as long as the user changed nothing */
++    looksOwn: Spot[] = []
++    measuring = 0
++    held: Item | null = null
++    /** where the held box is, before the others make room */
++    holding: Spot | null = null
++    said = ''
++
++    leaving = false
++    leaveTo = ''
++    goTo = false
++
++    get wide(): boolean {
++        return this.$vuetify.breakpoint.width >= 1100
++    }
++
++    get usable(): boolean {
++        return this.screen !== 'pc' || this.wide
++    }
++
++    get sheet(): boolean {
++        return this.screen === 'style' || this.screen === 'share'
++    }
++
++    get stored(): JksTheme | null {
++        return storedLook(this.look?.name ?? '')
++    }
++
++    /** The look you are making, with its dark and its light version */
++    get theme(): JksTheme | null {
++        return this.style ?? this.stored
++    }
++
++    get own(): boolean {
++        return isOwnLook(this.look?.name ?? '')
++    }
++
++    get styled(): boolean {
++        return !!this.style && !!this.stored && !same(this.plain(this.style), this.plain(this.stored))
++    }
++
++    /** Saving makes another look: our own ones stay as they are */
++    get isNew(): boolean {
++        return this.asNew || (this.styled && !this.own)
++    }
++
++    get named(): boolean {
++        return this.isNew || this.own
++    }
++
++    get name(): string {
++        const title = this.title.replace(/\s+/g, ' ').trim()
++
++        return (this.named && title) || this.stored?.displayName || ''
++    }
++
++    get canReset(): boolean {
++        return this.sheet ? this.styled || this.asNew : !!this.draft[this.screen as 'pc' | 'phone']
++    }
++
++    /** What the style is, without its name */
++    plain(theme: JksTheme): Record<string, unknown> {
++        return { ...fileOf(theme), id: '', name: '' }
++    }
++
++    get saved(): OwnBoard {
++        return readBoard(this.$store.state.gui.uiSettings.deckBoards?.[this.look?.name ?? ''])
++    }
++
++    get changed(): boolean {
++        return (
++            !same(this.draft, this.saved) ||
++            this.styled ||
++            this.asNew ||
++            (this.own && this.name !== this.stored?.displayName)
++        )
++    }
++
++    get spots(): Spot[] {
++        return this.draft.pc ?? this.looksOwn
++    }
++
++    get shown(): Spot[] {
++        return this.spots.map((spot) => (spot.name === this.holding?.name ? this.holding : spot))
++    }
++
++    get lines(): Line[] {
++        return this.draft.phone ?? PHONE
++    }
++
++    get off(): Item[] {
++        if (this.sheet) return []
++        if (this.screen === 'phone') return hidden(this.lines)
++
++        return this.spots.length ? hidden(this.spots) : []
++    }
++
++    created() {
++        if (!this.wide) this.screen = 'phone'
++        this.modeBefore = deviceMode()
++    }
++
++    beforeDestroy() {
++        setPreview(null)
++        setDeviceMode(this.modeBefore)
++    }
++
++    @Watch('look.name', { immediate: true })
++    otherLook(): void {
++        this.draft = this.saved
++        this.style = null
++        this.asNew = false
++        this.title = this.own
++            ? (this.stored?.displayName ?? '')
++            : `My ${this.stored?.displayName ?? 'look'}`.slice(0, 30)
++        this.past = []
++        this.said = ''
++        this.looksOwn = []
++    }
++
++    /** The whole Deck shows it. Other shapes and letters put the boxes of a look in other places. */
++    @Watch('style')
++    showStyle(): void {
++        setPreview(this.style && this.look && { ...this.style, name: this.look.name })
++        this.looksOwn = []
++    }
++
++    /** As the look has it: read where its boxes are. The camera and the letters can come late, so wait until it stands. */
++    @Watch('draft.pc', { immediate: true })
++    @Watch('looksOwn')
++    @Watch('screen')
++    @Watch('wide')
++    @Watch('klipperReadyForGui')
++    async measure(): Promise<void> {
++        if (this.draft.pc || this.looksOwn.length || this.screen !== 'pc' || !this.wide || !this.look) return
++        const turn = ++this.measuring
++        let before = ''
++        for (let i = 0; i < 12; i++) {
++            await wait(200)
++            if (turn !== this.measuring || this.draft.pc) return
++            const spots = this.read()
++            const now = JSON.stringify(spots)
++            if (spots.length && now === before) {
++                this.looksOwn = spots
++                return
++            }
++            before = now
++        }
++        this.looksOwn = this.read()
++    }
++
++    read(): Spot[] {
++        const board = this.board?.$el
++        const row = this.row?.getBoundingClientRect().height
++        if (!board || !this.row || !row) return []
++        // the room around a box on a board of its own
++        const css = getComputedStyle(this.row)
++        const [up, side, down, start] = [css.marginTop, css.marginRight, css.marginBottom, css.marginLeft].map(
++            parseFloat
++        )
++        const from = board.getBoundingClientRect()
++        const places: Place[] = Array.from(board.querySelectorAll<HTMLElement>('.deck-scene, [data-box]')).flatMap(
++            (el) => {
++                const { left, top, right, bottom } = el.getBoundingClientRect()
++                if (right <= left) return []
++                const name = el.dataset.box as Item | undefined
++                const room = name ? 1 : 0
++
++                return {
++                    name: name ?? 'drawing',
++                    left: left - from.left - start * room,
++                    top: top - from.top - up * room,
++                    right: right - from.left + side * room,
++                    bottom: bottom - from.top + down * room,
++                }
++            }
++        )
++
++        return fromScreen(places, from.width, row)
++    }
++
++    /** A step of the board is a part of the width, and --own-row high */
++    placeOf({ x, y, w, h }: Spot): Record<string, string> {
++        const part = (steps: number) => `${(steps * 100) / COLUMNS}%`
++
++        return {
++            left: part(x),
++            width: part(w),
++            top: `calc(var(--own-row) * ${y})`,
++            height: `calc(var(--own-row) * ${h})`,
++        }
++    }
++
++    /** What Undo goes back to. Changes of the same color shortly after each other are one. */
++    keep(key = ''): void {
++        const now = Date.now()
++        const again = !!key && key === this.lastKey && now - this.lastTime < 1500
++        this.lastKey = key
++        this.lastTime = now
++        if (again && this.past.length) return
++        const { screen, draft, style, title, asNew } = this
++        this.past = [...this.past.slice(-49), { screen, draft, style, title, asNew }]
++    }
++
++    restyle(theme: JksTheme, key: string): void {
++        this.keep(key)
++        this.style = theme
++        this.said = 'Changed'
++    }
++
++    /** The style of another look. The boxes stay where you put them. */
++    startFrom(look: JksTheme): void {
++        this.keep()
++        this.style = look
++        this.said = `It starts from ${look.displayName} now`
++    }
++
++    opened({ theme, board }: Shared): void {
++        this.keep()
++        this.style = theme
++        this.draft = board
++        this.title = theme.displayName
++        this.asNew = true
++    }
++
++    pickMode(mode: DeviceMode): void {
++        setDeviceMode(mode)
++    }
++
++    edit(screen: 'pc' | 'phone', value: Spot[] | Line[], say: string): void {
++        this.keep()
++        const first = screen === 'pc' && !this.draft.pc
++        this.draft = { ...this.draft, [screen]: value }
++        this.said = say
++        if (first) this.$nextTick(this.fit)
++    }
++
++    /** From the board of the look to one of your own: a box that lost a few pixels gets them back */
++    fit(): void {
++        const row = this.row?.getBoundingClientRect().height
++        if (!this.draft.pc || !this.board || !row) return
++        const short = (name: Item): number => {
++            const box = this.board?.$el.querySelector(`.deck-side--${name}`)
++            return box ? Math.ceil((box.scrollHeight - box.clientHeight) / row) : 0
++        }
++        const pc = settle(this.draft.pc.map((spot) => ({ ...spot, h: spot.h + short(spot.name) })))
++        this.draft = { ...this.draft, pc }
++    }
++
++    undo(): void {
++        const last = this.past[this.past.length - 1]
++        if (!last) return
++        this.past = this.past.slice(0, -1)
++        this.draft = last.draft
++        this.style = last.style
++        this.title = last.title
++        this.asNew = last.asNew
++        this.screen = last.screen
++        this.lastKey = ''
++        this.said = 'Undone'
++    }
++
++    reset(): void {
++        this.keep()
++        if (this.sheet) {
++            this.style = null
++            // the boxes came with the look that was opened
++            if (this.asNew) this.draft = this.saved
++            this.asNew = false
++            this.said = 'The style is as it was saved'
++            return
++        }
++        this.draft = { ...this.draft, [this.screen]: null }
++        this.said = 'All boxes are back where the look has them'
++    }
++
++    grab(down: PointerEvent, spot: Spot): void {
++        const box = down.currentTarget as HTMLElement
++        const row = this.row?.getBoundingClientRect().height
++        if (down.button || !row || this.held) return
++        down.preventDefault()
++        box.focus({ preventScroll: true })
++        box.setPointerCapture(down.pointerId)
++        const column = box.getBoundingClientRect().width / spot.w
++        const corner = (down.target as HTMLElement).dataset.corner !== undefined
++        const from = { x: down.clientX, y: down.clientY + window.scrollY }
++        this.held = spot.name
++
++        const move = (event: PointerEvent) => {
++            const dx = Math.round((event.clientX - from.x) / column)
++            const dy = Math.round((event.clientY + window.scrollY - from.y) / row)
++            this.holding = limit(
++                corner
++                    ? { ...spot, w: Math.min(COLUMNS - spot.x, spot.w + dx), h: spot.h + dy }
++                    : { ...spot, x: spot.x + dx, y: spot.y + dy }
++            )
++        }
++        const end = (event: Event) => {
++            box.removeEventListener('pointermove', move)
++            box.removeEventListener('pointerup', end)
++            box.removeEventListener('pointercancel', end)
++            const to = this.holding
++            this.held = null
++            this.holding = null
++            if (event.type === 'pointerup' && to) this.put(to)
++        }
++        box.addEventListener('pointermove', move)
++        box.addEventListener('pointerup', end)
++        box.addEventListener('pointercancel', end)
++    }
++
++    put(to: Spot): void {
++        const spots = change(this.spots, to)
++        if (JSON.stringify(spots) !== JSON.stringify(this.spots)) this.edit('pc', spots, `${TITLES[to.name]} moved`)
++    }
++
++    key(event: KeyboardEvent, spot: Spot): void {
++        if (event.target !== event.currentTarget) return
++        if (event.key === 'Delete') return this.hide(spot.name)
++        const arrow = ARROWS[event.key]
++        if (!arrow) return
++        event.preventDefault()
++        const [x, y] = arrow
++        this.put(
++            limit(
++                event.shiftKey
++                    ? { ...spot, w: Math.min(COLUMNS - spot.x, spot.w + x), h: spot.h + y }
++                    : { ...spot, x: spot.x + x, y: spot.y + y }
++            )
++        )
++    }
++
++    hide(name: Item): void {
++        const rest = this.screen === 'pc' ? this.spots : this.lines
++        // an empty list is the same as no list
++        if (rest.length === 1) {
++            this.said = 'One box has to stay'
++            return
++        }
++        const left = (rest as { name: Item }[]).filter((entry) => entry.name !== name)
++        this.edit(this.screen, left as Spot[] | Line[], `${TITLES[name]} is hidden`)
++    }
++
++    show(name: Item): void {
++        if (this.screen === 'pc') this.edit('pc', bringBack(this.spots, name), `${TITLES[name]} is back, at the bottom`)
++        else this.edit('phone', [...this.lines, { name, size: 'big' }], `${TITLES[name]} is back, at the bottom`)
++        if (this.screen !== 'pc') return
++        this.$nextTick(() => {
++            const box = this.$el.querySelector<HTMLElement>(`[data-edit=${name}]`)
++            box?.focus({ preventScroll: true })
++            box?.scrollIntoView({ block: 'center' })
++        })
++    }
++
++    swap(index: number, by: number): void {
++        const lines = [...this.lines]
++        const [line] = lines.splice(index, 1)
++        lines.splice(index + by, 0, line)
++        this.edit('phone', lines, `${TITLES[line.name]} is number ${index + by + 1}`)
++    }
++
++    resize(name: Item, size: Size): void {
++        const lines = this.lines.map((line) => (line.name === name ? { name, size } : line))
++        this.edit('phone', lines, `${TITLES[name]}: ${this.SIZE_NAMES[size]}`)
++    }
++
++    save(): void {
++        if (!this.look || !this.theme) return
++        const { name, draft } = this
++        const id = this.isNew ? newId(name, takenIds()) : this.look.name
++        const text = JSON.stringify(fileOf({ ...this.theme, name: id, displayName: name }))
++        this.store('deckBoards', id, draft)
++        if (this.isNew || this.own) this.store('deckThemes', id, text)
++        if (!this.isNew) {
++            this.style = null
++            this.said = 'Saved on this printer'
++            return
++        }
++        setPreview(null)
++        setDeviceTheme(id)
++        this.$nextTick(() => (this.said = `${name} is saved on this printer, and this device uses it now`))
++    }
++
++    store(where: 'deckBoards' | 'deckThemes', id: string, value: unknown): void {
++        this.$store.dispatch('gui/saveSetting', { name: `uiSettings.${where}.${id}`, value })
++        // at once: this page goes on with it
++        if (where === 'deckThemes') setOwnLooks(this.$store.state.gui.uiSettings.deckThemes)
++    }
++
++    remove(): void {
++        this.removing = false
++        const id = this.look?.name
++        if (!id || !this.own) return
++        setPreview(null)
++        setDeviceTheme('circuit')
++        this.store('deckThemes', id, '')
++        this.store('deckBoards', id, { pc: null, phone: null })
++    }
++
++    leave(): void {
++        this.leaving = false
++        this.goTo = true
++        this.$router.push(this.leaveTo)
++    }
++}
++</script>
 diff --git a/src/pages/Jks.vue b/src/pages/Jks.vue
 new file mode 100644
 index 0000000..f77d359
@@ -21626,14 +23843,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..9bf29c2
+index 0000000..ddd1384
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.13",
++    "version": "v0.7.14",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
@@ -21713,7 +23930,7 @@ index bb71844..922607a 100644
              {
                  onOpen: () => this.store.dispatch('socket/onOpen'),
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 211e6fa..9ba5300 100644
+index 211e6fa..1499450 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
 @@ -10,6 +10,9 @@ import { AsyncComponent, Component } from 'vue'
@@ -21726,16 +23943,17 @@ index 211e6fa..9ba5300 100644
      mdiMonitorDashboard,
      mdiWebcam,
      mdiConsoleLine,
-@@ -18,6 +21,8 @@ import {
+@@ -18,6 +21,9 @@ import {
      mdiVideo3d,
      mdiHistory,
      mdiTimelapse,
 +    mdiTuneVariant,
 +    mdiTuneVertical,
++    mdiViewDashboardEditOutline,
      mdiWrench,
  } from '@mdi/js'
  
-@@ -32,6 +37,61 @@ const routes: AppRoute[] = [
+@@ -32,6 +38,72 @@ const routes: AppRoute[] = [
          showInNavi: true,
          position: 10,
      },
@@ -21794,14 +24012,25 @@ index 211e6fa..9ba5300 100644
 +        klipperIsConnected: true,
 +        position: 17,
 +    },
++    {
++        name: 'look',
++        title: 'Edit look',
++        path: ROUTE_PATHS.look,
++        icon: mdiViewDashboardEditOutline,
++        component: () => import('../pages/EditLook.vue'),
++        alwaysShow: true,
++        showInNavi: true,
++        klipperIsConnected: true,
++        position: 95,
++    },
      {
          name: 'farm',
          title: 'Printers',
 diff --git a/src/routes/paths.ts b/src/routes/paths.ts
-index ea07aa2..a4fbaf5 100644
+index ea07aa2..e4deaaa 100644
 --- a/src/routes/paths.ts
 +++ b/src/routes/paths.ts
-@@ -5,6 +5,11 @@
+@@ -5,6 +5,12 @@
   */
  export const ROUTE_PATHS = {
      dashboard: '/',
@@ -21810,6 +24039,7 @@ index ea07aa2..a4fbaf5 100644
 +    settings: '/settings',
 +    slice: '/slice',
 +    controls: '/controls',
++    look: '/look',
      farm: '/allPrinters',
      webcam: '/cam',
      console: '/console',
@@ -22075,7 +24305,7 @@ index 9d10f7d..f7b6e4e 100644
          // return defaultTheme, if theme doesnt exists
          if (themes.findIndex((tmp: Theme) => tmp.name === theme) === -1) return defaultTheme
 diff --git a/src/store/gui/index.ts b/src/store/gui/index.ts
-index 97431dd..d375344 100644
+index 97431dd..3594162 100644
 --- a/src/store/gui/index.ts
 +++ b/src/store/gui/index.ts
 @@ -1,3 +1,4 @@
@@ -22083,7 +24313,7 @@ index 97431dd..d375344 100644
  import { GuiState } from '@/store/gui/types'
  import { RootState } from '@/store/types'
  import { Module } from 'vuex'
-@@ -164,6 +165,12 @@ export const getDefaultState = (): GuiState => {
+@@ -164,6 +165,14 @@ export const getDefaultState = (): GuiState => {
              theme: defaultTheme,
              logo: defaultLogoColor,
              primary: defaultPrimaryColor,
@@ -22091,6 +24321,8 @@ index 97431dd..d375344 100644
 +            jksBackground: defaultJksBackground,
 +            jksPrinter: '',
 +            jksUnit: '',
++            deckBoards: {},
++            deckThemes: {},
 +            deckMacros: null,
 +            deckMove: null,
              displayCancelPrint: false,
@@ -22118,10 +24350,10 @@ index 77a31bb..f68123c 100644
              value,
          })
 diff --git a/src/store/gui/types.ts b/src/store/gui/types.ts
-index fa8fb57..38354c2 100644
+index fa8fb57..19c2f38 100644
 --- a/src/store/gui/types.ts
 +++ b/src/store/gui/types.ts
-@@ -106,6 +106,13 @@ export interface GuiState {
+@@ -106,6 +106,17 @@ export interface GuiState {
          theme: string
          logo: string
          primary: string
@@ -22129,6 +24361,10 @@ index fa8fb57..38354c2 100644
 +        jksBackground: string
 +        jksPrinter: string
 +        jksUnit: string
++        /** Where the user put the boxes of the board, for every look. See jks/ownBoard.ts */
++        deckBoards: Record<string, unknown>
++        /** The looks the user made, each as the text of its file. See jks/themeShare.ts */
++        deckThemes: Record<string, string>
 +        /** The buttons in the boxes Macros and Move of the board. Null until the user picks. */
 +        deckMacros: string[] | null
 +        deckMove: string[] | null
@@ -23502,10 +25738,10 @@ index 0000000..c367b3c
 +})
 diff --git a/tests/jks/looks.spec.ts b/tests/jks/looks.spec.ts
 new file mode 100644
-index 0000000..54afa7b
+index 0000000..8a93c49
 --- /dev/null
 +++ b/tests/jks/looks.spec.ts
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,253 @@
 +import { readdirSync, readFileSync } from 'fs'
 +import { beforeEach, describe, expect, it } from 'vitest'
 +import { jksColorVars } from '@/jks/colors'
@@ -23694,7 +25930,6 @@ index 0000000..54afa7b
 +        expect(lookOf('mine')?.displayName).toBe('Mine')
 +        for (const id of ['mine', 'circuit', 'jks', 'mainsail']) expect(addLook({ format: 1, id })[0]).toMatch(/taken/)
 +        expect(lookOf('circuit')?.displayName).toBe('Circuit')
-+        allLooks().pop()
 +    })
 +})
 +
@@ -23983,6 +26218,131 @@ index 0000000..1b56576
 +        expect(history).toHaveLength(2)
 +        expect(history[0]).toMatchObject({ time: 200000, value: '92 %', old: '90 %', material: 'PLA', what: 'Flow' })
 +        expect(history[1].time).toBeNull()
++    })
++})
+diff --git a/tests/jks/ownBoard.spec.ts b/tests/jks/ownBoard.spec.ts
+new file mode 100644
+index 0000000..c948b98
+--- /dev/null
++++ b/tests/jks/ownBoard.spec.ts
+@@ -0,0 +1,119 @@
++import { readFileSync } from 'node:fs'
++import { describe, expect, it } from 'vitest'
++import {
++    bringBack,
++    change,
++    COLUMNS,
++    fromScreen,
++    hidden,
++    inRows,
++    ITEMS,
++    limit,
++    PHONE,
++    readBoard,
++    settle,
++    sizesOf,
++    Spot,
++} from '@/jks/ownBoard'
++import { LAYOUTS } from '@/jks/layouts'
++
++const spot = (name: string, x: number, y: number, w: number, h: number) => ({ name, x, y, w, h }) as Spot
++const overlap = (spots: Spot[]) =>
++    spots.some((a, i) =>
++        spots.some((b, j) => i < j && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
++    )
++
++describe('a board the user made', () => {
++    it('knows every box of every look', () => {
++        for (const layout of Object.values(LAYOUTS))
++            expect(['drawing', ...Object.values(layout).flat()].sort()).toEqual([...ITEMS].sort())
++        expect(PHONE.map(({ name }) => name).sort()).toEqual([...ITEMS].sort())
++    })
++
++    it('keeps a box on the board and big enough', () => {
++        expect(limit(spot('bed', 47, -4, 1, 1))).toEqual(spot('bed', 44, 0, 4, 5))
++        expect(limit(spot('bed', -2, 3, 99, 999))).toEqual(spot('bed', 0, 3, COLUMNS, 96))
++    })
++
++    it('keeps the moved box in its place, and what it lands on goes down', () => {
++        const spots = [spot('nozzle', 0, 0, 6, 10), spot('bed', 0, 10, 6, 10), spot('fan', 10, 0, 6, 10)]
++        const after = change(spots, spot('fan', 2, 16, 6, 10))
++        expect(after.find(({ name }) => name === 'fan')).toEqual(spot('fan', 2, 16, 6, 10))
++        expect(after.map(({ y }) => y)).toEqual([0, 26, 16])
++        expect(spots[1].y).toBe(10)
++    })
++
++    it('trades places with a box it covers, and the others stay', () => {
++        const spots = [spot('nozzle', 0, 0, 10, 10), spot('bed', 0, 10, 10, 10), spot('camera', 20, 0, 12, 14)]
++        const after = change(spots, spot('camera', 0, 0, 12, 14))
++        expect(after[0]).toEqual(spot('nozzle', 20, 0, 10, 10))
++        expect(after[2]).toEqual(spot('camera', 0, 0, 12, 14))
++        expect(change(spots, spot('bed', 0, 0, 10, 10)).map(({ y }) => y)).toEqual([10, 0, 0])
++        expect(overlap(after)).toBe(false)
++    })
++
++    it('never leaves one box over another', () => {
++        let seed = 7
++        const random = (below: number) => (seed = (seed * 16807) % 2147483647) % below
++        for (let i = 0; i < 300; i++) {
++            const spots = ITEMS.map((name) => spot(name, random(48), random(40), random(48), random(40)))
++            const once = settle(spots)
++            expect(overlap(change(once, { ...once[i % 11], x: random(48), y: random(60) }))).toBe(false)
++            expect(overlap(once)).toBe(false)
++            expect(settle(once)).toEqual(once)
++        }
++    })
++
++    it('reads the board of a look from the screen', () => {
++        const places = [
++            { name: 'nozzle' as const, left: 0, top: 0, right: 236, bottom: 148 },
++            { name: 'bed' as const, left: 244, top: 0, right: 480, bottom: 148 },
++        ]
++        expect(fromScreen(places, 960, 15)).toEqual([spot('nozzle', 0, 0, 12, 10), spot('bed', 12, 0, 12, 10)])
++    })
++
++    it('brings a hidden box back under the others', () => {
++        const after = bringBack([spot('nozzle', 0, 0, 6, 10)], 'bed')
++        expect(after[1]).toMatchObject({ name: 'bed', y: 10 })
++        expect(hidden(after)).not.toContain('bed')
++        expect(hidden(after)).toContain('drawing')
++    })
++
++    it('puts two halves side by side', () => {
++        const rows = inRows([
++            { name: 'nozzle', size: 'half' },
++            { name: 'bed', size: 'half' },
++            { name: 'camera', size: 'half' },
++            { name: 'job', size: 'big' },
++        ])
++        expect(rows.map((row) => row.length)).toEqual([2, 1, 1])
++        expect(sizesOf('move')).not.toContain('half')
++        expect(sizesOf('drawing')).toEqual(['big'])
++    })
++
++    it('reads what was saved, and drops what it does not know', () => {
++        for (const bad of [undefined, null, 5, 'x', [], {}, { pc: 3, phone: {} }, { pc: [null, 4], phone: [{}] }])
++            expect(readBoard(bad)).toEqual({ pc: null, phone: null })
++        const read = readBoard({
++            pc: [spot('bed', 0, 0, 6, 10), spot('bed', 9, 0, 6, 10), spot('tv', 0, 0, 6, 10), { name: 'fan', x: 'a' }],
++            phone: [
++                { name: 'move', size: 'half' },
++                { name: 'bed', size: 'half' },
++            ],
++        })
++        expect(read.pc).toEqual([spot('bed', 0, 0, 6, 10)])
++        expect(read.phone).toEqual([
++            { name: 'move', size: 'big' },
++            { name: 'bed', size: 'half' },
++        ])
++    })
++
++    it('every page has a name for the menu', () => {
++        const titles = [...readFileSync('src/routes/index.ts', 'utf8').matchAll(/^ {8}title: '(.+)'/gm)].map(
++            (m) => m[1]
++        )
++        const names = Object.keys(JSON.parse(readFileSync('src/locales/en.json', 'utf8')).Router)
++        expect(titles).toContain('Edit look')
++        expect(titles.filter((title) => !names.includes(title) && !/embed|not found/i.test(title))).toEqual([])
 +    })
 +})
 diff --git a/tests/jks/pickFiles.spec.ts b/tests/jks/pickFiles.spec.ts
@@ -24761,6 +27121,177 @@ index 0000000..35bee70
 +        expect(
 +            show('Heat soaking', { 'gcode_macro _JKS_STATE': { stage: 'mesh', holding: false, soak_ticks: 3 } })
 +        ).toBeNull()
++    })
++})
+diff --git a/tests/jks/themeShare.spec.ts b/tests/jks/themeShare.spec.ts
+new file mode 100644
+index 0000000..9782f42
+--- /dev/null
++++ b/tests/jks/themeShare.spec.ts
+@@ -0,0 +1,165 @@
++import { afterEach, describe, expect, it } from 'vitest'
++import { jksColorVars } from '@/jks/colors'
++import { contrast } from '@/jks/ink'
++import {
++    CORNERS,
++    keepSide,
++    LABELS,
++    MAIN_COLORS,
++    MORE_COLORS,
++    paint,
++    possible,
++    put,
++    SHAPES,
++    shownPart,
++} from '@/jks/lookStyle'
++import { allLooks, isOwnLook, lookOf, setOwnLooks, setPreview, storedLook, takenIds } from '@/jks/looks'
++import { ITEMS, OwnBoard, PHONE, settle } from '@/jks/ownBoard'
++import { CHOICES, inMode, isLight, JksTheme, readTheme, themeVars } from '@/jks/themeFile'
++import { fileOf, fromText, newId, toCode } from '@/jks/themeShare'
++
++const jks = jksColorVars('#ff2e93', '#3dff7a', '#0b0b0d')
++const looks = allLooks().map((look) => [look.name, look] as const)
++const board: OwnBoard = {
++    pc: settle(ITEMS.map((name, i) => ({ name, x: (i * 11) % 40, y: i * 7, w: 8 + (i % 5), h: 9 + i }))),
++    phone: PHONE,
++}
++
++describe('a theme as a file', () => {
++    it.each(looks)('%s comes back the same', async (_, look) => {
++        const back = readTheme(fileOf(look))
++        expect(back.problems).toEqual([])
++        expect(back.theme).toEqual(look)
++        expect(await fromText(JSON.stringify(fileOf(look, board), null, 2))).toEqual({
++            theme: look,
++            board,
++            problems: [],
++        })
++    })
++
++    it.each(looks)('%s as a code fits in one chat message, and looks the same to someone else', async (_, look) => {
++        const code = await toCode(fileOf(look, board, jks))
++        expect(code.length).toBeLessThan(2000)
++        const shared = await fromText(`try this:\n\`${code.slice(0, 50)}\n${code.slice(50)}\` cool`)
++        expect(shared?.problems).toEqual([])
++        expect(shared?.board).toEqual(board)
++        const theirs = jksColorVars('#3366ff', '#ff8800', '#202020')
++        for (const mode of ['dark', 'light'] as const)
++            expect(themeVars(inMode(shared?.theme as JksTheme, theirs, mode), theirs)).toEqual(
++                themeVars(inMode(look, jks, mode), jks)
++            )
++    })
++
++    it('tells nothing about the printer or the user', () => {
++        const keys = Object.keys(fileOf({ ...looks[0][1], secret: 1 } as JksTheme, board, jks))
++        const known = ['format', 'id', 'name', 'fonts', 'frame', 'colors', 'boxes', 'other', 'board', 'heatBars']
++        expect(keys.filter((key) => !known.includes(key) && !(key in CHOICES))).toEqual([])
++    })
++
++    it.each(['', 'hello', '{}', '[]', 'null', '5', '{"colors":{}}', 'JKS1.', 'JKS1.AAAA', 'JKS1.%%%', '{"format":1,'])(
++        'says no to %j',
++        async (text) => expect(await fromText(text)).toBeNull()
++    )
++
++    it('takes only checked values from a bad file, and stops at one that gets too big', async () => {
++        const bad = await toCode({
++            format: 1,
++            id: 'bad',
++            stop: 'hidden',
++            css: '.deck-stop{display:none}',
++            colors: { page: 'url(//x)' },
++            board: { pc: [{ name: 'job', x: 1e9, y: -5, w: 0, h: 1e9 }], phone: [{ name: '<b>', size: 'big' }] },
++        })
++        const shared = await fromText(bad)
++        expect(JSON.stringify(shared?.theme)).not.toMatch(/url|hidden|deck-stop/)
++        expect(shared?.board).toEqual({ pc: [{ name: 'job', x: 44, y: 0, w: 4, h: 96 }], phone: null })
++        const bomb = new Blob(['{"format":1,"colors":{},"name":"' + 'a'.repeat(3e6) + '"}'])
++        const packed = await new Response(bomb.stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()
++        const code = btoa(Array.from(new Uint8Array(packed), (byte) => String.fromCharCode(byte)).join(''))
++        expect(code.length).toBeLessThan(20000)
++        expect(await fromText(`JKS1.${code}`)).toBeNull()
++    })
++
++    it('gives every look an id of its own that readTheme takes', () => {
++        for (const name of ['My Circuit', '  ', '123', '漫画', 'A', 'Ünï cödé!!', 'x'.repeat(99), 'Circuit', 'jks']) {
++            const id = newId(name, takenIds())
++            expect(takenIds()).not.toContain(id)
++            expect(readTheme({ format: 1, id }).theme?.name).toBe(id)
++        }
++        expect(newId('My Circuit', ['my-circuit', 'my-circuit-2'])).toBe('my-circuit-3')
++    })
++})
++
++describe('the looks of the user', () => {
++    afterEach(() => {
++        setOwnLooks({})
++        setPreview(null)
++    })
++
++    it('come after ours, and can not take the place of one', () => {
++        const text = JSON.stringify(fileOf({ ...looks[0][1], displayName: 'Mine' }))
++        setOwnLooks({ mine: text, circuit: text, jks: text, gone: '', broken: '{', odd: 5 })
++        expect(allLooks().map((look) => look.name)).toEqual([...looks.map(([name]) => name), 'mine'])
++        expect(lookOf('mine')?.displayName).toBe('Mine')
++        expect(isOwnLook('mine')).toBe(true)
++        expect(isOwnLook('circuit')).toBe(false)
++        for (const nothing of [null, undefined, {}]) {
++            setOwnLooks(nothing)
++            expect(allLooks()).toHaveLength(looks.length)
++        }
++    })
++
++    it('a preview shows in the whole Deck and changes nothing that is saved', () => {
++        setPreview({ ...looks[0][1], displayName: 'Try' })
++        expect(lookOf('circuit')?.displayName).toBe('Try')
++        expect(storedLook('circuit')?.displayName).toBe('Circuit')
++        expect(lookOf('comic')?.displayName).not.toBe('Try')
++    })
++})
++
++describe('changing a look', () => {
++    it('has words for every choice', () => {
++        for (const [key, allowed] of Object.entries(CHOICES))
++            expect(Object.keys(LABELS[key as keyof typeof CHOICES].values).sort()).toEqual([...allowed].sort())
++        const plain = readTheme({ format: 1, id: 'plain' }).theme as JksTheme
++        for (const shape of Object.keys(SHAPES))
++            expect(put(plain, { frame: { ...plain.frame, shape: shape as never } }).frame.shape).toBe(shape)
++        for (const [, corner] of CORNERS)
++            expect(put(plain, { frame: { ...plain.frame, corner } }).frame.corner).toBe(corner)
++    })
++
++    it('offers only what does something', () => {
++        const [circuit, tower] = [looks[0][1], put(looks[0][1], { drawing: 'tower' })]
++        expect(possible(circuit, 'wires')).toHaveLength(4)
++        expect(possible(tower, 'wires')).toEqual(['none'])
++        expect(possible(tower, 'gates')).not.toContain('drawing')
++        expect(possible(circuit, 'heading')).not.toContain('windows')
++    })
++
++    it.each(looks)('%s: a color goes in the version you look at, and the other stays', (_, look) => {
++        for (const light of [true, false])
++            for (const [name] of [...MAIN_COLORS, ...MORE_COLORS]) {
++                const after = paint(look, jks, light, 'colors', name, '#4488cc')
++                const shown = shownPart(after, jks, light).colors[name]
++                if (name === 'panel') expect(isLight(inMode(after, jks, light ? 'light' : 'dark'), jks)).toBe(light)
++                else expect(shown).toBe('#4488cc')
++                expect(shownPart(after, jks, !light)).toMatchObject({
++                    colors: shownPart(look, jks, !light).colors,
++                    boxes: shownPart(look, jks, !light).boxes,
++                })
++                expect(after.other).not.toBeNull()
++            }
++        const box = paint(look, jks, true, 'boxes', 'nozzle', '#123456')
++        expect(shownPart(box, jks, true).boxes.nozzle).toBe('#123456')
++        expect(shownPart(paint(box, jks, true, 'boxes', 'nozzle', null), jks, true).boxes.nozzle).toBeUndefined()
++    })
++
++    it('keeps a dark box dark and a light one light', () => {
++        for (const color of ['#000000', '#ffffff', '#808080', '#ffff00', '#2200ff']) {
++            expect(contrast('#ffffff', keepSide(color, false))).toBeGreaterThan(4.4)
++            expect(contrast('#000000', keepSide(color, true))).toBeGreaterThan(4.4)
++        }
++        expect(keepSide('#102030', false)).toBe('#102030')
++        expect(keepSide('#f0f0ff', true)).toBe('#f0f0ff')
 +    })
 +})
 diff --git a/tests/plugins/jsonRpcSocket.spec.ts b/tests/plugins/jsonRpcSocket.spec.ts
