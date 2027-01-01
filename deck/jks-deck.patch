@@ -20915,6 +20915,44 @@ index 8db98f8..6caec45 100644
                          version: `v${version}`,
                      })
                  )
+diff --git a/src/plugins/helpers.ts b/src/plugins/helpers.ts
+index 8053c51..0230f4d 100644
+--- a/src/plugins/helpers.ts
++++ b/src/plugins/helpers.ts
+@@ -329,18 +329,21 @@ export function copyToClipboard(text: string) {
+         return
+     }
+ 
++    // Only https and localhost have a clipboard. Here the text goes through a hidden field, without moving the page to it.
+     const textArea = document.createElement('textarea')
+-    let element = document.getElementById('devices-dialog')
+-    if (!element) element = document.body
++    const active = document.activeElement as HTMLElement | null
++    const dialogs = document.querySelectorAll('.v-dialog--active')
++    // an open dialog takes the focus back from everything outside it, and then nothing is copied
++    const element = document.getElementById('devices-dialog') ?? dialogs[dialogs.length - 1] ?? document.body
+ 
+     textArea.value = text
+-    textArea.style.position = 'absolute'
++    textArea.style.position = 'fixed'
+     textArea.style.top = '0'
+     textArea.style.left = '0'
+     textArea.style.zIndex = '100000'
+     textArea.style.opacity = '0'
+     element.appendChild(textArea)
+-    textArea.focus()
++    textArea.focus({ preventScroll: true })
+     textArea.select()
+     try {
+         document.execCommand('copy')
+@@ -348,6 +351,7 @@ export function copyToClipboard(text: string) {
+         console.error('Unable to copy to clipboard', err)
+     }
+     textArea.remove()
++    active?.focus?.({ preventScroll: true })
+ }
+ 
+ export function sortResolutions(a: string, b: string) {
 diff --git a/src/plugins/jsonRpcSocket.ts b/src/plugins/jsonRpcSocket.ts
 index ee4c38f..50dd3b2 100644
 --- a/src/plugins/jsonRpcSocket.ts
