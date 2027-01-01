@@ -130,12 +130,16 @@ try:
     ok('everything: the line is in printer.cfg and the rest of it is as it was', cfg == '[include jks/jks_loader.cfg]\n[printer]\nkinematics: corexy\n', cfg)
     ok('everything: JKS can remember things without anybody editing', '\n[save_variables]\nfilename: %s/jks_user/jks_variables.cfg\n' % h.conf in user.replace('\r', ''), user[:1500])
     ok('everything: Klipper and Moonraker restart', '/printer/restart' in Moon.posts and '/server/restart' in Moon.posts, str(Moon.posts))
+    mc = h.read(h.conf + '/moonraker.conf')
+    ok('everything: JKS and the Deck both get their Update button', mc.count('[update_manager jks]') == 1 and mc.count('[update_manager jks-deck]') == 1
+       and 'path: %s/jks-deck\n' % h.dir in mc, mc)
     ok('everything: says where the Deck is and what is next', ':7140' in out and 'JKS_SETUP' in out, out)
 
     h.write(h.dir + '/jks-deck/config.json', '{"mine": 1}')
     h.write(h.dir + '/jks-deck/old_file.js', 'old')
     h.write(h.conf + '/jks_user/mine.cfg', 'mine')
     code, out, left = run(h, ['', '', 'n', 'n'])
+    ok('again: moonraker.conf stays the same', h.read(h.conf + '/moonraker.conf') == mc)
     ok('again: says what is there, updates the Deck and keeps what is yours', code == 0 and not left and out.count('you have it') == 3 and not os.path.exists(h.dir + '/jks-deck/old_file.js')
        and h.read(h.dir + '/jks-deck/config.json') == '{"mine": 1}' and h.read(h.conf + '/jks_user/mine.cfg') == 'mine' and h.read(h.conf + '/printer.cfg') == cfg
        and not os.path.exists(h.dir + '/jks-deck.old') and not os.path.exists(h.dir + '/jks-deck.new'), out)
@@ -163,7 +167,7 @@ try:
     h = host()
     h.write(h.repo + '/deck/jks-deck.zip', 'half a zip')
     code, out, left = run(h, ['y', 'y', 'n'])
-    ok('a broken Deck: said so, the macros are on', code == 1 and 'did not work: JKS Deck' in out and os.path.exists(h.conf + '/jks/jks_loader.cfg') and not os.path.lexists(h.nginx + '/sites-enabled/jks-deck'), out)
+    ok('a broken Deck: said so, the macros are on', code == 1 and 'did not work: JKS Deck' in out and 'jks-deck' not in h.read(h.conf + '/moonraker.conf') and os.path.exists(h.conf + '/jks/jks_loader.cfg') and not os.path.lexists(h.nginx + '/sites-enabled/jks-deck'), out)
 
     h = host()
     code, out, left = run(h, [], '--all')

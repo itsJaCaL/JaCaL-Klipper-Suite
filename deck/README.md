@@ -13,7 +13,8 @@ Run the installer of JKS and say yes to JKS Deck. It is the same on a Raspberry 
 
     ~/JaCaL-Klipper-Suite/install.sh
 
-Run it again to update JKS Deck. It goes next to the page you have and leaves that one alone. Then open `http://<printer>:7140`.
+To update it, press update for **JKS Deck** in the update list of the Deck, Mainsail or Fluidd. Not in the list? Run the
+installer once more. It goes next to the page you have and leaves that one alone. Then open `http://<printer>:7140`.
 
 **On a Raspberry Pi** it needs Mainsail there. It copies Mainsail's nginx site to port 7140, tests it, and takes it
 back out if nginx doesn't accept it. To take it off: `sudo sh ~/JaCaL-Klipper-Suite/deck/deck_site.sh --remove`.

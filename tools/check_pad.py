@@ -6,6 +6,7 @@
 Linux or WSL only. The first time it downloads Moonraker and its packages (about 1 MB); without internet it says so."""
 import hashlib
 import http.client
+import http.server
 import io
 import json
 import os
@@ -206,15 +207,68 @@ def page_only(pack, port):
     os.kill(int(open(T + '/pid3').read()), signal.SIGTERM)
 
 
-def main():
-    forms()
+def deck_zip(version, page):
     z = io.BytesIO()
     with zipfile.ZipFile(z, 'w') as f:
-        f.writestr('index.html', '<title>JKS Deck</title>')
-        f.writestr('config.json', '{"port": null, "defaultTheme": "jks"}')
-        f.writestr('assets/a.js', 'let a')
+        for name, text in (('index.html', page), ('config.json', '{"port": null, "defaultTheme": "jks"}'), ('assets/a.js', 'let a'), ('.version', version),
+                           ('release_info.json', json.dumps({'project_name': 'JaCaL-Klipper-Suite', 'project_owner': 'itsJaCaL', 'version': version, 'asset_name': 'jks-deck.zip'}))):
+            i = zipfile.ZipInfo(name)
+            i.external_attr = 0o100644 << 16
+            f.writestr(i, text)
+    return z.getvalue()
+
+
+class GitHub(http.server.BaseHTTPRequestHandler):
+    """A made-up GitHub with one release. Older Moonrakers go by its name, newer ones by its tag."""
+    new = deck_zip('v9.0.1', '<title>New Deck</title>')
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        there = 'http://127.0.0.1:%d/jks-deck.zip' % self.server.server_port
+        body = GitHub.new if self.path == '/jks-deck.zip' else json.dumps({'name': 'v9.0.1', 'tag_name': 'v9.0.1', 'prerelease': False, 'assets': [
+            {'name': 'jks-deck.zip', 'browser_download_url': there, 'content_type': 'application/zip', 'size': len(GitHub.new)}]}).encode()
+        ok_ = self.path in ('/jks-deck.zip', '/repos/itsJaCaL/JaCaL-Klipper-Suite/releases/latest')
+        self.send_response(200 if ok_ else 404)
+        self.send_header('Content-Type', 'application/zip' if self.path.endswith('.zip') else 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def update_button(port, deck, home, conf):
+    """The Deck's own Update button, pressed in a real Moonraker."""
+    r = subprocess.run([PY, HERE + '/jks_update_entry.py', conf, '--deck', home + '/deck'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    ok('the Update line goes in', r.returncode == 0 and b'its own Update button' in r.stdout, r.stdout.decode())
+    with open(home + '/deck/config.json', 'w') as f:
+        f.write('{"port": null, "mine": 1}')
+    post(port, '/server/restart', {})
+    time.sleep(3)
+    status = {}
+    for _ in range(40):
+        try:
+            status = json.loads(call(port, '/machine/update/status')[1].decode())['result']['version_info'].get('jks-deck') or {}
+        except (ValueError, KeyError):
+            pass
+        if status:
+            break
+        time.sleep(1)
+    info = json.loads(call(port, '/server/info')[1].decode())['result']
+    ok('Moonraker takes the Update line', bool(status) and not info['failed_components'] and not info['warnings'], str(info)[:1500])
+    code, got = post(port, '/machine/update/refresh', {'name': 'jks-deck'})
+    was = ((got or {}).get('version_info') or {}).get('jks-deck') or {}
+    ok('it sees the new release', was.get('version') == 'v0.0.1' and was.get('remote_version') == 'v9.0.1' and was.get('is_valid') and not was.get('warnings') and not was.get('anomalies'), str(was))
+    code, _ = post(port, '/machine/update/client', {'name': 'jks-deck'})
+    now = json.loads(call(port, '/machine/update/status')[1].decode())['result']['version_info']['jks-deck']
+    ok('Update: the new Deck is on, while its page stayed up', code == 200 and call(deck, '/')[1] == b'<title>New Deck</title>' and now['version'] == 'v9.0.1' and now['is_valid'], '%s %s' % (code, now))
+    ok('Update: config.json is still yours', json.loads(call(deck, '/config.json')[1].decode()).get('mine') == 1)
+
+
+def main():
+    forms()
     with open(T + '/deck.zip', 'wb') as f:
-        f.write(z.getvalue())
+        f.write(deck_zip('v0.0.1', '<title>JKS Deck</title>'))
     try:
         pack = parts.pack(T + '/deck.zip')
     except parts.Stop as e:
@@ -233,6 +287,14 @@ def main():
     with tarfile.open(fileobj=io.BytesIO(pack), mode='r:gz') as t:
         ok('no odd paths in the bundle', all(parts.safe(m.name) and m.isfile() for m in t))
         t.extractall(home)
+    hub = http.server.ThreadingHTTPServer(('127.0.0.1', 0), GitHub)
+    threading.Thread(target=hub.serve_forever, daemon=True).start()
+    asks = home + '/moonraker/moonraker/components/http_client.py'
+    with open(asks) as f:
+        text = f.read()
+    ok('Moonraker asks GitHub where we think', text.count('"https://api.github.com/"') == 1)
+    with open(asks, 'w') as f:
+        f.write(text.replace('"https://api.github.com/"', '"http://127.0.0.1:%d/"' % hub.server_port))
     port, deck, uds = spare(), spare(), T + '/uds'
     Klipper(uds, data).start()
     env = dict(os.environ, JKS_SYSROOT=sysroot)
@@ -310,6 +372,7 @@ def main():
         code, out = pad('install')
         ok('no second one', code == 1 and 'already' in out and call(port, '/server/info')[0] == 200, out)
         page_only(pack, port)
+        update_button(port, deck, home, data + '/config/moonraker.conf')
     finally:
         code, out = pad('remove')
     time.sleep(4)

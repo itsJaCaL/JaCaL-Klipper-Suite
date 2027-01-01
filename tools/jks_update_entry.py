@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Add or fix the [update_manager jks] block in moonraker.conf, so Mainsail / Fluidd
-update JKS (macros and Engine) from GitHub with one click.
+update JKS (macros and Engine) from GitHub with one click. Or the same for JKS Deck, which comes out of the
+releases on GitHub, like Mainsail does.
 
     python3 jks_update_entry.py CONF REPO [SERVICE...]
+    python3 jks_update_entry.py CONF --deck FOLDER
 
 SERVICE is what Moonraker restarts after an update: klipper (the macros). Moonraker only
 accepts klipper, moonraker or the entry's own name there, so anything else (jks-engine) is
@@ -56,13 +58,43 @@ def drop_old(lines):
     return out, True
 
 
+def read(conf):
+    if not os.path.exists(conf):
+        return ''
+    with open(conf, encoding='utf-8', errors='surrogateescape') as f:
+        return f.read()
+
+
+def deck(conf, folder):
+    """[update_manager jks-deck]. One that is there stays as it is, only a wrong folder is put right."""
+    text = read(conf)
+    lines = text.split('\n')
+    at = next((i for i, l in enumerate(lines) if re.match(r'^\[update_manager\s+jks-deck\s*\]', l.strip())), None)
+    if at is None:
+        new = text.rstrip('\n') + '\n' + '\n'.join([
+            '', '[update_manager jks-deck]', 'type: web', 'channel: stable', 'repo: itsJaCaL/JaCaL-Klipper-Suite',
+            'path: ' + folder, 'persistent_files:', '    config.json', 'info_tags:', '    desc=JKS Deck', ''])
+        return save(conf, new, 'added [update_manager jks-deck], so JKS Deck has its own Update button')
+    for i in range(at + 1, len(lines)):
+        if lines[i].startswith('['):
+            break
+        mo = re.match(r'^path\s*[:=]\s*(.*?)\s*$', lines[i])
+        if mo and os.path.realpath(os.path.expanduser(mo.group(1))) != os.path.realpath(folder):
+            lines[i] = 'path: ' + folder
+            return save(conf, '\n'.join(lines), 'put the folder of JKS Deck right in [update_manager jks-deck]')
+    print('moonraker.conf already has [update_manager jks-deck].')
+    return 0
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
         return 2
+    if sys.argv[2] == '--deck':
+        return deck(sys.argv[1], os.path.abspath(sys.argv[3]))
     conf, repo = sys.argv[1], os.path.abspath(sys.argv[2])
     want = [s for s in sys.argv[3:] if s in ALLOWED]
-    text = open(conf, encoding='utf-8', errors='surrogateescape').read() if os.path.exists(conf) else ''
+    text = read(conf)
     lines, dropped = drop_old(text.split('\n'))
     start = None
     for i, l in enumerate(lines):
@@ -115,6 +147,10 @@ def main():
         if new == text:
             print('moonraker.conf already has [update_manager jks] for %s.' % (' '.join(services) or 'JKS'))
             return 0
+    return save(conf, new, what)
+
+
+def save(conf, new, what):
     backup = ''
     if os.path.exists(conf):
         save = conf + '.jks-backup'

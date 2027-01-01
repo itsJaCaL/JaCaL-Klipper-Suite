@@ -154,6 +154,8 @@ deck() {
         say "putting JKS Deck on port 7140 (asks for your sudo password)..."
         sudo sh "$HERE/deck/deck_site.sh" "$HOME" || return 1
     fi
+    # its own Update button, for the next release. Without it the Deck works the same
+    python3 "$HERE/tools/jks_update_entry.py" "$CONF/moonraker.conf" --deck "$D" || true
 }
 if [ "$DECK" = 1 ]; then
     if [ "$CAN_DECK" = 0 ]; then

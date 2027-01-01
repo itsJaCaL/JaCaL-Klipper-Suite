@@ -13,6 +13,7 @@ Tested on made-up printers, not on a real one yet.
 - **Deck: an i next to every setting.** Press it on the Settings page and it says what the setting does and what the choices mean. The presets have one too.
 - **Deck: "Already done" on every test.** For a printer that was set up before JKS: it ticks the test without running it, and changes none of your settings.
 - **Less to do by hand.** It adds JKS to `printer.cfg` by itself, and puts the old file back when Klipper does not start with it. In a new install it also turns on `[save_variables]`, `[pause_resume]`, `[exclude_object]` and `[respond]` when your printer does not have them.
+- **JKS Deck has its own Update button.** It is in the update list as **JKS Deck**, in the Deck, Mainsail and Fluidd, and takes the new version from the releases on GitHub. Run `install.sh` once more to get it. Your `config.json` stays.
 - **JKS Deck on a pad can be updated now.** Before, the guide left an older one alone.
 - **A shorter README:** what JKS does, and one way to install it. The details moved to their own pages in `docs/`.
 

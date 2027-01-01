@@ -79,7 +79,8 @@ The same for every printer: a Raspberry Pi, or a Creality with root on (K1, K2, 
 ## Updates, or adding a part
 
 - **JKS Macro and JKS Engine:** press update for **jks** in Mainsail or Fluidd.
-- **JKS Deck, or a part you skipped:** run `~/JaCaL-Klipper-Suite/install.sh` again and say yes to what you want. Your own settings stay.
+- **JKS Deck:** press update for **JKS Deck** in the same list. Not in the list yet? Run `~/JaCaL-Klipper-Suite/install.sh` once more.
+- **A part you skipped:** run `~/JaCaL-Klipper-Suite/install.sh` again and say yes to what you want. Your own settings stay.
 
 ## It doesn't work
 

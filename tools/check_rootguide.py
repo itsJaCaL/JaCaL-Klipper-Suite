@@ -494,6 +494,17 @@ ok('one installer: again: the Deck is updated', code == 0 and not left and 'JKS 
 PAD['page'] = b''
 code, out, left = run('--parts', 'deck')
 ok('one installer: a Deck that came over broken: the old one stays', code == 0 and 'as it was' in out and open(root + '/mnt/UDISK/jks-pad/deck/index.html', 'rb').read() == b'second')
+mc = open(conf + '/moonraker.conf').read()
+ok("one installer: Creality's own moonraker.conf gets no Update line for the Deck", 'update_manager' not in mc)
+mc += '\n[update_manager jks]\ntype: git_repo\n'
+open(conf + '/moonraker.conf', 'w').write(mc)
+PAD['page'] = b'third'
+for _ in range(2):
+    code, out, left = run('--parts', 'deck')
+new = open(conf + '/moonraker.conf').read()
+ok('one installer: where JKS is in the update list the Deck gets its own Update button, once', code == 0 and new.startswith(mc) and new.count('[update_manager jks-deck]') == 1
+   and 'path: %s/mnt/UDISK/jks-pad/deck\n' % root in new and 'no Update button' not in out)
+PAD['page'] = b''
 root, conf = fake('/mnt/UDISK', folder='printer_config')
 code, out, _ = run(answers=['y', 'y', 'n'])
 ok('stock Sonic Pad: no to the Deck: JKS is on, no Deck', code == 0 and os.path.exists(conf + '/jks') and not os.path.exists(root + '/mnt/UDISK/jks-pad'))

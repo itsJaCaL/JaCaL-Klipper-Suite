@@ -7534,6 +7534,19 @@ index 61c1e2b..a7dbc3b 100644
  }
  </script>
  
+diff --git a/src/components/TheUpdateDialog.vue b/src/components/TheUpdateDialog.vue
+index de32f31..19a492c 100644
+--- a/src/components/TheUpdateDialog.vue
++++ b/src/components/TheUpdateDialog.vue
+@@ -150,7 +150,7 @@ export default class TheUpdateDialog extends Mixins(BaseMixin) {
+         if (
+             this.application !== null &&
+             this.complete &&
+-            ['client', 'mainsail', 'full'].includes(this.application.toLowerCase())
++            ['client', 'jks-deck', 'full'].includes(this.application.toLowerCase())
+         ) {
+             window.location.reload()
+             return
 diff --git a/src/components/TheUploadSnackbar.vue b/src/components/TheUploadSnackbar.vue
 index 53d2de3..9893950 100644
 --- a/src/components/TheUploadSnackbar.vue
@@ -21099,20 +21112,73 @@ index 0000000..ba01994
 +}
 +</style>
 diff --git a/src/plugins/build-release_info.ts b/src/plugins/build-release_info.ts
-index 8db98f8..6caec45 100644
+index 8db98f8..abd1649 100644
 --- a/src/plugins/build-release_info.ts
 +++ b/src/plugins/build-release_info.ts
-@@ -20,8 +20,8 @@ export default function buildReleaseInfo(): PluginOption {
+@@ -1,15 +1,14 @@
+ import fs from 'fs'
+ import path from 'path'
+-import pkg from '../../package.json' with { type: 'json' }
++import release from './release.json' with { type: 'json' }
+ import type { PluginOption } from 'vite'
+ 
+ /**
+- * Custom build plugin to write the version in a dedicated release_info.json file after bundling
++ * Moonraker's updater reads release_info.json: the GitHub repo, the release it is, and the file to take from a release.
++ * Put the new version in release.json only for a new release, and give the release exactly that tag and that name.
+  */
+ 
+ export default function buildReleaseInfo(): PluginOption {
+-    const version = pkg.version
+-
+     return {
+         name: 'build-release_info',
+         writeBundle: () => {
+@@ -18,13 +17,7 @@ export default function buildReleaseInfo(): PluginOption {
+                     path.resolve(import.meta.dirname, '../../dist/release_info.json'),
+                     'w'
                  )
-                 await releaseInfoFile.writeFile(
-                     JSON.stringify({
+-                await releaseInfoFile.writeFile(
+-                    JSON.stringify({
 -                        project_name: 'mainsail',
 -                        project_owner: 'mainsail-crew',
-+                        project_name: 'JKS Deck',
-+                        project_owner: 'itsJaCaL',
-                         version: `v${version}`,
-                     })
+-                        version: `v${version}`,
+-                    })
+-                )
++                await releaseInfoFile.writeFile(JSON.stringify(release))
+                 await releaseInfoFile.close()
+             })
+         },
+diff --git a/src/plugins/build-version.ts b/src/plugins/build-version.ts
+index 3c262e1..7ba5822 100644
+--- a/src/plugins/build-version.ts
++++ b/src/plugins/build-version.ts
+@@ -1,6 +1,6 @@
+ import fs from 'fs'
+ import path from 'path'
+-import pkg from '../../package.json' with { type: 'json' }
++import release from './release.json' with { type: 'json' }
+ import type { PluginOption } from 'vite'
+ 
+ /**
+@@ -8,8 +8,6 @@ import type { PluginOption } from 'vite'
+  */
+ 
+ export default function buildVersion(): PluginOption {
+-    const version = pkg.version
+-
+     return {
+         name: 'build-version',
+         writeBundle: () => {
+@@ -18,7 +16,7 @@ export default function buildVersion(): PluginOption {
+                     path.resolve(import.meta.dirname, '../../dist/.version'),
+                     'w'
                  )
+-                await versionFile.writeFile(`v${version}`)
++                await versionFile.writeFile(release.version)
+                 await versionFile.close()
+             })
+         },
 diff --git a/src/plugins/helpers.ts b/src/plugins/helpers.ts
 index 8053c51..0230f4d 100644
 --- a/src/plugins/helpers.ts
@@ -21208,6 +21274,18 @@ index ee4c38f..50dd3b2 100644
      }
  
      private stopHeartbeat(): void {
+diff --git a/src/plugins/release.json b/src/plugins/release.json
+new file mode 100644
+index 0000000..fe5a17a
+--- /dev/null
++++ b/src/plugins/release.json
+@@ -0,0 +1,6 @@
++{
++    "project_name": "JaCaL-Klipper-Suite",
++    "project_owner": "itsJaCaL",
++    "version": "v0.7.11",
++    "asset_name": "jks-deck.zip"
++}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
 index 2d31ce4..59a64e2 100644
 --- a/src/plugins/router.ts
@@ -27522,10 +27600,10 @@ index 0000000..9f1d69c
 +server.listen(Number(port), '127.0.0.1', () => console.log(`demo printer at http://localhost:${port}`))
 diff --git a/tools/make_zip.py b/tools/make_zip.py
 new file mode 100644
-index 0000000..063a7d0
+index 0000000..3385105
 --- /dev/null
 +++ b/tools/make_zip.py
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,16 @@
 +"""Pack dist/ into jks-deck.zip, the file Moonraker's update manager installs (type: web)."""
 +import os
 +import zipfile
@@ -27536,7 +27614,11 @@ index 0000000..063a7d0
 +    for folder, _, names in os.walk(os.path.join(root, 'dist')):
 +        for n in sorted(names):
 +            p = os.path.join(folder, n)
-+            z.write(p, os.path.relpath(p, os.path.join(root, 'dist')).replace(os.sep, '/'))
++            info = zipfile.ZipInfo.from_file(p, os.path.relpath(p, os.path.join(root, 'dist')).replace(os.sep, '/'))
++            info.external_attr = 0o100644 << 16     # Moonraker gives every file the rights that are in the zip
++            info.compress_type = zipfile.ZIP_DEFLATED
++            with open(p, 'rb') as f:
++                z.writestr(info, f.read())
 +print('%s, %.1f MB' % (os.path.normpath(out), os.path.getsize(out) / 1e6))
 diff --git a/vite.config.ts b/vite.config.ts
 index 872bfdd..caaa194 100644

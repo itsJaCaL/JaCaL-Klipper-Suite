@@ -247,6 +247,33 @@ check(t == '[update_manager jks]\nmanaged_services: klipper\n', 'an entry an old
 t = _entry('[update_manager jks]\ntype: git_repo\n\n# my server\n[server]\n', 'klipper')
 check(t == '[update_manager jks]\ntype: git_repo\nmanaged_services: klipper\n\n# my server\n[server]\n', 'services go under the entry, not under the next note: %r' % t)
 
+
+# JKS Deck's own entry: added once, what the user changed stays, only a wrong folder is put right
+def _deck(text, times=1):
+    d = tempfile.mkdtemp()
+    c = os.path.join(d, 'moonraker.conf')
+    open(c, 'w', encoding='utf-8').write(text)
+    for _ in range(times):
+        subprocess.run([sys.executable, _tool, c, '--deck', os.path.join(d, 'jks-deck')], capture_output=True)
+    return open(c, encoding='utf-8').read().replace(d, 'D').replace('\\', '/')
+
+
+t = _deck('[server]\nport: 7125\n', 2)
+check(t.startswith('[server]\nport: 7125\n\n[update_manager jks-deck]\ntype: web\n') and t.count('[update_manager') == 1 and 'path: D/jks-deck\n' in t
+      and 'persistent_files:\n    config.json\n' in t, 'JKS Deck entry, once: %r' % t)
+t = _deck('[update_manager jks-deck]\ntype: web\nchannel: beta\npath: /old\n\n[server]\npath: /x\n')
+check(t == '[update_manager jks-deck]\ntype: web\nchannel: beta\npath: D/jks-deck\n\n[server]\npath: /x\n', 'JKS Deck entry, wrong folder: %r' % t)
+t = _entry(_deck('[server]\n'), 'klipper')
+check(t.count('[update_manager jks]') == 1 and t.count('[update_manager jks-deck]') == 1 and t.count('managed_services') == 1, 'both entries side by side: %r' % t)
+
+# the version in the Deck's zip: Moonraker finds the release on GitHub with it
+import json, zipfile  # noqa: E402
+with zipfile.ZipFile(os.path.join(os.path.dirname(os.path.dirname(_tool)), 'deck', 'jks-deck.zip')) as z:
+    _rel = json.loads(z.read('release_info.json').decode())
+    check(_rel.get('project_owner') == 'itsJaCaL' and _rel.get('project_name') == 'JaCaL-Klipper-Suite' and _rel.get('asset_name') == 'jks-deck.zip'
+          and re.match(r'v\d+\.\d+\.\d+$', _rel.get('version', '')) and z.read('.version').decode().strip() == _rel['version'], 'the zip says which release it is: %r' % _rel)
+    check(all((i.external_attr >> 16) & 0o777 == 0o644 for i in z.infolist()), 'the web server may read every file of the Deck')
+
 # a cleared spool: said without an MMU, quiet when Happy Hare clears it on unload
 import asyncio  # noqa: E402
 

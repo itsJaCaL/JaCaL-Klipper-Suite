@@ -554,9 +554,14 @@ def finish(host, conf):
 
 
 def update_list(host, facts):
-    """Moonraker only reads the new [update_manager jks] when it restarts. That does not touch Klipper."""
+    """Moonraker only reads a new [update_manager ...] when it restarts. That does not touch Klipper."""
     got = moonraker(host, facts.get('port') or 7125, '/machine/update/status')
-    if not got or 'jks' in (got.get('version_info') or {}) or is_printing(host, facts) is not False:
+    try:
+        with open(os.path.join(facts['conf'], 'moonraker.conf'), encoding='utf-8', errors='replace') as f:
+            want = set(re.findall(r'(?m)^\[update_manager +(jks|jks-deck) *\]', f.read()))
+    except OSError:
+        want = {'jks'}
+    if not got or want <= set(got.get('version_info') or {}) or is_printing(host, facts) is not False:
         return
     try:
         web(host, facts, '/server/restart', b'')
@@ -676,6 +681,19 @@ def new_page(remote, facts, deck):
     code, _, bad = remote.run('cd %s && rm -rf new deck.old && mkdir new && gzip -dc | tar xf - -C new && [ -s new/deck/index.html ] && mv deck deck.old && '
                               '{ mv new/deck deck || { mv deck.old deck; false; }; } && rm -rf new deck.old' % quote(pad_home(facts)), data)
     say('JKS Deck is updated. Reload its page.' if not code else 'JKS Deck is as it was, the update did not work. %s' % bad[-300:])
+
+
+def deck_updates(remote, facts):
+    """Its own Update button for JKS Deck. Without it the page works the same, so a problem is only told.
+    Creality's own moonraker.conf stays as it is, unless JKS has its line in it already."""
+    where = REPO if in_place(remote) else home_for(facts)
+    code, out, bad = remote.run('grep -Eqs "^.update_manager +jks|put here by the JKS root guide" %s || exit 0; python3 %s %s --deck %s' % (
+        quote(facts['conf'] + '/moonraker.conf'), quote(where + '/tools/jks_update_entry.py'), quote(facts['conf'] + '/moonraker.conf'),
+        quote(pad_home(facts) + '/deck')))
+    if out.strip():
+        print(out.rstrip())
+    if code:
+        say('JKS Deck has no Update button yet: %s' % (bad or out).strip()[-200:])
 
 
 def pad_home(facts):
@@ -836,6 +854,8 @@ def go(a):
         deck = a.deck or parts.deck_file()
         if deck:
             put_page(host, remote, facts, deck, bool(want))
+    if facts['moonraker'] and has_page(remote, facts):
+        deck_updates(remote, facts)
     if facts['moonraker'] and in_place(remote):
         update_list(host, facts)
     return 0
