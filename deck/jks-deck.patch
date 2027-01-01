@@ -5646,10 +5646,10 @@ index 0000000..4320850
 +}
 diff --git a/src/assets/styles/looks/drawings.css b/src/assets/styles/looks/drawings.css
 new file mode 100644
-index 0000000..35e4794
+index 0000000..d8d55ea
 --- /dev/null
 +++ b/src/assets/styles/looks/drawings.css
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,678 @@
 +/* The drawings: machine (circuit-), tower and scene, with the wires. Only the --t- values and the choices of a theme. */
 +.circuit-drawing {
 +    display: block;
@@ -5715,6 +5715,23 @@ index 0000000..35e4794
 +    stroke: var(--t-main);
 +    stroke-width: 3;
 +}
++/* a small sign at the gate in use. Thin in every theme, or it fills up. */
++.circuit-unit .circuit-mark {
++    fill: none;
++    stroke: var(--t-main);
++    stroke-width: 2.2;
++}
++/* a cable chain: a thick line, and its links in it */
++.circuit-line .circuit-chain {
++    stroke-width: 9;
++    stroke-linecap: butt;
++}
++.circuit-line .circuit-chain.is-inside {
++    stroke: var(--t-page);
++    stroke-width: 5.5;
++    stroke-dasharray: 5 2;
++}
++
 +/* what moves. Only with .jks-moves on the page, see src/jks/motion.ts. In steps: about 25 pictures a second is enough
 +   and costs a phone much less than every frame. */
 +.jks-moves .circuit-glide {
@@ -11566,10 +11583,10 @@ index 0000000..dc98ab2
 +</script>
 diff --git a/src/components/looks/MachineDrawing.vue b/src/components/looks/MachineDrawing.vue
 new file mode 100644
-index 0000000..46aa0e8
+index 0000000..f97c801
 --- /dev/null
 +++ b/src/components/looks/MachineDrawing.vue
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,393 @@
 +<template>
 +    <svg
 +        class="circuit-drawing"
@@ -11909,9 +11926,11 @@ index 0000000..46aa0e8
 +        return circuitUnit(this.unitKind, this.gates.length)
 +    }
 +
-+    /** Where the filament leaves the unit: at the selector of an ERCF, else in the middle */
++    /** Where the filament leaves the unit: at the selector of an ERCF or Tradrack, else in the middle */
 +    get outlet(): number {
-+        return this.unit.kind === 'ercf' && this.activeGate ? this.unit.spots[this.activeGate.gate].x : 260
++        return ['ercf', 'tradrack'].includes(this.unit.kind) && this.activeGate
++            ? this.unit.spots[this.activeGate.gate].x
++            : 260
 +    }
 +
 +    get nodes(): { name: string; x: number; y: number }[] {
@@ -11963,10 +11982,10 @@ index 0000000..46aa0e8
 +</script>
 diff --git a/src/components/looks/MachineUnit.vue b/src/components/looks/MachineUnit.vue
 new file mode 100644
-index 0000000..4f4a7a4
+index 0000000..910795b
 --- /dev/null
 +++ b/src/components/looks/MachineUnit.vue
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,230 @@
 +<template>
 +    <g class="circuit-line circuit-unit" :data-unit="plan.kind">
 +        <template v-if="plan.kind === 'spool'">
@@ -12054,6 +12073,7 @@ index 0000000..4f4a7a4
 +            <circle :cx="left - 8" cy="78" r="2" class="is-fine" />
 +            <circle :cx="right + 8" cy="78" r="2" class="is-fine" />
 +        </template>
++        <machine-unit-more v-else-if="more" :plan="plan" :active="active" />
 +        <!-- AMS and Box Turtle: four spools that stand behind the front -->
 +        <template v-else>
 +            <template v-for="(unit, index) in plan.boxes">
@@ -12099,15 +12119,20 @@ index 0000000..4f4a7a4
 +<script lang="ts">
 +import { Component, Prop, Vue } from 'vue-property-decorator'
 +import { CircuitUnitPlan, spoolBase } from '@/jks/circuit'
++import MachineUnitMore from '@/components/looks/MachineUnitMore.vue'
 +
 +type Box = CircuitUnitPlan['boxes'][number]
 +
 +/** The frame of the filament unit, roughly like the real one. The gates themselves are drawn over it. */
-+@Component
++@Component({ components: { MachineUnitMore } })
 +export default class MachineUnit extends Vue {
 +    @Prop({ required: true }) readonly plan!: CircuitUnitPlan
 +    @Prop({ type: Number, default: null }) readonly active!: number | null
 +    @Prop({ type: String, default: null }) readonly spool!: string | null
++
++    get more(): boolean {
++        return ['tradrack', 'quattro', 'emu', 'owl', '3ms'].includes(this.plan.kind)
++    }
 +
 +    get box(): Box {
 +        return this.plan.boxes[0]
@@ -12188,6 +12213,262 @@ index 0000000..4f4a7a4
 +                [-14, 0, 14].map((aside) => `M${x + aside - 6} ${this.base(gate) + 24}l6-6 6 6-6 6z`)
 +            )
 +            .join('')
++    }
++}
++</script>
+diff --git a/src/components/looks/MachineUnitMore.vue b/src/components/looks/MachineUnitMore.vue
+new file mode 100644
+index 0000000..b882a6e
+--- /dev/null
++++ b/src/components/looks/MachineUnitMore.vue
+@@ -0,0 +1,250 @@
++<template>
++    <g>
++        <!-- Tradrack: a rail with a wide selector, and a cable chain that bends back under it -->
++        <template v-if="plan.kind === 'tradrack'">
++            <template v-for="(place, index) in plan.spots">
++                <path :key="`hole-${index}`" :d="`M${place.x} 30v11`" class="circuit-far" />
++                <path :key="`cap-${index}`" :d="box(place.x, 41, plan.step * 0.56, 6)" class="circuit-nozzle is-fine" />
++            </template>
++            <path :d="`M${left - 4} 47h${row + 8}v28h${-row - 8}z`" class="circuit-side" />
++            <path :d="`M${left - 6} 82H${right + 6}M${left - 6} 98H${right + 6}`" />
++            <path :d="`M${left - 6} 90H${right + 6}`" class="circuit-far" />
++            <path :d="`M${left - 50} 72l8-7h36v42l-8 7z`" class="circuit-top is-fine" />
++            <path :d="`M${left - 50} 72h36v42h-36z`" class="circuit-face" />
++            <circle :cx="left - 32" cy="93" r="6" />
++            <path :d="`M${right + 4} 76h16v28h-16z`" class="circuit-side" />
++            <circle :cx="right + 12" cy="90" r="5" />
++            <path :d="`M${left - 30} 114l-9 11h-6M${right + 9} 104l10 21h6`" />
++            <path v-if="right - selector > 40" :d="chain" class="circuit-chain" />
++            <path v-if="right - selector > 40" :d="chain" class="circuit-chain is-inside" />
++            <g class="circuit-slide" :style="{ transform: `translate(${selector}px, 0)` }">
++                <path v-if="active !== null" d="M0 72v10" class="circuit-tube" />
++                <path d="M-14 82l5-6h23l-4 6z" class="circuit-top is-fine" />
++                <path d="M-14 82h28v34l-5 6h-18l-5-6z" class="circuit-face" />
++                <path d="M-7 89h14l-7 11z" class="is-fine" />
++                <circle cy="111" r="4.5" :class="active === null ? 'is-fine' : 'circuit-mark'" />
++            </g>
++        </template>
++        <!-- QuattroBox: a box with cut corners, four spools behind a window and a button for each -->
++        <template v-else-if="plan.kind === 'quattro'">
++            <template v-for="(unit, index) in plan.boxes">
++                <path :key="`box-${index}`" :d="quattro(unit)" class="circuit-side" />
++                <path :key="`window-${index}`" :d="windowOf(unit)" class="circuit-back" />
++                <path :key="`latch-${index}`" :d="latches(unit)" class="circuit-nozzle is-fine" />
++                <path
++                    v-if="unit.height > 80"
++                    :key="`slot-${index}`"
++                    :d="`M${unit.x + 22} ${unit.y + 4}h${unit.width - 44}v5l-4 4h${52 - unit.width}l-4-4z`"
++                    class="circuit-face is-fine" />
++                <path
++                    v-if="unit.height > 80"
++                    :key="`plate-${index}`"
++                    :d="`M${unit.x + 20} ${unit.y + unit.height}l6-14h${unit.width - 52}l6 14`"
++                    class="circuit-far" />
++            </template>
++            <path :d="flanges" class="is-fine" />
++            <template v-for="(place, index) in plan.spots">
++                <path :key="`button-${index}`" :d="button(index)" class="circuit-face is-fine" />
++                <path
++                    :key="`arrow-${index}`"
++                    :d="arrows(index)"
++                    :class="index === active ? 'circuit-mark' : 'is-fine'" />
++            </template>
++        </template>
++        <!-- EMU: an arch for each spool, side by side on one foot -->
++        <template v-else-if="plan.kind === 'emu'">
++            <path :d="`M${left - 4} 104H${right + 4}l8 24H${left - 12}z`" class="circuit-side" />
++            <template v-for="(place, index) in plan.spots">
++                <path :key="`arch-${index}`" :d="arch(place.x, plan.step / 2 - 1, 24, 104, 22)" class="circuit-top" />
++                <path
++                    :key="`window-${index}`"
++                    :d="arch(place.x, plan.step / 2 - (plan.step > 34 ? 6 : 4), 29, 86, 17)"
++                    class="circuit-face is-fine" />
++                <path :key="`latch-${index}`" :d="latch(place.x)" class="circuit-nozzle is-fine" />
++                <path
++                    :key="`light-${index}`"
++                    :d="box(place.x, 111, 10, 10)"
++                    :class="index === active ? 'circuit-mark' : 'is-fine'" />
++            </template>
++        </template>
++        <!-- Night Owl: two spools that turn on rollers, above a closed box -->
++        <template v-else-if="plan.kind === 'owl'">
++            <template v-for="(unit, index) in plan.boxes">
++                <path :key="`sides-${index}`" :d="owlSides(unit)" class="circuit-side" />
++                <path
++                    :key="`box-${index}`"
++                    :d="`M${unit.x + 4} 84h${unit.width - 8}l4 6v32h${-unit.width}v-32z`"
++                    class="circuit-face" />
++                <path
++                    :key="`plate-${index}`"
++                    :d="`M${unit.x + 11} 96h${unit.width - 22}v21h${22 - unit.width}z`"
++                    class="circuit-top is-fine" />
++                <path :key="`owl-${index}`" :d="owl(unit)" class="is-fine" />
++                <path :key="`feet-${index}`" :d="owlFeet(unit)" class="circuit-nozzle is-fine" />
++            </template>
++            <path :d="flanges" class="is-fine" />
++            <template v-for="(place, index) in plan.spots">
++                <path :key="`roller-${index}`" :d="rollers(place.x)" class="circuit-face is-fine" />
++                <circle
++                    :key="`bearing-${index}`"
++                    :cx="place.x"
++                    cy="77.5"
++                    r="4"
++                    :class="index === active ? 'circuit-mark' : 'circuit-face is-fine'" />
++            </template>
++        </template>
++        <!-- 3MS: a motor with its own extruder for each gate, and the board under them -->
++        <template v-else>
++            <path :d="`M${260 - board / 2} 112h${board}l5 16h${-board - 10}z`" class="circuit-side" />
++            <path :d="`M${260 - board / 2 + 8} 120.5h${board - 16}`" stroke-dasharray="1 9" />
++            <template v-for="(place, index) in plan.spots">
++                <path
++                    :key="`extruder-${index}`"
++                    :d="eight(place.x, 30, 30, plan.step * 0.36, false)"
++                    class="circuit-top" />
++                <circle
++                    :key="`hole-${index}`"
++                    :cx="place.x"
++                    cy="47"
++                    :r="Math.min(6.5, plan.step * 0.16)"
++                    :class="index === active ? 'circuit-mark' : 'circuit-face is-fine'" />
++                <path
++                    :key="`motor-${index}`"
++                    :d="eight(place.x, 59, 54, plan.step / 2 - 2, true)"
++                    class="circuit-face" />
++            </template>
++        </template>
++    </g>
++</template>
++
++<script lang="ts">
++import { Component, Prop, Vue } from 'vue-property-decorator'
++import { CircuitUnitPlan, quattroWindow } from '@/jks/circuit'
++
++type Box = CircuitUnitPlan['boxes'][number]
++
++/** More filament units, see MachineUnit. All stand on y 128. */
++@Component
++export default class MachineUnitMore extends Vue {
++    @Prop({ required: true }) readonly plan!: CircuitUnitPlan
++    @Prop({ type: Number, default: null }) readonly active!: number | null
++
++    get left(): number {
++        return this.plan.spots[0].x - this.plan.step / 2
++    }
++
++    get row(): number {
++        return this.plan.step * this.plan.spots.length
++    }
++
++    get right(): number {
++        return this.left + this.row
++    }
++
++    /** Where the selector stands: at the gate in use, else at the first one */
++    get selector(): number {
++        return (this.plan.spots[this.active ?? 0] ?? this.plan.spots[0]).x
++    }
++
++    get chain(): string {
++        return `M${this.selector + 14} 106H${this.right - 8}q11 0 11 7t-11 7H${this.selector + 30}`
++    }
++
++    get board(): number {
++        return Math.max(24, Math.min(this.row - 16, 150))
++    }
++
++    /** Both sides of every spool */
++    get flanges(): string {
++        const { gate, spots } = this.plan
++
++        return spots
++            .flatMap(({ x, y }) => [x - gate.width / 2 - 3, x + gate.width / 2 + 3].map((at) => ({ at, y })))
++            .map(({ at, y }) => `M${at} ${y - gate.height / 2 - 2}v${gate.height + 3}`)
++            .join('')
++    }
++
++    box(x: number, y: number, width: number, height: number): string {
++        return `M${x - width / 2} ${y}h${width}v${height}h${-width}z`
++    }
++
++    arch(x: number, half: number, top: number, bottom: number, round: number): string {
++        const r = Math.min(half, round)
++
++        return `M${x - half} ${bottom}V${top + r}q0-${r} ${r}-${r}H${x + half - r}q${r} 0 ${r} ${r}V${bottom}z`
++    }
++
++    latch(x: number): string {
++        const k = Math.min(7, this.plan.step * 0.16)
++
++        return `M${x - k} 92q${k}-7 ${2 * k} 0l${-k * 0.55} 9h${-k * 0.9}z`
++    }
++
++    /** A block with its corners cut off: all of them, or only those at the top */
++    eight(x: number, y: number, height: number, half: number, all: boolean): string {
++        const c = Math.min(7, half * 0.4)
++        const top = `M${x - half} ${y + 6}l${c}-6H${x + half - c}l${c} 6`
++
++        return all ? `${top}v${height - 12}l${-c} 6H${x - half + c}l${-c}-6z` : `${top}v${height - 6}H${x - half}z`
++    }
++
++    quattro({ x, y, width, height }: Box): string {
++        const [a, b] = [height * 0.13, height * 0.35]
++
++        return `M${x} ${y + b}l8-${b - a}L${x + 20} ${y}h${width - 40}l12 ${a}l8 ${b - a}V${y + height}h${-width}z`
++    }
++
++    windowOf(unit: Box): string {
++        const { top, bottom } = quattroWindow(unit)
++        const right = unit.x + unit.width
++
++        return `M${unit.x + 16} ${top}H${right - 16}l8 8V${bottom}H${unit.x + 8}V${top + 8}z`
++    }
++
++    latches({ x, y, width, height }: Box): string {
++        const top = y + height * 0.72
++
++        return `M${x - 4} ${top}h4v${height * 0.2}h-4zM${x + width} ${top}h4v${height * 0.2}h-4z`
++    }
++
++    /** The button of this gate, in the lower edge of the window */
++    button(gate: number): string {
++        const { bottom } = quattroWindow(this.plan.boxes[Math.floor(gate / 4)])
++        const half = Math.min(8, this.plan.step * 0.3)
++
++        return `M${this.plan.spots[gate].x - half} ${bottom - 14}h${half * 2}l2 14h${-half * 2 - 4}z`
++    }
++
++    arrows(gate: number): string {
++        const { bottom } = quattroWindow(this.plan.boxes[Math.floor(gate / 4)])
++        const x = this.plan.spots[gate].x - 4
++
++        return `M${x} ${bottom - 7}l4-3 4 3M${x} ${bottom - 2.5}l4-3 4 3`
++    }
++
++    owlSides({ x, width }: Box): string {
++        const [right, center] = [x + width, x + width / 2]
++
++        return `M${x + 5} 88L${x + 8} 34l5-8h4V88zM${right - 5} 88L${right - 8} 34l-5-8h-4V88zM${center - 3} 88V34h6V88z`
++    }
++
++    /** Two eyes and a beak */
++    owl({ x, width }: Box): string {
++        const center = x + width / 2
++        const eye = (at: number) => `M${at - 4.5} 105a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z`
++
++        return `${eye(center - 7)}${eye(center + 7)}M${center - 2.5} 109h5l-2.5 5z`
++    }
++
++    owlFeet({ x, width }: Box): string {
++        return `M${x + 8} 122h20l-3 6h-14zM${x + width - 8} 122h-20l3 6h14z`
++    }
++
++    /** The two rollers in front of a spool, with the bearing between them */
++    rollers(x: number): string {
++        const wide = this.plan.gate.width / 2 - 3
++
++        return `M${x - 4 - wide} 72h${wide}v11h${-wide}zM${x + 4} 72h${wide}v11h${-wide}z`
 +    }
 +}
 +</script>
@@ -14285,10 +14566,10 @@ index 0000000..075191e
 +}
 diff --git a/src/jks/circuit.ts b/src/jks/circuit.ts
 new file mode 100644
-index 0000000..c511f1c
+index 0000000..9667c56
 --- /dev/null
 +++ b/src/jks/circuit.ts
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,213 @@
 +import { gateSpots } from '@/jks/deck'
 +import type { UnitKind } from '@/jks/machine'
 +
@@ -14409,27 +14690,82 @@ index 0000000..c511f1c
 +    }
 +}
 +
++/** The window of a QuattroBox */
++export const quattroWindow = ({ y, height }: { y: number; height: number }): { top: number; bottom: number } => ({
++    top: Math.round(y + height * 0.19),
++    bottom: Math.round(y + height * 0.77),
++})
++
++function quattroUnits(gates: number): CircuitUnitPlan {
++    const plan = spoolUnits('turtle', gates)
++    const { top, bottom } = quattroWindow(plan.boxes[0])
++    const gate = { ...plan.gate, width: Math.min(32, plan.step - 9), height: bottom - top - 21 }
++    const spots = plan.spots.map(({ x }, index) => ({
++        x,
++        y: quattroWindow(plan.boxes[Math.floor(index / 4)]).top + 3 + gate.height / 2,
++    }))
++
++    return { ...plan, kind: 'quattro', spots, gate, size: Math.min(15, gate.width / 2) }
++}
++
++/** Night Owl: a box for every two spools */
++function owlUnits(gates: number): CircuitUnitPlan {
++    const units = Math.ceil(gates / 2)
++    const width = Math.min(196, (400 - (units - 1) * 10) / units)
++    const left = 260 - (units * width + (units - 1) * 10) / 2
++    const boxes = Array.from({ length: units }, (_, unit) => ({
++        x: left + unit * (width + 10),
++        y: 26,
++        width,
++        height: 102,
++    }))
++    const step = (width - 32) / 2
++    const wide = Math.min(40, step - 10)
++
++    return {
++        kind: 'owl',
++        spots: Array.from({ length: gates }, (_, gate) => ({
++            x: boxes[Math.floor(gate / 2)].x + 16 + step * ((gate % 2) + 0.5),
++            y: 50,
++        })),
++        size: Math.min(15, wide / 2),
++        gate: { width: wide, height: 40, round: 3 },
++        step,
++        boxes,
++        wire: { x: left, y: 106 },
++    }
++}
++
 +/** How far under the top the front of such a unit begins: that is where its spools stand behind */
 +export const spoolBase = (kind: UnitKind, height: number): number => Math.round(height * (kind === 'ams' ? 0.6 : 0.46))
 +
 +/** Where the filament unit and its gates are, on top of the printer drawing (x 60 to 460, bottom at 128) */
 +export function circuitUnit(kind: UnitKind, gates: number): CircuitUnitPlan {
 +    if ((kind === 'ams' || kind === 'turtle') && gates <= 16) return spoolUnits(kind, gates)
-+    if ((kind === 'ercf' || kind === 'lowrider' || kind === 'mmx') && gates > 0 && gates <= 16) {
++    if (kind === 'quattro' && gates > 0 && gates <= 16) return quattroUnits(gates)
++    if (kind === 'owl' && gates > 0 && gates <= 8) return owlUnits(gates)
++    const row = kind === 'ercf' || kind === 'tradrack' || kind === 'lowrider' || kind === 'mmx' || kind === 'emu'
++    if ((row && gates > 0 && gates <= 16) || (kind === '3ms' && gates > 0 && gates <= 12)) {
 +        // what stands left and right of the row of gates: the motors and the ends of the frame
 +        const { before, after, most, y, top, wireY } = {
 +            ercf: { before: 48, after: 17, most: 44, y: 59, top: 27, wireY: 105 },
++            tradrack: { before: 52, after: 26, most: 36, y: 61, top: 30, wireY: 93 },
 +            lowrider: { before: 88, after: 12, most: 52, y: 97, top: 30, wireY: 85 },
 +            mmx: { before: 16, after: 16, most: 54, y: 78, top: 30, wireY: 78 },
-+        }[kind]
++            emu: { before: 12, after: 12, most: 58, y: 62, top: 24, wireY: 126 },
++            '3ms': { before: 0, after: 0, most: 62, y: 86, top: 30, wireY: 88 },
++        }[kind as 'ercf']
 +        const step = Math.min(most, (400 - before - after) / gates)
 +        const width = step * gates + before + after
 +        const x = 260 - width / 2
++        const tall = Math.min(30, step - (step > 32 ? 16 : 12))
 +
 +        return {
 +            kind,
 +            spots: Array.from({ length: gates }, (_, gate) => ({ x: x + before + step * (gate + 0.5), y })),
-+            ...roundGate(Math.min(16, step / 2 - (step > 30 ? 4 : 2))),
++            ...(kind === 'emu'
++                ? { size: Math.min(15, tall / 2), gate: { width: tall, height: 44, round: Math.min(6, tall / 3) } }
++                : roundGate(Math.min(kind === 'tradrack' ? 13 : 16, step / 2 - (step > 30 ? 4 : 2)))),
 +            step,
 +            boxes: [{ x, y: top, width, height: 128 - top }],
 +            wire: { x, y: wireY },
@@ -15583,17 +15919,18 @@ index 0000000..9651e1f
 +export const wantedMode = (): Mode | null => (device.mode === 'auto' ? (device.light ? 'light' : 'dark') : device.mode)
 diff --git a/src/jks/machine.ts b/src/jks/machine.ts
 new file mode 100644
-index 0000000..40e42e4
+index 0000000..f587365
 --- /dev/null
 +++ b/src/jks/machine.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,83 @@
 +/**
 + * What kind of printer and filament unit the drawings show. It is a rough guess from Klipper's own settings and
 + * Happy Hare's vendor name. When these don't tell, the drawing is a neutral one, and you can pick another in the
 + * settings. Every look uses this same guess.
 + */
 +export type PrinterKind = 'bed' | 'gantry' | 'slinger' | 'delta' | 'plain'
-+export type UnitKind = 'ercf' | 'lowrider' | 'mmx' | 'ams' | 'turtle' | 'gates' | 'spool'
++export type UnitKind =
++    'ercf' | 'tradrack' | 'lowrider' | 'mmx' | '3ms' | 'ams' | 'turtle' | 'quattro' | 'emu' | 'owl' | 'gates' | 'spool'
 +
 +export const PRINTER_KINDS: { value: PrinterKind; text: string }[] = [
 +    { value: 'bed', text: 'Bed moves up and down' },
@@ -15604,10 +15941,15 @@ index 0000000..40e42e4
 +]
 +export const UNIT_KINDS: { value: UnitKind; text: string }[] = [
 +    { value: 'ercf', text: 'ERCF' },
++    { value: 'tradrack', text: 'Tradrack' },
 +    { value: 'lowrider', text: 'LowRider' },
 +    { value: 'mmx', text: 'MMX' },
++    { value: '3ms', text: '3MS' },
 +    { value: 'ams', text: 'AMS' },
 +    { value: 'turtle', text: 'Box Turtle' },
++    { value: 'quattro', text: 'QuattroBox' },
++    { value: 'emu', text: 'EMU' },
++    { value: 'owl', text: 'Night Owl' },
 +    { value: 'gates', text: 'Box with gates' },
 +    { value: 'spool', text: 'Single spool' },
 +]
@@ -15641,7 +15983,17 @@ index 0000000..40e42e4
 +    const vendors = Object.entries(section(machine))
 +        .filter(([key]) => /^unit_\d+$/.test(key))
 +        .map(([, unit]) => text(section(unit).vendor))
-+    const kinds: Record<string, UnitKind> = { ercf: 'ercf', lowrider: 'lowrider', mmx: 'mmx', boxturtle: 'turtle' }
++    const kinds: Record<string, UnitKind> = {
++        ercf: 'ercf',
++        tradrack: 'tradrack',
++        lowrider: 'lowrider',
++        mmx: 'mmx',
++        '3ms': '3ms',
++        boxturtle: 'turtle',
++        quattrobox: 'quattro',
++        emu: 'emu',
++        nightowl: 'owl',
++    }
 +    const [first] = vendors
 +
 +    return first in kinds && vendors.every((vendor) => vendor === first) ? kinds[first] : 'gates'
@@ -21274,14 +21626,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..21c199e
+index 0000000..9bf29c2
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.12",
++    "version": "v0.7.13",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
@@ -23410,13 +23762,13 @@ index 0000000..54afa7b
 +})
 diff --git a/tests/jks/machine.spec.ts b/tests/jks/machine.spec.ts
 new file mode 100644
-index 0000000..05420c0
+index 0000000..5bccb60
 --- /dev/null
 +++ b/tests/jks/machine.spec.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,66 @@
 +import { describe, expect, it } from 'vitest'
 +import { circuitUnit } from '@/jks/circuit'
-+import { guessPrinter, guessUnit, kindOr, PRINTER_KINDS, unitChoices } from '@/jks/machine'
++import { guessPrinter, guessUnit, kindOr, PRINTER_KINDS, UNIT_KINDS, unitChoices } from '@/jks/machine'
 +
 +const printer = (kinematics: string, more = {}) => ({ printer: { kinematics }, ...more })
 +
@@ -23453,6 +23805,11 @@ index 0000000..05420c0
 +        expect(guessUnit({ unit_0: { vendor: 'LowRider' } }, 6)).toBe('lowrider')
 +        expect(guessUnit({ unit_0: { vendor: 'MMX' } }, 4)).toBe('mmx')
 +        expect(guessUnit({ unit_0: { vendor: 'BoxTurtle' }, unit_1: { vendor: 'BoxTurtle' } }, 8)).toBe('turtle')
++        expect(guessUnit({ unit_0: { vendor: 'Tradrack' } }, 4)).toBe('tradrack')
++        expect(guessUnit({ unit_0: { vendor: 'QuattroBox' } }, 4)).toBe('quattro')
++        expect(guessUnit({ unit_0: { vendor: 'EMU' } }, 4)).toBe('emu')
++        expect(guessUnit({ unit_0: { vendor: 'NightOwl' } }, 4)).toBe('owl')
++        expect(guessUnit({ unit_0: { vendor: '3MS' } }, 4)).toBe('3ms')
 +        // another machine than the MMX, and one we have no drawing for
 +        expect(guessUnit({ unit_0: { vendor: 'MMX6' } }, 6)).toBe('gates')
 +        expect(guessUnit({ unit_0: { vendor: 'KMS' } }, 4)).toBe('gates')
@@ -23462,7 +23819,7 @@ index 0000000..05420c0
 +    })
 +
 +    it('has a place for every gate, inside the drawing and not over each other', () => {
-+        for (const kind of ['ercf', 'lowrider', 'mmx', 'ams', 'turtle', 'gates'] as const)
++        for (const kind of UNIT_KINDS.map(({ value }) => value).filter((value) => value !== 'spool'))
 +            for (let gates = 1; gates <= 24; gates++) {
 +                const { spots, size, boxes } = circuitUnit(kind, gates)
 +                expect(spots).toHaveLength(gates)

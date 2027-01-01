@@ -101,7 +101,9 @@ def printer(r):
         p['mmu'] = {'num_gates': n, 'enabled': some(0.9), 'is_locked': False, 'reason_for_pause': '', 'ttg_map': list(range(n)),
                     'gate_material': [r.choice(['PLA', '', 'ABS', 'petg']) for _ in range(n)], 'gate_status': [r.choice([-1, 0, 1, 2]) for _ in range(n)],
                     'tool': r.choice([-1, -2, 0, n - 1]), 'gate': r.choice([-1, 0]), 'filament': r.choice(['Loaded', 'Unloaded']),
-                    'slicer_tool_map': {'tools': {}, 'referenced_tools': []}}
+                    'slicer_tool_map': {'tools': {}, 'referenced_tools': []}, 'is_homed': some(0.5),
+                    'filament_pos': r.choice([0, 0, 0, 10]), 'encoder': {} if some(0.5) else None, 'sensors': r.choice([{}, {'toolhead': False}, {'extruder': False}])}
+        s['mmu' if some(0.5) else 'mmu_unit_parameters unit0'] = {'extruder_homing_endstop': r.choice(['extruder', 'collision', 'none'])}
         p['gcode_macro _MMU_CLIENT_VARS'] = {'user_pause_extension': '', 'user_resume_extension': ''}
     if some(0.7) and 'save_variables' in s:
         v = p['save_variables']['variables']

@@ -2,6 +2,19 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.13: a guide for the Happy Hare calibration, and five more filament units in the Deck
+
+Tested on made-up changers with Happy Hare 3 and 4, not on a real one yet.
+
+- **Calibrate > More tests > Happy Hare calibration** takes you through it in order: selector, gear, encoder, Bowden length, every gate, toolhead, and then the gate and swap tests.
+- It reads the numbers Happy Hare has saved, so it knows what is done. Stop after any step and carry on later, also after a restart.
+- It only shows the steps your changer needs. What Happy Hare is set to do by itself says so.
+- After each step it looks if a new number was really saved, and says so when it was not.
+- The Bowden length no longer needs the console: with a sensor, with only an encoder, or with neither.
+- JKS can not guide rotary, servo and indexed selectors yet. It names Happy Hare's own command for them.
+- **JKS Deck draws five more filament units:** Tradrack, QuattroBox, EMU, Night Owl and 3MS. It picks yours by the name in Happy Hare, or you choose one in the drawing settings.
+- Update: **jks** and **JKS Deck** in the update list. Klipper restarts.
+
 ## 0.7.12 (Macro) and JKS Engine 0.6.15: input shaper on a bed slinger
 
 Tested on made-up printers, not on a real one yet.

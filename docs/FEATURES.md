@@ -14,6 +14,7 @@ Everything a macro can do is in JKS Macro: print start and end, pause, filament,
 | A brim on a sliced file (one real print so far) | `JKS_ADD_BRIM` |
 | First check of a new printer | `JKS_FIRST_CHECK` |
 | Several tests in a row, and calibrating the probe itself (0.7.0) | Calibrate menu, `_JKS_CAL_LIST` |
+| Guide through Happy Hare's own calibration (v3 and v4) | `_JKS_CAL_MMU` |
 | Happy Hare gate, swap, tip and color tests | `JKS_GATE_TEST`, `JKS_SWAP_TEST`, `_JKS_CAL_COLORS` |
 | Copies (one real print, stopped partway), other sizes and 3MF files in the slicer | `JKS_SLICE COPIES= SCALE=` |
 | The printer.cfg maker | `tools/jks_make_cfg.py` |
