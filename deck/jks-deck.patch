@@ -7009,10 +7009,10 @@ index 0000000..b535e6e
 +}
 diff --git a/src/assets/styles/looks/own.css b/src/assets/styles/looks/own.css
 new file mode 100644
-index 0000000..710a262
+index 0000000..da42524
 --- /dev/null
 +++ b/src/assets/styles/looks/own.css
-@@ -0,0 +1,591 @@
+@@ -0,0 +1,645 @@
 +/* A board the user made, see src/jks/ownBoard.ts and the page Edit look. Every box stands alone in its own place, and
 +   grows and shrinks with it. What does not fit scrolls. */
 +@media (min-width: 1100px) {
@@ -7097,10 +7097,61 @@ index 0000000..710a262
 +    .jks-look .deck-board--own .deck-job__files > :not(.deck-files) {
 +        flex: none;
 +    }
-+    /* the buttons of Macros and Move fill their box, whatever size it has */
-+    .jks-look .deck-board--own .deck-box--macros {
++    /* Every box fills its place, whatever size it has: what you press gets the room that is left. The camera keeps the
++       shape of its picture. */
++    .jks-look
++        .deck-board--own
++        :is(.deck-box--macros, .deck-box--filament, .deck-box--nozzle, .deck-box--bed, .deck-box--fan, .deck-box--jks),
++    .jks-look .deck-board--own .deck-box--job:not(:has(.deck-job__files)) {
 +        display: flex;
 +        flex-direction: column;
++    }
++    .jks-look .deck-board--own .deck-box > * {
++        flex-shrink: 0;
++    }
++    .jks-look .deck-board--own .deck-box :is(.deck-buttons, .deck-step) {
++        flex: 1 0 auto;
++        align-items: stretch;
++    }
++    /* in such a box two margins add up, so one of them goes */
++    .jks-look .deck-board--own :is(.deck-box--fan > .deck-box__title, .deck-box--filament > .deck-gates) {
++        margin-bottom: 0;
++    }
++    .jks-look .deck-board--own .deck-box--filament > .deck-spool__bar + :is(.deck-gates, .deck-buttons) {
++        margin-top: 3px;
++    }
++    .jks-look .deck-board--own .deck-buttons button {
++        flex: 1 1 auto;
++    }
++    .jks-look .deck-board--own .deck-step > :is(span, label) {
++        align-self: center;
++    }
++    .jks-look .deck-board--own .deck-step button {
++        flex: none;
++        width: clamp(40px, 20cqw, 120px);
++    }
++    .jks-look .deck-board--own :is(.deck-box--nozzle, .deck-box--bed, .deck-box--job) .deck-value {
++        font-size: max(calc(var(--deck-text) * 2.67), min(26cqh, 17cqw));
++    }
++    .jks-look .deck-board--own .deck-box > :is(.deck-bar:not(.deck-spool__bar), .deck-heat) {
++        height: clamp(15px, 7cqh, 34px);
++    }
++    .jks-look:not(.t-bars-framed, .t-bars-blocks)
++        .deck-board--own
++        .deck-box
++        > :is(.deck-bar:not(.deck-spool__bar), .deck-heat) {
++        height: clamp(9px, 5cqh, 24px);
++    }
++    .jks-look .deck-board--own .deck-leds li {
++        height: clamp(16px, 24cqh, 60px);
++    }
++    /* a few files: higher rows instead of an empty end */
++    .jks-look .deck-board--own .deck-files {
++        align-content: stretch;
++    }
++    .jks-look .deck-board--own .deck-files li {
++        display: flex;
++        max-height: 72px;
 +    }
 +    .jks-look .deck-board--own .deck-macros {
 +        display: flex;
@@ -7204,6 +7255,8 @@ index 0000000..710a262
 +        justify-self: start;
 +    }
 +    .jks-look .deck-board--own .deck-job__start {
++        display: flex;
++        flex-direction: column;
 +        grid-area: 2 / 1;
 +    }
 +    .jks-look .deck-board--own .deck-job__start .deck-buttons {
@@ -7222,12 +7275,13 @@ index 0000000..710a262
 +}
 +@container (min-width: 760px) {
 +    .jks-look .deck-board--own .deck-box--jks {
-+        display: flex;
++        flex-direction: row;
 +        align-items: center;
 +        gap: 24px;
 +    }
 +    .jks-look .deck-board--own .deck-box--jks .deck-buttons {
 +        flex: none;
++        align-self: stretch;
 +        margin: 0;
 +    }
 +    .jks-look .deck-board--own .deck-box--jks .deck-leds {
@@ -8947,10 +9001,10 @@ index 0000000..6b361f1
 +</script>
 diff --git a/src/components/deck/DeckHeater.vue b/src/components/deck/DeckHeater.vue
 new file mode 100644
-index 0000000..21a37d7
+index 0000000..9faee77
 --- /dev/null
 +++ b/src/components/deck/DeckHeater.vue
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,121 @@
 +<template>
 +    <deck-box v-if="status" :name="name" :title="title">
 +        <p class="deck-value">
@@ -8968,16 +9022,17 @@ index 0000000..21a37d7
 +            </button>
 +            <label>
 +                <span>set</span>
++                <!-- no inputmode: the number pad of an iPhone has no Enter -->
 +                <input
 +                    type="number"
-+                    inputmode="numeric"
++                    enterkeyhint="go"
 +                    min="0"
 +                    :max="max"
 +                    :value="draft ?? wanted"
 +                    :aria-label="`${title} temperature to set`"
 +                    @focus="$event.target.select()"
 +                    @input="draft = $event.target.value"
-+                    @change="typed"
++                    @keydown.enter="typed"
 +                    @keydown.esc="draft = null"
 +                    @blur="draft = null" />
 +            </label>
@@ -9060,10 +9115,14 @@ index 0000000..21a37d7
 +        this.$store.dispatch('printer/sendGcode', command)
 +    }
 +
++    /** Only Enter sends it. Click somewhere else or press Esc, and the heater stays as it was. */
 +    typed(event: Event): void {
-+        const { value } = event.target as HTMLInputElement
++        const field = event.target as HTMLInputElement
++        const typed = this.draft
 +        this.draft = null
-+        if (value.trim() !== '') this.set(Number(value))
++        if (typed !== null && typed.trim() !== '') this.set(Number(typed))
++        // puts the keyboard of a phone away
++        field.blur()
 +    }
 +}
 +</script>
@@ -24238,14 +24297,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..b7b9c4e
+index 0000000..88a2a46
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.18",
++    "version": "v0.7.19",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
@@ -25063,10 +25122,10 @@ index 0000000..89618d0
 +})
 diff --git a/tests/components/deck/DeckHeater.spec.ts b/tests/components/deck/DeckHeater.spec.ts
 new file mode 100644
-index 0000000..20c5547
+index 0000000..9f233c9
 --- /dev/null
 +++ b/tests/components/deck/DeckHeater.spec.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,151 @@
 +// @vitest-environment jsdom
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 +import Vue from 'vue'
@@ -25114,6 +25173,7 @@ index 0000000..20c5547
 +            field.value = value
 +            field.dispatchEvent(new Event('input'))
 +        },
++        enter: () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })),
 +        heat: async (temperature: number, target: number) => {
 +            store.commit('printer/heat', { temperature, target })
 +            await Vue.nextTick()
@@ -25132,7 +25192,7 @@ index 0000000..20c5547
 +    })
 +
 +    it('keeps what you type while the temperature changes', async () => {
-+        const { field, type, heat, value } = mount()
++        const { field, type, enter, heat, value } = mount()
 +        type('28')
 +        await heat(21, 0)
 +        await heat(22, 0)
@@ -25140,7 +25200,7 @@ index 0000000..20c5547
 +        expect(field.value).toBe('28')
 +        type('280')
 +        await heat(23, 0)
-+        field.dispatchEvent(new Event('change'))
++        enter()
 +        await Vue.nextTick()
 +        expect(sent.mock.calls).toEqual([['SET_HEATER_TEMPERATURE HEATER=extruder TARGET=280']])
 +        // it doesn't jump back to the old one before the printer has answered
@@ -25151,10 +25211,10 @@ index 0000000..20c5547
 +    })
 +
 +    it('sends nothing for an empty box or one you leave, and shows the target again', async () => {
-+        const { field, type, heat } = mount()
++        const { field, type, enter, heat } = mount()
 +        await heat(200, 200)
 +        type('')
-+        field.dispatchEvent(new Event('change'))
++        enter()
 +        await Vue.nextTick()
 +        expect(field.value).toBe('200')
 +        type('9')
@@ -25168,6 +25228,26 @@ index 0000000..20c5547
 +        await Vue.nextTick()
 +        expect(field.value).toBe('200')
 +        expect(sent).not.toHaveBeenCalled()
++    })
++
++    it('never heats when you click away: only Enter sends it', async () => {
++        const { field, type, enter, heat } = mount()
++        await heat(200, 200)
++        type('280')
++        await Vue.nextTick()
++        // what a browser does when you click somewhere else
++        field.dispatchEvent(new Event('change'))
++        field.dispatchEvent(new Event('blur'))
++        await Vue.nextTick()
++        expect(sent).not.toHaveBeenCalled()
++        expect(field.value).toBe('200')
++        // Enter in a box where you typed nothing
++        enter()
++        expect(sent).not.toHaveBeenCalled()
++        type('280')
++        enter()
++        field.dispatchEvent(new Event('change'))
++        expect(sent.mock.calls).toEqual([['SET_HEATER_TEMPERATURE HEATER=extruder TARGET=280']])
 +    })
 +
 +    it('counts every press, also before the printer has answered', async () => {
@@ -25186,9 +25266,9 @@ index 0000000..20c5547
 +    })
 +
 +    it('stays within what the printer allows, and shows the real target when no answer comes', async () => {
-+        const { field, type } = mount()
++        const { field, type, enter } = mount()
 +        type('999')
-+        field.dispatchEvent(new Event('change'))
++        enter()
 +        await Vue.nextTick()
 +        expect(sent).toHaveBeenCalledWith('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=300')
 +        expect(field.value).toBe('300')

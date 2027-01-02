@@ -2,6 +2,15 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.19: every box fills up, and a temperature you type needs Enter
+
+Tested in a browser on a PC, with a demo printer. Not on a real printer yet.
+
+- **JKS Deck heated when you only clicked away.** If you typed a temperature for the nozzle or the bed and then clicked somewhere else, it was sent to the printer. Now only **Enter** sends it. Click away or press Esc, and the heater stays as it was.
+- On a phone it is the Enter or Go key of the keyboard.
+- **On a board you made with Edit look, every box now fills its place**, not only Move and Macros: Filament, Nozzle, Bed, Fan and speed, Print and JKS. The camera keeps the shape of its picture.
+- After updating JKS Deck, reload the page.
+
 ## 0.7.18: Move and Macros fill their box on your own board
 
 Tested in a browser on a PC, with a demo printer. Not on a real printer yet.
