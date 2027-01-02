@@ -276,6 +276,59 @@ fds = jf.Fds({3: 'x'}).copy()
 del fds[3]
 ok('fast start: a program that hung up does nothing', fds[3].write_callback(0) is None and fds[3].read_callback(0) is None and 3 not in fds)
 
+# standing still: one copy of the config for all macros, and nothing of the start is looked through again
+import copy
+import gc
+
+
+class Conf:
+    def __init__(self):
+        self.raw = {'printer': {'kinematics': 'corexy'}}
+
+    def get_status(self, eventtime):
+        return {'config': self.raw, 'settings': {}, 'warnings': [], 'save_config_pending': False}
+
+
+class Prt:
+    def __init__(self):
+        self.conf, self.on = Conf(), {}
+        self.macro = types.SimpleNamespace(env=Env())
+
+    def get_printer(self):
+        return self
+
+    def get(self, name):
+        return cf
+
+    def load_object(self, config, name):
+        return self.macro
+
+    def lookup_object(self, name, default=None):
+        return self.conf if name == 'configfile' else default
+
+    def get_reactor(self):
+        return types.SimpleNamespace(_fds={})
+
+    def register_event_handler(self, name, f):
+        self.on[name] = f
+
+
+import types
+prt = Prt()
+raw = prt.conf.raw
+jf.load_config(prt)
+prt.on['klippy:ready']()
+frozen = gc.get_freeze_count()
+one, two = copy.deepcopy(prt.conf.get_status(1)), copy.deepcopy(prt.conf.get_status(2))
+ok('standing still: all macros share one copy of the config', one['config'] is two['config'] and one['config'] == raw)
+ok('standing still: and it is not the one of Klipper', one['config'] is not raw and one['config']['printer'] is not raw['printer'])
+ok('standing still: the small parts are still copied', one['warnings'] is not two['warnings'])
+ok('standing still: web pages can still read it', jr.json.loads(jr.json.dumps(one))['config'] == raw)
+raw['extruder'] = {'max_temp': 300}
+ok('standing still: what comes later is in it', 'extruder' in prt.conf.get_status(3)['config'])
+prt.on['klippy:disconnect']()
+ok('standing still: what was there is skipped, until a restart', frozen > 1000 and gc.get_freeze_count() == 0)
+
 # put it back
 home = root + '/usr/data/JaCaL-Klipper-Suite'
 root, conf = fake('/usr/data/printer_data')

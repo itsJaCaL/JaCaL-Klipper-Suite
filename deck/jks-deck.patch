@@ -24180,14 +24180,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..7f80f6d
+index 0000000..c412b31
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.16",
++    "version": "v0.7.17",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts

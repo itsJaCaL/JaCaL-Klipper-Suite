@@ -2,6 +2,17 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.17: no more "Timer too close" from JKS on a slow pad
+
+**On a Nebula Pad or another rooted Creality: get this one, and run the installer again.** The Update button alone is not enough for this fix.
+
+- **JKS could make a slow pad stand still for a moment**, and Klipper then stops with `Timer too close` (Creality shows it as `key90`). Mostly at the start of a print, sometimes in the middle.
+- Klipper copied the whole config for every macro that looks at it, and JKS is most of that config. Now all macros share one copy.
+- Klipper also looked through everything JKS loaded each time it cleaned up its memory. Now it skips that part.
+- The fix is in the small helper that the installer puts next to Klipper's own files (`jks_fast.py`).
+- Measured on a slow pad: such a macro went from 38 to less than 1 millisecond, a clean-up from 26 to less than 1. Not yet proven on a Nebula Pad.
+- On a Raspberry Pi or a PC nothing changes.
+
 ## 0.7.16: a short Calibrate page in JKS Deck
 
 Tested in a browser on a PC, in PC, tablet and phone sizes. Not on a real printer yet.

@@ -4,10 +4,18 @@ Klipper translates every macro again at every start. On a slow pad that takes mi
 time. This keeps the translated macros in a file, so only a macro that changed is translated again. It changes nothing
 about what a macro does. tools/jks_root.py copies it next to Klipper's own extras.
 
-It also keeps an older Klipper from stopping when a program hangs up at the moment Klipper wants to answer it.
+It also keeps Klipper from standing still while it runs, which a slow pad answers with "Timer too close":
+- Klipper copies the whole config for every macro that looks at it. With JKS that took a pad a fifth of a second, many
+  times in a row at the start of a print. Here all macros share one copy.
+- Now and then Klipper looks through everything in its memory for things to throw away. What is there after the start
+  stays until Klipper restarts, so here it skips that part.
+
+And it keeps an older Klipper from stopping when a program hangs up at the moment Klipper wants to answer it.
 
     python3 jks_fast.py KLIPPY_FOLDER CONFIG CACHE     translate all macros of a config beforehand
 """
+import copy
+import gc
 import hashlib
 import importlib.util
 import logging
@@ -67,6 +75,31 @@ class Cache:
                 pass
 
 
+class Shared(dict):
+    """A part of the config that is not copied again for every macro."""
+    def __deepcopy__(self, memo):
+        return self
+
+
+class Config:
+    """Answers for Klipper's configfile. The macros get a copy of their own, so none can change what Klipper has."""
+    def __init__(self, was):
+        self.was, self.known = was, {}
+
+    def get_status(self, eventtime=None):
+        res = dict(self.was(eventtime))
+        for part in ('config', 'settings'):
+            now = res.get(part)
+            if type(now) is not dict:
+                continue
+            seen, size, mine = self.known.get(part, (None, 0, None))
+            if seen is not now or size != len(now):      # Klipper fills it in while it starts
+                mine = Shared(copy.deepcopy(now))
+                self.known[part] = (now, len(now), mine)
+            res[part] = mine
+        return res
+
+
 class Gone:
     """Stands in for a program that hung up."""
     def read_callback(self, eventtime):
@@ -90,11 +123,25 @@ class Fast:
         reactor = printer.get_reactor()
         if type(getattr(reactor, '_fds', None)) is dict:
             reactor._fds = Fds(reactor._fds)
+        self.printer = printer
         printer.register_event_handler('klippy:ready', self.ready)
+        printer.register_event_handler('klippy:disconnect', self.bye)
 
     def ready(self):
         logging.info('jks_fast: %d macros, %d translated now', len(self.cache.used), self.cache.new)
         self.cache.save()
+        config = self.printer.lookup_object('configfile', None)
+        if hasattr(config, 'get_status'):
+            config.get_status = Config(config.get_status).get_status
+            config.get_status()
+        if hasattr(gc, 'freeze'):
+            gc.collect()
+            gc.freeze()
+
+    def bye(self):
+        # a restart throws all of it away
+        if hasattr(gc, 'unfreeze'):
+            gc.unfreeze()
 
 
 def load_config(config):
