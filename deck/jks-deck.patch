@@ -11383,10 +11383,10 @@ index 0000000..2172f59
 +</style>
 diff --git a/src/components/jks/JksTestPanel.vue b/src/components/jks/JksTestPanel.vue
 new file mode 100644
-index 0000000..10f1198
+index 0000000..e2de2a3
 --- /dev/null
 +++ b/src/components/jks/JksTestPanel.vue
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,251 @@
 +<template>
 +    <panel :icon="icon" :title="title" card-class="jks-test-panel">
 +        <template #buttons>
@@ -11555,7 +11555,8 @@ index 0000000..10f1198
 +    /** Before a test starts you can also say that you did it yourself, on a printer that was set up before JKS */
 +    get canTick(): boolean {
 +        if (!this.test || this.test.done || this.list || this.run || this.model.pending) return false
-+        if (this.printerIsPrinting || this.asked) return false
++        // drying is kept per filament, and has no tick of its own
++        if (this.printerIsPrinting || this.asked || this.test.key === 'dry') return false
 +
 +        return this.prompt ? this.fresh : !this.waiting
 +    }
@@ -15302,10 +15303,10 @@ index 0000000..8ab087a
 +}
 diff --git a/src/jks/calibrate.ts b/src/jks/calibrate.ts
 new file mode 100644
-index 0000000..075191e
+index 0000000..4d5bbe6
 --- /dev/null
 +++ b/src/jks/calibrate.ts
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,434 @@
 +/**
 + * The Calibrate page: which tests there are, what is ticked, what JKS is doing and what it waits for.
 + * Everything comes from Klipper: _JKS_CAL_TESTS (JKS Macro 0.7.0 or newer), _JKS_SWAPS and [save_variables].
@@ -15326,6 +15327,15 @@ index 0000000..075191e
 +    /** runs and saves without asking anything */
 +    alone: boolean
 +    command: string
++    /** can run in a list, one after the other */
++    listed?: boolean
++}
++
++/** Tests that belong together on the Calibrate page */
++export interface JksSection {
++    key: string
++    title: string
++    tests: JksTest[]
 +}
 +
 +export interface JksList {
@@ -15377,8 +15387,126 @@ index 0000000..075191e
 +                group: !main ? 'extra' : FILAMENT.has(key) ? 'filament' : 'printer',
 +                done: done.includes(key),
 +                alone: alone.includes(key),
++                listed: true,
 +            } as JksTest
 +        })
++}
++
++/** Tests that JKS only has in its menus: [key, name, command that opens it]. They all explain first, nothing moves. */
++const MENU_ONLY: [string, string, string][] = [
++    ['fans', 'Fans and heaters check', '_JKS_CAL_FANS'],
++    ['current', 'Motor currents', '_JKS_CAL_CURRENT'],
++    ['sensorless', 'Sensorless homing', '_JKS_CAL_SG'],
++    ['endstop_phase', 'Endstop phase', '_JKS_CAL_PHASE'],
++    ['tools', 'Second nozzle offset', '_JKS_CAL_TOOLS'],
++    ['probe_xy', 'Probe X and Y offset', '_JKS_CAL_PROBE_XY'],
++    ['z_strip', 'Z offset strip', '_JKS_CAL_Z_STRIP'],
++    ['flatness', 'Bed flatness report', '_JKS_CAL_FLATNESS'],
++    ['belts', 'Belts and motor sync', '_JKS_BELTS'],
++    ['scv', 'Corner speed', '_JKS_CAL_SCV'],
++    ['dry', 'Dry the filament', 'JKS_DRY'],
++    ['diameter', 'Filament diameter', '_JKS_CAL_DIAMETER'],
++    ['pa_tower', 'Pressure advance tower', '_JKS_CAL_PA_TOWER'],
++    ['colors', 'Color change (how much to purge)', '_JKS_CAL_COLORS'],
++]
++
++/** The same rules as the menus of JKS, for this printer */
++function hasPart(key: string, printer: Dict): boolean {
++    const hw = macroOf(printer, '_JKS_HW')
++    const settings = settingsOf(printer)
++    switch (key) {
++        case 'sensorless':
++            return ['stepper_x', 'stepper_y'].some((name) =>
++                String(asDict(settings[name]).endstop_pin ?? '').includes('virtual_endstop')
++            )
++        case 'tools':
++            return 'extruder1' in settings
++        case 'probe_xy':
++            return !!hw.probe && hw.probe !== 'none'
++        case 'flatness':
++            return !!hw.has_mesh
++        case 'colors':
++            return hw.mmu_type === 'happy_hare'
++        default:
++            return true
++    }
++}
++
++/** The tests that are not in the list of JKS */
++export function menuTests(printer: Dict): JksTest[] {
++    const listed = asList(macroOf(printer, '_JKS_CAL_TESTS').order)
++    if (!listed.length) return []
++    const settings = settingsOf(printer)
++    const vars = asDict(asDict(printer.save_variables).variables)
++    const done = asList(vars.jks_cal_done)
++    const dried = asList(vars.jks_dry_done).includes(String(vars.jks_material || 'PLA').toUpperCase())
++    const isDone = (key: string): boolean => {
++        if (key === 'dry') return dried
++        if (key === 'pa_tower' && done.includes('pa')) return true
++        if (key === 'scv' && 'jks_scv' in vars) return true
++
++        return done.includes(key) || (key === 'belts' && Object.keys(asDict(vars.jks_belts)).length > 0)
++    }
++
++    return MENU_ONLY.filter(
++        ([key, , command]) =>
++            !listed.includes(key) && `gcode_macro ${command.toLowerCase()}` in settings && hasPart(key, printer)
++    ).map(([key, label, command]) => ({
++        key,
++        label,
++        command,
++        group: 'extra' as const,
++        done: isDone(key),
++        alone: false,
++        listed: false,
++    }))
++}
++
++/** What goes together, in the order you do it. A test of a newer JKS that is not here yet goes where its kind is. */
++const SECTIONS: { key: string; title: string; kind?: JksTest['group']; tests: string }[] = [
++    {
++        key: 'basics',
++        title: 'Printer basics',
++        kind: 'printer',
++        tests: 'hardware fans pid extruder current sensorless endstop_phase tools',
++    },
++    {
++        key: 'bed',
++        title: 'Bed and first layer',
++        tests: 'eddy probe_xy level z_offset z_strip twist first_layer flatness soak drift',
++    },
++    { key: 'speed', title: 'Speed and ringing', tests: 'belts shaper speed scv' },
++    {
++        key: 'filament',
++        title: 'Filament',
++        kind: 'filament',
++        tests: 'dry diameter temp max_flow pa flow retract bridge',
++    },
++    {
++        key: 'fine',
++        title: 'Fine tuning',
++        kind: 'extra',
++        tests: 'pa_tower pa_smooth apa safc retract_speed overhang overhang_speed min_layer ironing scarf',
++    },
++    { key: 'size', title: 'Size and fit', tests: 'size holes dims fit skew' },
++    { key: 'changer', title: 'Filament changer', tests: 'mmu gates swaps colors' },
++]
++
++/** Every test once, in groups */
++export function buildSections(tests: JksTest[], material: string): JksSection[] {
++    const known = SECTIONS.flatMap((section) => section.tests.split(' '))
++
++    return SECTIONS.map(({ key, title, kind, tests: names }) => ({
++        key,
++        title: ['filament', 'fine'].includes(key) ? `${title}: ${material}` : title,
++        tests: [
++            ...names
++                .split(' ')
++                .map((name) => tests.find((test) => test.key === name))
++                .filter((test): test is JksTest => !!test),
++            ...tests.filter((test) => test.group === kind && !known.includes(test.key)),
++        ],
++    })).filter((section) => section.tests.length)
 +}
 +
 +export function buildList(printer: Dict): JksList | null {
@@ -15479,8 +15607,11 @@ index 0000000..075191e
 +    const tests = buildTests(printer)
 +    const want = command.trim()
 +    if (!tests.length) return ''
-+    if (/^(JKS_CALIBRATE|_JKS_CAL_SELECT|_JKS_CAL_MENU( GROUP=\w+)?)$/.test(want)) return '/calibrate'
-+    const test = tests.find((item) => item.command === want || openCommand(item, printer) === want)
++    if (/^(JKS_CALIBRATE|_JKS_CAL_(SELECT|MORE|MORE_MACHINE|MENU( GROUP=\w+)?))$/.test(want)) return '/calibrate'
++    // drying has its own place on other pages
++    const test = [...tests, ...menuTests(printer).filter(({ key }) => key !== 'dry')].find(
++        (item) => item.command === want || openCommand(item, printer) === want
++    )
 +
 +    return test ? `/calibrate?test=${test.key}` : ''
 +}
@@ -20921,10 +21052,10 @@ index 0a6b3da..18f1b49 100644
              "LockSlidersDelayDescription": "Sliders will lock after a given delay. If set to 0 or left blank, sliders will only lock on page change/reload.",
 diff --git a/src/pages/Calibrate.vue b/src/pages/Calibrate.vue
 new file mode 100644
-index 0000000..fb1c512
+index 0000000..64a418f
 --- /dev/null
 +++ b/src/pages/Calibrate.vue
-@@ -0,0 +1,626 @@
+@@ -0,0 +1,759 @@
 +<template>
 +    <div class="jks-calibrate">
 +        <v-row v-if="!tests.length">
@@ -20977,92 +21108,125 @@ index 0000000..fb1c512
 +                </panel>
 +            </v-col>
 +        </v-row>
++        <div v-if="tests.length" class="d-flex flex-wrap align-center jks-calibrate__bar mb-3">
++            <span class="text-body-1 flex-grow-1 jks-calibrate__loaded">{{ model.material }} loaded</span>
++            <v-btn
++                v-for="[key, label] in views"
++                :key="key"
++                class="text-none"
++                :color="view === key ? 'primary' : ''"
++                :aria-pressed="String(view === key)"
++                @click="show(key)">
++                {{ label }}
++            </v-btn>
++            <v-btn
++                class="text-none"
++                :color="several ? 'primary' : ''"
++                :aria-pressed="String(several)"
++                :disabled="locked && !several"
++                @click="several = !several">
++                Run several
++            </v-btn>
++        </div>
 +        <v-row v-if="tests.length" class="mt-0">
 +            <v-col cols="12" md="5" lg="4">
-+                <panel v-if="!several" :icon="mdiFormatListChecks" title="Tests" card-class="jks-list-panel">
-+                    <v-card-text>
-+                        <div v-for="group in mainGroups" :key="group.title" class="mb-3">
-+                            <div class="text--secondary mb-1">{{ group.title }}</div>
-+                            <button
-+                                v-for="test in group.tests"
-+                                :key="test.key"
-+                                type="button"
-+                                class="jks-row"
-+                                :class="{ 'jks-row--on': current && current.key === test.key }"
-+                                :aria-pressed="String(!!current && current.key === test.key)"
-+                                :disabled="locked"
-+                                @click="open(test)">
-+                                <span>{{ test.label }}</span>
-+                                <v-icon v-if="test.done" small color="success" aria-label="Done">
-+                                    {{ mdiCheckCircle }}
-+                                </v-icon>
-+                                <span v-else-if="next && next.key === test.key" class="text--secondary">next</span>
-+                            </button>
-+                            <button
-+                                v-if="group.dry"
-+                                type="button"
-+                                class="jks-row"
-+                                :disabled="locked"
-+                                @click="other('JKS_DRY')">
-+                                <span>Dry the filament</span>
-+                                <v-icon v-if="dryDone" small color="success" aria-label="Done">
-+                                    {{ mdiCheckCircle }}
-+                                </v-icon>
-+                            </button>
-+                        </div>
-+                        <button type="button" class="jks-row" :aria-expanded="String(more)" @click="more = !more">
-+                            <span>More tests</span>
-+                            <v-icon small>{{ more ? mdiChevronUp : mdiChevronDown }}</v-icon>
-+                        </button>
-+                        <template v-if="more">
-+                            <button
-+                                v-for="test in extras"
-+                                :key="test.key"
-+                                type="button"
-+                                class="jks-row"
-+                                :class="{ 'jks-row--on': current && current.key === test.key }"
-+                                :aria-pressed="String(!!current && current.key === test.key)"
-+                                :disabled="locked"
-+                                @click="open(test)">
-+                                <span>{{ test.label }}</span>
-+                                <v-icon v-if="test.done" small color="success" aria-label="Done">
-+                                    {{ mdiCheckCircle }}
-+                                </v-icon>
-+                            </button>
-+                            <button
-+                                v-for="item in menus"
-+                                :key="item.command"
-+                                type="button"
-+                                class="jks-row"
-+                                :disabled="locked"
-+                                @click="other(item.command)">
-+                                <span>{{ item.label }}</span>
-+                            </button>
-+                        </template>
-+                        <v-btn large outlined block class="text-none mt-4" :disabled="locked" @click="several = true">
-+                            Run several in a row
++                <panel v-if="nextOnTop" :icon="mdiArrowRightCircleOutline" title="Next" card-class="jks-next-panel">
++                    <v-card-text class="d-flex align-center jks-now">
++                        <span class="flex-grow-1">{{ nextTest.label }}</span>
++                        <v-btn large color="primary" class="text-none" :disabled="locked" @click="open(nextTest)">
++                            Start
 +                        </v-btn>
 +                    </v-card-text>
 +                </panel>
-+                <panel v-else :icon="mdiFormatListChecks" title="Pick your tests" card-class="jks-pick-panel">
-+                    <v-card-text>
-+                        <div v-for="group in groups" :key="group.title" class="mb-4">
-+                            <div class="d-flex align-center mb-1">
-+                                <span class="text-subtitle-1 flex-grow-1">{{ group.title }}</span>
-+                                <v-btn small text @click="tickGroup(group.tests)">
-+                                    {{ allTicked(group.tests) ? 'Untick' : 'Tick all' }}
-+                                </v-btn>
-+                            </div>
-+                            <div v-for="test in group.tests" :key="test.key" class="d-flex align-center jks-test">
-+                                <v-checkbox
-+                                    v-model="ticked"
-+                                    :value="test.key"
-+                                    :label="test.label"
-+                                    hide-details
-+                                    class="mt-0 pt-0 flex-grow-1" />
-+                                <v-icon v-if="test.done" small color="success" class="mr-2" title="Done">
-+                                    {{ mdiCheckCircle }}
++                <panel v-if="!several" :icon="mdiFormatListChecks" title="Tests" card-class="jks-list-panel">
++                    <v-card-text class="py-2">
++                        <!-- a phone has room for the groups, or for one group -->
++                        <button
++                            v-if="phone && openGroup"
++                            type="button"
++                            class="jks-row jks-row--group"
++                            @click="section = ''">
++                            <v-icon>{{ mdiArrowLeft }}</v-icon>
++                            <span class="flex-grow-1">{{ openGroup.title }}</span>
++                            <span class="text--secondary">All groups</span>
++                        </button>
++                        <div v-for="group in shownSections" :key="group.key" class="jks-group">
++                            <button
++                                v-if="!(phone && openGroup)"
++                                type="button"
++                                class="jks-row jks-row--group"
++                                :aria-expanded="String(section === group.key)"
++                                @click="toggle(group.key)">
++                                <v-icon>{{ icons[group.key] }}</v-icon>
++                                <span class="flex-grow-1">{{ group.title }}</span>
++                                <span
++                                    :class="count(group) === group.tests.length ? 'success--text' : 'text--secondary'">
++                                    {{ count(group) }} of {{ group.tests.length }}
++                                </span>
++                                <v-icon small>
++                                    {{
++                                        phone ? mdiChevronRight : section === group.key ? mdiChevronUp : mdiChevronDown
++                                    }}
 +                                </v-icon>
++                            </button>
++                            <div v-if="section === group.key" class="jks-group__tests">
++                                <button
++                                    v-for="test in group.tests"
++                                    :key="test.key"
++                                    type="button"
++                                    class="jks-row"
++                                    :class="{ 'jks-row--on': current && current.key === test.key }"
++                                    :aria-pressed="String(!!current && current.key === test.key)"
++                                    :disabled="locked"
++                                    @click="open(test)">
++                                    <span>{{ test.label }}</span>
++                                    <v-icon v-if="test.done" small color="success" aria-label="Done">
++                                        {{ mdiCheckCircle }}
++                                    </v-icon>
++                                    <span v-else-if="nextTest && nextTest.key === test.key" class="text--secondary">
++                                        next
++                                    </span>
++                                </button>
++                                <button
++                                    v-if="group.key === 'basics' && undone"
++                                    type="button"
++                                    class="jks-row"
++                                    :disabled="locked"
++                                    @click="other('_JKS_CAL_MARK_MACHINE')">
++                                    <span>Tick what was done before JKS</span>
++                                </button>
++                            </div>
++                        </div>
++                    </v-card-text>
++                </panel>
++                <panel v-else :icon="mdiFormatListChecks" title="Pick your tests" card-class="jks-pick-panel">
++                    <v-card-text class="py-2">
++                        <div v-for="group in groups" :key="group.key" class="jks-group">
++                            <button
++                                type="button"
++                                class="jks-row jks-row--group"
++                                :aria-expanded="String(section === group.key)"
++                                @click="toggle(group.key)">
++                                <v-icon>{{ icons[group.key] }}</v-icon>
++                                <span class="flex-grow-1">{{ group.title }}</span>
++                                <span class="text--secondary">{{ countTicked(group.tests) }} ticked</span>
++                                <v-icon small>{{ section === group.key ? mdiChevronUp : mdiChevronDown }}</v-icon>
++                            </button>
++                            <div v-if="section === group.key" class="jks-group__tests">
++                                <v-btn small text class="text-none ml-1" @click="tickGroup(group.tests)">
++                                    {{ allTicked(group.tests) ? 'Untick all' : 'Tick all' }}
++                                </v-btn>
++                                <div v-for="test in group.tests" :key="test.key" class="d-flex align-center jks-test">
++                                    <v-checkbox
++                                        v-model="ticked"
++                                        :value="test.key"
++                                        :label="test.label"
++                                        hide-details
++                                        class="mt-0 pt-0 pl-2 flex-grow-1" />
++                                    <v-icon v-if="test.done" small color="success" class="mr-3" title="Done">
++                                        {{ mdiCheckCircle }}
++                                    </v-icon>
++                                </div>
 +                            </div>
 +                        </div>
 +                    </v-card-text>
@@ -21088,7 +21252,10 @@ index 0000000..fb1c512
 +                </panel>
 +            </v-col>
 +            <v-col ref="test" cols="12" md="7" lg="8" class="jks-calibrate__test">
++                <jks-results v-if="view === 'results'" :model="model" />
++                <jks-history v-else-if="view === 'history'" />
 +                <jks-test-panel
++                    v-else-if="showTest"
 +                    :prompt="shownPrompt"
 +                    :test="current"
 +                    :next="following"
@@ -21114,8 +21281,8 @@ index 0000000..fb1c512
 +                </panel>
 +            </v-col>
 +        </v-row>
-+        <v-row class="mt-0">
-+            <v-col v-if="!tests.length" cols="12" lg="7">
++        <v-row v-if="!tests.length" class="mt-0">
++            <v-col cols="12" lg="7">
 +                <panel :icon="mdiFormatListChecks" title="Calibration steps" card-class="jks-steps-panel">
 +                    <v-card-text>
 +                        Update JKS on this printer to version 0.7.0 to run several tests in a row. One at a time works
@@ -21143,11 +21310,8 @@ index 0000000..fb1c512
 +                    </v-list>
 +                </panel>
 +            </v-col>
-+            <v-col cols="12" :lg="tests.length ? 7 : 5">
++            <v-col cols="12" lg="5">
 +                <jks-results :model="model" />
-+                <jks-history v-if="!tests.length" />
-+            </v-col>
-+            <v-col v-if="tests.length" cols="12" lg="5">
 +                <jks-history />
 +            </v-col>
 +        </v-row>
@@ -21157,16 +21321,25 @@ index 0000000..fb1c512
 +<script lang="ts">
 +import { Component, Mixins, Ref, Watch } from 'vue-property-decorator'
 +import {
++    mdiAdjust,
++    mdiArrowLeft,
 +    mdiCheckCircle,
 +    mdiChevronDown,
++    mdiChevronRight,
 +    mdiChevronUp,
 +    mdiCircleOutline,
++    mdiCog,
 +    mdiFormatListChecks,
 +    mdiHandBackRight,
 +    mdiInformation,
++    mdiLayersOutline,
++    mdiPrinter3dNozzle,
 +    mdiProgressClock,
++    mdiRuler,
++    mdiSpeedometer,
 +    mdiArrowRightCircleOutline,
 +    mdiSwapHorizontal,
++    mdiViewWeek,
 +} from '@mdi/js'
 +import PromptMixin, { closedPrompt } from '@/components/mixins/prompt'
 +import Panel from '@/components/ui/Panel.vue'
@@ -21176,9 +21349,12 @@ index 0000000..fb1c512
 +import {
 +    belongsOnPage,
 +    buildHints,
++    buildSections,
 +    Hint,
++    JksSection,
 +    JksTest,
 +    listCommand,
++    menuTests,
 +    openCommand,
 +    runningTest,
 +    startsAtOnce,
@@ -21186,22 +21362,42 @@ index 0000000..fb1c512
 +} from '@/jks/calibrate'
 +
 +const ANSWER_MS = 6000
++const ICONS: Record<string, string> = {
++    basics: mdiCog,
++    bed: mdiLayersOutline,
++    speed: mdiSpeedometer,
++    filament: mdiPrinter3dNozzle,
++    fine: mdiAdjust,
++    size: mdiRuler,
++    changer: mdiViewWeek,
++}
++type View = 'test' | 'results' | 'history'
 +
 +@Component({ components: { Panel, JksResults, JksHistory, JksTestPanel } })
 +export default class PageCalibrate extends Mixins(PromptMixin) {
 +    @Ref('test') readonly testColumn!: HTMLElement | undefined
 +
++    mdiArrowLeft = mdiArrowLeft
++    mdiArrowRightCircleOutline = mdiArrowRightCircleOutline
 +    mdiChevronDown = mdiChevronDown
++    mdiChevronRight = mdiChevronRight
 +    mdiChevronUp = mdiChevronUp
 +    mdiInformation = mdiInformation
 +    mdiCheckCircle = mdiCheckCircle
 +    mdiCircleOutline = mdiCircleOutline
 +    mdiFormatListChecks = mdiFormatListChecks
 +    mdiSwapHorizontal = mdiSwapHorizontal
++    icons = ICONS
++    views: [View, string][] = [
++        ['results', 'Results'],
++        ['history', 'History'],
++    ]
 +
 +    ticked: string[] = []
 +    touched = false
-+    more = false
++    /** the group that is open, one at a time */
++    section = ''
++    view: View = 'test'
 +    several = false
 +    /** the test you picked */
 +    picked = ''
@@ -21221,36 +21417,73 @@ index 0000000..fb1c512
 +        return this.blocked || this.running || !!this.list
 +    }
 +
-+    get mainGroups(): { title: string; tests: JksTest[]; dry: boolean }[] {
-+        return this.groups
-+            .filter((group) => group.title !== 'Extra')
-+            .map((group) => ({ ...group, dry: group.title !== 'Printer' }))
++    get phone(): boolean {
++        return this.$vuetify.breakpoint.smAndDown
 +    }
 +
-+    get extras(): JksTest[] {
-+        return this.tests.filter((test) => test.group === 'extra')
++    /** Also the tests that JKS only has in its menus */
++    get every(): JksTest[] {
++        return [...this.tests, ...menuTests(this.printerState)]
 +    }
 +
-+    get menus(): { label: string; command: string }[] {
-+        const undone = this.tests.some((test) => test.group === 'printer' && !test.done)
-+
-+        return [
-+            { label: 'More filament tests', command: '_JKS_CAL_MORE' },
-+            { label: 'More printer checks', command: '_JKS_CAL_MORE_MACHINE' },
-+            ...(undone ? [{ label: 'Tick what was done before JKS', command: '_JKS_CAL_MARK_MACHINE' }] : []),
-+        ]
++    get sections(): JksSection[] {
++        return buildSections(this.every, this.model.material)
 +    }
 +
-+    get dryDone(): boolean {
-+        return this.model.steps.some((step) => step.key === 'dry' && step.done)
++    get openGroup(): JksSection | null {
++        return this.sections.find((group) => group.key === this.section) ?? null
++    }
++
++    get shownSections(): JksSection[] {
++        return this.phone && this.openGroup ? [this.openGroup] : this.sections
++    }
++
++    get undone(): boolean {
++        return this.tests.some((test) => test.group === 'printer' && !test.done)
++    }
++
++    /** On a phone the test is under the groups, so it only takes room when there is something to do */
++    get showTest(): boolean {
++        if (!this.phone) return true
++
++        return !!(this.picked || this.shownPrompt || this.running || this.list || this.waiting || this.asked)
++    }
++
++    get nextOnTop(): boolean {
++        return this.phone && !this.several && !this.openGroup && !this.showTest && !!this.nextTest && !this.blocked
++    }
++
++    count(group: JksSection): number {
++        return group.tests.filter((test) => test.done).length
++    }
++
++    countTicked(tests: JksTest[]): number {
++        return tests.filter((test) => this.ticked.includes(test.key)).length
++    }
++
++    toggle(key: string): void {
++        this.section = this.section === key ? '' : key
++    }
++
++    show(view: View): void {
++        this.view = this.view === view ? 'test' : view
++        if (this.view !== 'test') this.toTest()
++    }
++
++    get currentKey(): string {
++        return this.current?.key ?? ''
++    }
++
++    /** The group of the test you are on opens by itself. A phone shows all groups first. */
++    @Watch('currentKey', { immediate: true })
++    openItsGroup(key: string): void {
++        if (this.phone && !this.picked) return
++        const group = this.sections.find(({ tests }) => tests.some((test) => test.key === key))
++        if (group) this.section = group.key
 +    }
 +
 +    get hints(): Hint[] {
 +        return buildHints(this.printerState)
-+    }
-+
-+    get next(): JksTest | null {
-+        return this.nextTest
 +    }
 +
 +    get current(): JksTest | null {
@@ -21264,7 +21497,7 @@ index 0000000..fb1c512
 +        // a popup that belongs to no test in the list has a name of its own
 +        if (!key && this.shownPrompt) return null
 +
-+        return this.tests.find((test) => test.key === key) ?? (key ? null : this.nextTest)
++        return this.every.find((test) => test.key === key) ?? (key ? null : this.nextTest)
 +    }
 +
 +    /** The one after the test that is open */
@@ -21294,6 +21527,7 @@ index 0000000..fb1c512
 +    @Watch('shownPrompt', { immediate: true })
 +    newPrompt(prompt: PagePrompt | null): void {
 +        if (!prompt) return
++        this.view = 'test'
 +        closedPrompt.seen = this.promptAt
 +        if (!this.asked || this.promptAt === this.before) return
 +        this.firstAt = this.promptAt
@@ -21302,13 +21536,15 @@ index 0000000..fb1c512
 +
 +    @Watch('running')
 +    nowRunning(running: boolean): void {
-+        if (running) this.answered()
++        if (!running) return
++        this.view = 'test'
++        this.answered()
 +    }
 +
 +    /** /calibrate?test=pa, from a button on another page or in a popup */
 +    @Watch('$route.query.test', { immediate: true })
 +    fromLink(key: string | undefined): void {
-+        const test = this.tests.find((item) => item.key === key)
++        const test = this.every.find((item) => item.key === key)
 +        if (!key) return
 +        this.$router.replace('/calibrate').catch(() => {})
 +        // in a list, Back goes from a part of the test to its start
@@ -21328,6 +21564,7 @@ index 0000000..fb1c512
 +
 +    /** Pick a test: it says what it does. Those that move at once wait for Start. */
 +    open(test: JksTest): void {
++        this.view = 'test'
 +        this.picked = test.key
 +        if (startsAtOnce(openCommand(test, this.printerState))) {
 +            if (this.showDialog) this.closePrompt()
@@ -21352,6 +21589,7 @@ index 0000000..fb1c512
 +
 +    /** A menu or a test that has no place in the list */
 +    other(command: string): void {
++        this.view = 'test'
 +        this.picked = ''
 +        this.ask(command)
 +        this.toTest()
@@ -21373,6 +21611,7 @@ index 0000000..fb1c512
 +    }
 +
 +    runList(command: string): void {
++        this.view = 'test'
 +        this.several = false
 +        this.picked = ''
 +        this.ask(command)
@@ -21380,7 +21619,7 @@ index 0000000..fb1c512
 +    }
 +
 +    swapStep(step: { key: string; command: string }): void {
-+        const test = this.tests.find((item) => item.key === step.key)
++        const test = this.every.find((item) => item.key === step.key)
 +        if (test) this.open(test)
 +        else this.send(step.command)
 +    }
@@ -21388,16 +21627,14 @@ index 0000000..fb1c512
 +    /** On a phone the test is under the list */
 +    async toTest(): Promise<void> {
 +        await this.$nextTick()
-+        if (this.$vuetify.breakpoint.smAndDown) this.$vuetify.goTo(this.testColumn as HTMLElement, { offset: 8 })
++        if (this.phone) this.$vuetify.goTo(this.testColumn as HTMLElement, { offset: 8 })
 +    }
 +
-+    get groups(): { title: string; tests: JksTest[] }[] {
-+        const of = (group: string): JksTest[] => this.tests.filter((test) => test.group === group)
-+        return [
-+            { title: 'Printer', tests: of('printer') },
-+            { title: this.model.material, tests: of('filament') },
-+            { title: 'Extra', tests: of('extra') },
-+        ].filter((group) => group.tests.length)
++    /** What can run in a list */
++    get groups(): JksSection[] {
++        return this.sections
++            .map((group) => ({ ...group, tests: group.tests.filter((test) => test.listed) }))
++            .filter((group) => group.tests.length)
 +    }
 +
 +    get busy(): boolean {
@@ -21532,6 +21769,33 @@ index 0000000..fb1c512
 +    border-radius: 6px;
 +    text-align: left;
 +    color: inherit;
++}
++.jks-row--group {
++    justify-content: flex-start;
++    font-weight: 500;
++    padding-left: 4px;
++}
++.jks-group + .jks-group {
++    border-top: 1px solid rgba(128, 128, 128, 0.25);
++}
++.jks-group__tests {
++    padding: 0 0 8px 24px;
++}
++.jks-calibrate__bar {
++    gap: 8px;
++}
++/* a phone: the buttons in one row. With a mouse: a whole group fits on the screen. */
++@media (max-width: 599px) {
++    .jks-calibrate__loaded {
++        flex-basis: 100%;
++    }
++}
++@media (min-width: 960px) and (pointer: fine) {
++    .jks-row {
++        min-height: 36px;
++        padding-top: 3px;
++        padding-bottom: 3px;
++    }
 +}
 +.jks-row:hover:not(:disabled) {
 +    background: rgba(128, 128, 128, 0.15);
@@ -23916,14 +24180,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..64cfae7
+index 0000000..7f80f6d
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.15",
++    "version": "v0.7.16",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
@@ -25068,16 +25332,17 @@ index 0000000..43c296c
 +})
 diff --git a/tests/jks/calibrate.spec.ts b/tests/jks/calibrate.spec.ts
 new file mode 100644
-index 0000000..9395971
+index 0000000..2908a96
 --- /dev/null
 +++ b/tests/jks/calibrate.spec.ts
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,257 @@
 +import { describe, expect, it } from 'vitest'
 +import { buildModel } from '@/jks/model'
 +import {
 +    belongsOnPage,
 +    buildHints,
 +    buildList,
++    buildSections,
 +    buildSwap,
 +    buildTests,
 +    calibratePage,
@@ -25085,6 +25350,7 @@ index 0000000..9395971
 +    isLastWord,
 +    listCommand,
 +    macroOf,
++    menuTests,
 +    openCommand,
 +    runningTest,
 +    startsAtOnce,
@@ -25165,6 +25431,70 @@ index 0000000..9395971
 +            ],
 +        })
 +        expect(buildSwap(printer({ jks_swap: { names: ['bed'], todo: ['pid'] } }))).toBeNull()
++    })
++})
++
++describe('Groups on the Calibrate page', () => {
++    const MENU =
++        '_jks_cal_fans _jks_cal_current _jks_cal_sg _jks_cal_phase _jks_cal_tools _jks_cal_probe_xy _jks_cal_z_strip _jks_cal_flatness _jks_belts _jks_cal_scv jks_dry _jks_cal_diameter _jks_cal_pa_tower _jks_cal_colors'
++    const full = (settings: Dict = {}, hw: Dict = {}, vars: Dict = {}): Dict => {
++        const keys = Object.keys(demo.tests.tests)
++        const order = [...keys, 'from_the_future']
++        const tests = { ...demo.tests.tests, from_the_future: ['Later', '_JKS_LATER', false] }
++        const macros = Object.fromEntries(MENU.split(' ').map((name) => [`gcode_macro ${name}`, {}]))
++
++        return printer(vars, {
++            'gcode_macro _jks_cal_tests': { ...demo.tests, order, tests, here: order },
++            'gcode_macro _JKS_HW': { probe: 'cartographer', has_mesh: true, mmu_type: 'happy_hare', ...hw },
++            configfile: { settings: { ...macros, ...settings } },
++        })
++    }
++    const sections = (state: Dict) => buildSections([...buildTests(state), ...menuTests(state)], 'PETG')
++    const all = (state: Dict) => sections(state).flatMap(({ tests }) => tests.map(({ key }) => key))
++
++    it('has every test exactly once, also one it does not know', () => {
++        const state = full({ extruder1: {}, stepper_x: { endstop_pin: 'tmc2209_stepper_x:virtual_endstop' } })
++        const keys = all(state)
++        expect(new Set(keys).size).toBe(keys.length)
++        const known = [...buildTests(state), ...menuTests(state)].map(({ key }) => key)
++        expect([...keys].sort()).toEqual([...known].sort())
++        expect(menuTests(state)).toHaveLength(14)
++        expect(
++            sections(state)
++                .find(({ key }) => key === 'fine')
++                ?.tests.at(-1)?.key
++        ).toBe('from_the_future')
++        expect(sections(state).map(({ title }) => title)).toContain('Filament: PETG')
++    })
++
++    it('leaves out what this printer does not have', () => {
++        const keys = all(full({}, { probe: 'none', has_mesh: false, mmu_type: '' }))
++        for (const key of ['tools', 'sensorless', 'probe_xy', 'flatness', 'colors']) expect(keys).not.toContain(key)
++        expect(menuTests(printer())).toEqual([])
++        expect(menuTests({})).toEqual([])
++    })
++
++    it('knows what is done', () => {
++        const done = (vars: Dict) =>
++            menuTests(full({}, {}, vars))
++                .filter((test) => test.done)
++                .map(({ key }) => key)
++        expect(done({})).toEqual([])
++        expect(done({ jks_dry_done: ['PETG'], jks_belts: { a: 110 }, jks_cal_done: ['pa', 'fans'] })).toEqual([
++            'fans',
++            'belts',
++            'dry',
++            'pa_tower',
++        ])
++        expect(done({ jks_dry_done: ['PLA'] })).toEqual([])
++        expect(done({ jks_scv: 8 })).toEqual(['scv'])
++    })
++
++    it('opens the groups instead of the long menus', () => {
++        expect(calibratePage('_JKS_CAL_MORE', full())).toBe('/calibrate')
++        expect(calibratePage('_JKS_CAL_MORE_MACHINE', full())).toBe('/calibrate')
++        expect(calibratePage('_JKS_BELTS', full())).toBe('/calibrate?test=belts')
++        expect(calibratePage('JKS_DRY', full())).toBe('')
 +    })
 +})
 +
@@ -29818,10 +30148,10 @@ index 0000000..21f274e
 +}
 diff --git a/tools/fake_moonraker.mjs b/tools/fake_moonraker.mjs
 new file mode 100644
-index 0000000..9f1d69c
+index 0000000..9c37b6b
 --- /dev/null
 +++ b/tools/fake_moonraker.mjs
-@@ -0,0 +1,799 @@
+@@ -0,0 +1,803 @@
 +// A stand-in for Moonraker and Klipper, to look at Mainsail without a printer.
 +//   node tools/fake_moonraker.mjs dist 7180        then open http://localhost:7180
 +// Files and settings live in memory only. G-code is printed here, not run.
@@ -29970,6 +30300,10 @@ index 0000000..9f1d69c
 +    for (const [name, values] of Object.entries(demoSettings)) objects[`gcode_macro ${name}`] = values
 +    settings['gcode_macro _jks_settings'] = {}
 +    settings.heater_bed.control = 'pid'
++    for (const name of 'FANS CURRENT SG PHASE TOOLS PROBE_XY Z_STRIP FLATNESS SCV DIAMETER PA_TOWER COLORS'.split(' '))
++        settings[`gcode_macro _jks_cal_${name.toLowerCase()}`] = {}
++    settings['gcode_macro _jks_belts'] = {}
++    Object.assign(objects['gcode_macro _JKS_HW'], { probe: 'cartographer', has_mesh: true })
 +}
 +
 +// ACCEL=1: with an accelerometer, so the input shaper starts to move as soon as it is asked

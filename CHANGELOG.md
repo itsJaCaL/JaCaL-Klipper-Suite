@@ -2,6 +2,18 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.16: a short Calibrate page in JKS Deck
+
+Tested in a browser on a PC, in PC, tablet and phone sizes. Not on a real printer yet.
+
+- **All tests are in seven groups**: printer basics, bed and first layer, speed and ringing, filament, fine tuning, size and fit, and filament changer. Only one group is open at a time, and each one says how many you have done.
+- Every test is there once. "More tests" and the two long "More" menus are gone from the page. The Back buttons go to the groups too.
+- You only see the tests that your printer can do.
+- On a phone your next test is on top with its Start button, and then the groups.
+- **Results**, **History** and **Run several** are buttons at the top.
+- In Mainsail and Fluidd the menus stay as they were.
+- Update: **jks** and **JKS Deck** in the update list. Klipper restarts.
+
 ## 0.7.15: the Happy Hare guide does every selector, and keeps the toolhead numbers
 
 Tested on made-up changers with Happy Hare 3 and 4, not on a real one yet.
