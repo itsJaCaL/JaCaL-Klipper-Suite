@@ -2,6 +2,13 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.20: the JKS box shows its progress again
+
+- **The JKS box on your own board shows the progress blocks and "9 of 13 done" again.** In 0.7.19 they could be squeezed away or run off the edge when the box was about half the screen wide. The blocks are now on the left and the buttons on the right.
+- The title of the JKS box is no longer cut off.
+- The Print and JKS boxes need less height when you make them small.
+- After updating JKS Deck, reload the page.
+
 ## 0.7.19: every box fills up, and a temperature you type needs Enter
 
 Tested in a browser on a PC, with a demo printer. Not on a real printer yet.

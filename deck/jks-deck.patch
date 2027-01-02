@@ -7009,10 +7009,10 @@ index 0000000..b535e6e
 +}
 diff --git a/src/assets/styles/looks/own.css b/src/assets/styles/looks/own.css
 new file mode 100644
-index 0000000..da42524
+index 0000000..e072d87
 --- /dev/null
 +++ b/src/assets/styles/looks/own.css
-@@ -0,0 +1,645 @@
+@@ -0,0 +1,685 @@
 +/* A board the user made, see src/jks/ownBoard.ts and the page Edit look. Every box stands alone in its own place, and
 +   grows and shrinks with it. What does not fit scrolls. */
 +@media (min-width: 1100px) {
@@ -7106,9 +7106,6 @@ index 0000000..da42524
 +        display: flex;
 +        flex-direction: column;
 +    }
-+    .jks-look .deck-board--own .deck-box > * {
-+        flex-shrink: 0;
-+    }
 +    .jks-look .deck-board--own .deck-box :is(.deck-buttons, .deck-step) {
 +        flex: 1 0 auto;
 +        align-items: stretch;
@@ -7141,9 +7138,6 @@ index 0000000..da42524
 +        .deck-box
 +        > :is(.deck-bar:not(.deck-spool__bar), .deck-heat) {
 +        height: clamp(9px, 5cqh, 24px);
-+    }
-+    .jks-look .deck-board--own .deck-leds li {
-+        height: clamp(16px, 24cqh, 60px);
 +    }
 +    /* a few files: higher rows instead of an empty end */
 +    .jks-look .deck-board--own .deck-files {
@@ -7273,26 +7267,72 @@ index 0000000..da42524
 +        grid-area: 3 / 1;
 +    }
 +}
-+@container (min-width: 760px) {
++/* JKS: what is next and the lights on the left, the buttons on the right */
++@container (min-width: 520px) {
 +    .jks-look .deck-board--own .deck-box--jks {
-+        flex-direction: row;
++        display: grid;
++        grid-template-areas: 'title next face buttons' 'lights lights lights buttons' 'count count count buttons';
++        grid-template-rows: auto 1fr auto;
++        grid-template-columns: auto minmax(0, 1fr) auto auto;
 +        align-items: center;
-+        gap: 24px;
++        gap: 2px 14px;
 +    }
-+    .jks-look .deck-board--own .deck-box--jks .deck-buttons {
-+        flex: none;
++    .jks-look .deck-board--own .deck-box--jks > .deck-box__title {
++        grid-area: title;
++        min-width: max-content;
++        max-width: none;
++    }
++    .jks-look .deck-board--own .deck-box--jks > .deck-jks__next {
++        grid-area: next;
++    }
++    .jks-look .deck-board--own .deck-box--jks > .deck-face {
++        grid-area: face;
++    }
++    .jks-look .deck-board--own .deck-box--jks > .deck-jks__count {
++        grid-area: count;
++    }
++    .jks-look .deck-board--own .deck-box--jks > .deck-buttons {
++        grid-area: buttons;
 +        align-self: stretch;
 +        margin: 0;
 +    }
-+    .jks-look .deck-board--own .deck-box--jks .deck-leds {
-+        flex: 1;
++    .jks-look .deck-board--own .deck-box--jks > :is(.deck-leds, .deck-tests) {
++        grid-area: lights;
 +        margin-top: 0;
++    }
++    /* the lights get the height that is left */
++    .jks-look .deck-board--own .deck-box--jks > .deck-leds {
++        align-self: stretch;
++    }
++    .jks-look .deck-board--own .deck-leds li {
++        align-self: center;
++        height: 100%;
++        min-height: 16px;
++        max-height: 50px;
++    }
++    .jks-look.t-shape-open .deck-board--own .deck-leds li {
++        min-height: 8px;
++        max-height: 24px;
 +    }
 +    .jks-look .deck-board--own .deck-box--jks .deck-tests {
 +        display: flex;
-+        flex: 1;
 +        flex-wrap: wrap;
 +        gap: 0 18px;
++    }
++}
++/* low: one line less */
++@container (min-width: 850px) and (max-height: 140px) {
++    .jks-look .deck-board--own .deck-box--jks {
++        grid-template-areas: 'title next face buttons' 'lights lights count buttons';
++        grid-template-rows: auto 1fr;
++    }
++}
++/* very wide: all of it on one line */
++@container (min-width: 1000px) {
++    .jks-look .deck-board--own .deck-box--jks {
++        grid-template-areas: 'title next buttons face lights count';
++        grid-template-rows: minmax(0, 1fr);
++        grid-template-columns: auto auto auto auto minmax(0, 1fr) auto;
 +    }
 +}
 +/* phones and tablets: the order of the user, on a tablet in two columns */
@@ -24297,14 +24337,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..88a2a46
+index 0000000..f31a306
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.19",
++    "version": "v0.7.20",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
