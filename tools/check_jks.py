@@ -1313,6 +1313,8 @@ def scenario_mmu_cal(macros, delayed):
         def __init__(self, p, v, units):
             self.p, self.m, self.v, self.units, self.said = p, p['mmu'], v, units, []
             self.broken = ()                    # commands that only give an error: nothing saved
+            self.angle = {}                     # where the servo of a unit stands
+            self.head = {}                      # the toolhead numbers Happy Hare uses now
 
         def save(self, what, gates, value, encoder=False):
             """Like the real one: version 4 has a list for each unit, version 3 one list for all."""
@@ -1337,7 +1339,22 @@ def scenario_mmu_cal(macros, delayed):
                 return
             g, u = self.m['gate'], int(a.get('UNIT', 0))
             rds = self.p['save_variables']['variables'].get('mmu_gear_rotation_distances' if self.v == 3 else 'mmu_unit%d_gear_rotation_distances' % (max(g, 0) // 4)) or []
-            if cmd == 'MMU_CALIBRATE_SELECTOR' and ('AUTO' in a or 'EXTRAPOLATE' in a):
+            sel, sv = self.p['mmu_machine'].get('unit_%d' % u, {}).get('selector_type', 'LinearSelector'), self.p['save_variables']['variables']
+            if sel == 'RotarySelector' and cmd.startswith('MMU_CALIBRATE_') and 'SELECTOR' in cmd:
+                # the first gate gives all by the design, the last one makes them exact
+                self.save('selector_offsets', list(range(4 * u, 4 * u + 4)), 4.0 if 'QUICK' in a else (4.5 if a['GATE'] == str(4 * u) else 4.7))
+            elif sel == 'ServoSelector' and cmd.startswith('MMU_CALIBRATE_') and 'SELECTOR' in cmd:
+                if 'ANGLE' in a:
+                    self.angle[u] = int(a['ANGLE'])
+                elif 'GATE' in a:
+                    self.save('selector_angles', [int(a['GATE'])], self.angle[u])
+            elif cmd == 'MMU_CALIBRATE_SELECTOR_INDEXES':
+                sv['mmu_unit%d_selector_gate_sequence' % u], sv['mmu_unit%d_selector_endstop_widths' % u] = [0, 2, 1, 3], [4.8, 5.1, 5.0, 4.9]
+            elif cmd == 'MMU_CALIBRATE_TOOLHEAD' and 'CUT' in a:
+                self.p['gcode_macro _MMU_CUT_TIP_VARS'].update(blade_pos=41.23, retract_length=36.23)
+            elif cmd == 'MMU_TEST_CONFIG':
+                self.head.update({k.lower(): float(x) for k, x in a.items() if k.startswith('TOOLHEAD_')})
+            elif cmd == 'MMU_CALIBRATE_SELECTOR' and ('AUTO' in a or 'EXTRAPOLATE' in a):
                 self.save('selector_offsets', list(range(4 * u, 4 * u + 4)), 12.5)
             elif cmd == 'MMU_CALIBRATE_GEAR':
                 self.save('gear_rotation_distances', [g], round(22.7 * float(a['MEASURED']) / 100, 4))
@@ -1355,7 +1372,36 @@ def scenario_mmu_cal(macros, delayed):
             self.saves(cmd, a)
             if self.v == 4 and self.units > 1 and cmd in per_unit and 'UNIT' not in a:
                 no('which unit?')
-            if cmd == 'MMU_CALIBRATE_SELECTOR':
+            unit = self.p['mmu_machine'].get('unit_%d' % int(a.get('UNIT', 0)), {})
+            sel = unit.get('selector_type', 'LinearSelector')
+            if cmd.startswith('MMU_CALIBRATE_') and 'SELECTOR' in cmd:
+                want = 'MMU_CALIBRATE_SELECTOR' if self.v == 3 else {'RotarySelector': 'MMU_CALIBRATE_ROTARY_SELECTOR', 'ServoSelector': 'MMU_CALIBRATE_SERVO_SELECTOR',
+                                                                     'IndexedSelector': 'MMU_CALIBRATE_SELECTOR_INDEXES'}.get(sel, 'MMU_CALIBRATE_SELECTOR')
+                if cmd != want or sel in ('VirtualSelector', 'MacroSelector') or (sel == 'IndexedSelector' and self.v == 3):
+                    no('this version has no such command for a ' + sel)
+                if sel in ('RotarySelector', 'ServoSelector') and {'AUTO', 'EXTRAPOLATE'} & set(a):
+                    no('belongs to a linear selector')
+                if sel == 'RotarySelector' and not {'GATE', 'QUICK'} & set(a):
+                    no('which gate?')
+                if sel == 'ServoSelector':
+                    if 'ANGLE' in a:
+                        if 'GATE' in a:
+                            no('version 3 only turns the servo, it does not save')
+                        if not 0 <= int(a['ANGLE']) <= (180 if self.v == 3 else 90):
+                            no('out of range')
+                    elif 'SINGLE' not in a or int(a.get('UNIT', 0)) not in self.angle:
+                        no('the servo was never turned, or it overwrites the other gates')
+            if cmd == 'MMU_TEST_CONFIG':
+                ok = {'TOOLHEAD_EXTRUDER_TO_NOZZLE': 5, 'TOOLHEAD_SENSOR_TO_NOZZLE': 1, 'TOOLHEAD_ENTRY_TO_EXTRUDER': 0, 'TOOLHEAD_RESIDUAL_FILAMENT': 0}
+                for k, x in a.items():
+                    if k.startswith('TOOLHEAD_'):
+                        if float(x) < ok.get(k, 999):
+                            no('must be above')
+                        if {'TOOLHEAD_SENSOR_TO_NOZZLE': 'toolhead', 'TOOLHEAD_ENTRY_TO_EXTRUDER': 'extruder'}.get(k) and self.m['sensors'].get({'TOOLHEAD_SENSOR_TO_NOZZLE': 'toolhead', 'TOOLHEAD_ENTRY_TO_EXTRUDER': 'extruder'}[k]) is None:
+                            no('not available for runtime change')
+                if ('UNIT' in a) != (self.v == 4 and self.units > 1):
+                    no('UNIT only where there are more, and only in version 4')
+            if cmd == 'MMU_CALIBRATE_SELECTOR' and sel.startswith('Linear'):
                 if self.v == 4 and not ('AUTO' in a or 'GATE' in a or 'BYPASS' in a):
                     no('One of AUTO | GATE | BYPASS should be specified')
             elif cmd == 'MMU_CALIBRATE_GEAR':
@@ -1447,7 +1493,7 @@ def scenario_mmu_cal(macros, delayed):
         sent, seen = [], []
         for _ in range(most):
             b = sim.p['gcode_macro _JKS_UI']['buttons']
-            go = [l for l, c in b if l.startswith(('Start:', 'Carry on:', 'Next:', 'Go to gate', 'Measure', 'Run it', 'Save ', 'Tick the', 'I have copied', 'Gate '))]
+            go = [l for l, c in b if not l.endswith('(done)') and l.startswith(('Start:', 'Carry on:', 'Next', 'Go to gate', 'Measure', 'Run it', 'Save ', 'Tick the', 'Keep these', '1. Clean', '2. Used', '3. Cutter', 'Turn the servo', 'It stands at gate', 'Gate '))]
             if not go:
                 go = [l for l in ('Feed 100mm',) if l in names_of(sim)]
             go = [l for l in go if 'Gate test' not in l and 'Swap test' not in l]
@@ -1468,7 +1514,14 @@ def scenario_mmu_cal(macros, delayed):
                 ('touch', 'VirtualSelector', None, 'mmu_gear_touch', {'variable_rotation_distances': False}, {}, ['GEAR', 'BOWDEN']),
                 ('by hand', 'VirtualSelector', None, 'none', {}, {}, ['GEAR', 'BOWDEN MANUAL=1', 'GEAR', 'GEAR', 'GEAR']),
                 ('each tube', 'VirtualSelector', None, 'none', {'variable_bowden_lengths': True, 'variable_rotation_distances': False}, {}, ['GEAR'] + ['BOWDEN MANUAL=1'] * 4),
-                ('no tube', 'LinearSelector', enc, 'none', {'require_bowden_move': False}, {}, ['SELECTOR', 'GEAR', 'ENCODER', 'GATE'])):
+                ('no tube', 'LinearSelector', enc, 'none', {'require_bowden_move': False}, {}, ['SELECTOR', 'GEAR', 'ENCODER', 'GATE']),
+                ('chameleon', 'RotarySelector', enc, 'collision', {}, {}, ['ROTARY_SELECTOR', 'GEAR', 'ENCODER', 'BOWDEN BOWDEN_LENGTH=700', 'GATE']),
+                ('pico', 'ServoSelector', enc, 'collision', {}, {}, ['SERVO_SELECTOR'] * 9 + ['GEAR', 'ENCODER', 'BOWDEN BOWDEN_LENGTH=700', 'GATE']),
+                ('vivid', 'IndexedSelector', enc, 'collision', {}, {}, ['GEAR', 'ENCODER', 'BOWDEN BOWDEN_LENGTH=700', 'GATE'])):
+            if kind == 'ServoSelector':
+                # each gate: turn to the guess, then turn again and save
+                want = ['SERVO_SELECTOR'] * 12 + want[9:]
+            want = [w.replace('ROTARY_', '').replace('SERVO_', '') if v == 3 else w for w in want]
             sim, p = make(v, kind)
             sim.label = 'MMU guide v%d %s' % (v, name)
             p['mmu']['encoder'], p['mmu']['sensors'] = encoder, sensors
@@ -1479,8 +1532,10 @@ def scenario_mmu_cal(macros, delayed):
                 p['save_variables']['variables'].update({'mmu_selector_offsets': [1.0] * 4, 'mmu_gear_rotation_distances': [22.0] * 4, 'mmu_encoder_resolution': 1.0, 'mmu_calibration_bowden_lengths': [700.0] * 4})
             did = [l[14:].split(' #')[0] for l in finger(sim) if l.startswith('MMU_CALIBRATE_')]
             short = [c if c.startswith('BOWDEN') else c.split(' ')[0].replace('GATES', 'GATE') for c in did]
-            if short != want:
+            if [c for c in short if c != 'TOOLHEAD'] != want:
                 err('[%s] did %s, wanted %s' % (sim.label, did, want))
+            if short.count('TOOLHEAD') != (2 if sensors.get('toolhead') is not None else 0):
+                err('[%s] the toolhead twice, clean and used: %s' % (sim.label, did))
             if 'mmu' not in p['save_variables']['variables'].get('jks_cal_done', []):
                 err('[%s] not ticked off: %s' % (sim.label, names_of(sim)))
             sim.step('_JKS_CAL_MMU')
@@ -1567,6 +1622,200 @@ def scenario_mmu_cal(macros, delayed):
         if not names_of(sim)[0].startswith('Start: 1.'):
             err('[MMU guide v%d] the first unit has nothing yet: %s' % (v, names_of(sim)))
 
+    def selectors(v):
+        """The selectors that turn: by a motor, a servo, or with a sensor at every gate."""
+        pre = 'mmu_' if v == 3 else 'mmu_unit0_'
+        sim, p = make(v, 'RotarySelector')
+        sv = p['save_variables']['variables']
+        sim.step('_JKS_CAL_MMU')
+        press(sim, 'Start: 1. Selector (gate positions)')
+        nothing(sim, 'only explains')
+        press(sim, 'Motors off')
+        press(sim, 'It stands at gate 0')
+        title(sim, 'Selector: done')
+        sim.require('do the last gate too', 'the better way')
+        press(sim, 'Again')
+        press(sim, 'It stands at gate 3')
+        title(sim, 'Selector: done')
+        press(sim, 'Again')
+        press(sim, 'Use the sizes of the design')
+        if sv[pre + 'selector_offsets'] != [4.0] * 4:
+            err('[MMU cal v%d] rotary: %s' % (v, sv))
+        # servo: every press turns it, saving turns it there once more and keeps the other gates
+        sim, p = make(v, 'ServoSelector')
+        sv = p['save_variables']['variables']
+        sim.step('_JKS_CAL_MMU')
+        press(sim, 'Start: 1. Selector (gate positions)')
+        nothing(sim, 'only explains')
+        mid = 90 if v == 3 else 45
+        press(sim, 'Turn the servo to %d degrees' % mid)
+        for b in ('-10', '-10', '-10', '+3', '+1', '-1'):
+            press(sim, b)
+        press(sim, 'Save %d degrees for gate 0' % (mid - 27))
+        title(sim, 'Selector: one more in')
+        press(sim, 'Gate 1')
+        press(sim, 'Turn the servo to %d degrees' % (mid - 2))
+        press(sim, 'Save %d degrees for gate 1' % (mid - 2))
+        if sv[pre + 'selector_angles'] != [mid - 27, mid - 2, -1, -1]:
+            err('[MMU cal v%d] servo: %s' % (v, sv))
+        # half way, and past the end of the servo
+        sim.step('_JKS_CAL_MMU_DO STEP=selector G=3')
+        press(sim, 'Turn the servo to %d degrees' % mid)
+        for _ in range(12):
+            press(sim, '+10')
+        top = 180 if v == 3 else 90
+        press(sim, 'Save %d degrees for gate 3' % top)
+        press(sim, 'Gate 2')
+        press(sim, 'Gate 1')                    # do one again
+        press(sim, 'Turn the servo to %d degrees' % (mid - 2))
+        press(sim, '+1')
+        press(sim, 'Save %d degrees for gate 1' % (mid - 1))
+        title(sim, 'Selector: one more in')
+        for bad in ('', 'abc', '-5', '9999'):
+            sim.out.clear(); sim.log.clear()
+            sim.step('_JKS_CAL_MMU_RUN STEP=selector GO=here G=1 A=' + bad)
+            nothing(sim, 'typed ' + bad)
+        # angles in the config file count too
+        sim, p = make(v, 'ServoSelector')
+        own(p, v)['selector_gate_angles' if v == 3 else 'servo_gate_angles'] = (10, 30, 50, 70)
+        sim.step('_JKS_CAL_MMU')
+        if '1. Selector (gate positions) (done)' not in names_of(sim):
+            err('[MMU cal v%d] angles in the config file: %s' % (v, names_of(sim)))
+        if v == 4:
+            sim, p = make(v, 'IndexedSelector')
+            sv = p['save_variables']['variables']
+            # what Happy Hare puts there itself at the start
+            sv['mmu_unit0_selector_gate_sequence'], sv['mmu_unit0_selector_endstop_widths'] = [0, 2, 1, 3], [5.0] * 4
+            sim.step('_JKS_CAL_MMU')
+            press(sim, '1. Selector (order of the gates) (Happy Hare does it)')
+            press(sim, 'Measure it')
+            title(sim, 'Selector: done')
+            sim.changer.broken = ('MMU_CALIBRATE_SELECTOR_INDEXES',)
+            sv['mmu_unit0_selector_endstop_widths'] = [5.0] * 4
+            sim.step('_JKS_CAL_MMU_RUN STEP=selector GO=index')
+            title(sim, 'Selector: not saved')
+        # the second unit, each kind
+        for kind, label in (('RotarySelector', 'It stands at gate 4'), ('ServoSelector', 'Turn the servo to %d degrees' % mid)) + ((('IndexedSelector', 'Measure it'),) if v == 4 else ()):
+            sim, p = make(v, kind, units=2)
+            sim.step('_JKS_CAL_MMU_DO STEP=selector')
+            press(sim, '1: unit1')
+            press(sim, label)
+            if kind == 'ServoSelector':
+                press(sim, 'Save %d degrees for gate 4' % mid)
+                press(sim, 'Gate 5')
+                title(sim, 'gate 5')
+            sim.step('_JKS_CAL_MMU U=0')
+            if kind != 'IndexedSelector' and not names_of(sim)[0].startswith('Start: 1.'):
+                err('[MMU cal v%d] %s: the first unit has nothing yet: %s' % (v, kind, names_of(sim)))
+
+    def toolhead(v):
+        """The toolhead numbers: only in the console of Happy Hare, kept by JKS, given back at every start."""
+        def fresh(**kw):
+            sim, p = make(v, 'VirtualSelector', **kw)
+            s = p['configfile']['settings']
+            conf = s['mmu'] if v == 3 else s.setdefault('mmu_toolhead default', {})
+            conf.update(toolhead_extruder_to_nozzle=72.0, toolhead_sensor_to_nozzle=62.0, toolhead_entry_to_extruder=8.0, toolhead_residual_filament=0.0)
+            s['gcode_macro _mmu_cut_tip_vars'] = {'variable_blade_pos': '37.5', 'variable_retract_length': '32.5'}
+            p['mmu'].update(gate=0, sensors={'toolhead': False, 'extruder': False})
+            return sim, p, conf, sim.changer.head, p['save_variables']['variables']
+        sim, p, conf, head, sv = fresh()
+        sim.step('_JKS_CAL_MMU_DO STEP=toolhead')
+        press(sim, '1. Clean nozzle, right after a cold pull')
+        sim.require('MMU_CALIBRATE_TOOLHEAD CLEAN=1', 'measures')
+        sim.require('the toolhead numbers of Happy Hare stand above. PART=clean U=0', 'JKS Deck waits for this line')
+        # by hand, as in Mainsail
+        press(sim, 'Extruder gears to nozzle: 72.0 mm')
+        for b in ('+1', '-0.1', '-0.1', '+10', '-10'):
+            press(sim, b)
+        press(sim, 'OK')
+        nothing(sim, 'only counts')
+        press(sim, 'Toolhead sensor to nozzle: 62.0 mm')
+        press(sim, '-1')
+        press(sim, 'OK')
+        press(sim, 'Keep these numbers')
+        if [head.get(k) for k in ('toolhead_extruder_to_nozzle', 'toolhead_sensor_to_nozzle', 'toolhead_entry_to_extruder')] != [72.8, 61.0, 8.0]:
+            err('[MMU toolhead v%d] by hand: %s' % (v, head))
+        press(sim, 'Next')
+        press(sim, '2. Used nozzle, with the leftover in it')
+        # JKS Deck sends what it read, two devices at the same time, and a bit under nothing
+        for _ in range(2):
+            sim.step('_JKS_CAL_MMU_HEARD PART=dirty U=0 RES=-0.3 ENTRY=8.4')
+            title(sim, 'Toolhead: saved')
+        press(sim, 'Next')
+        title(sim, 'Happy Hare calibration')
+        sim.step('_JKS_CAL_MMU_DO STEP=toolhead')
+        press(sim, '3. Cutter, hold the blade in by hand')
+        title(sim, 'Toolhead: saved')
+        press(sim, 'Next')
+        # after a restart
+        def restart():
+            head.clear()
+            p['gcode_macro _MMU_CUT_TIP_VARS'].update(blade_pos=37.5, retract_length=32.5)
+            sim.out.clear(); sim.log.clear()
+            sim.step('_JKS_MMU_HEAD_APPLY')
+        restart()
+        want = {'toolhead_extruder_to_nozzle': 72.8, 'toolhead_sensor_to_nozzle': 61.0, 'toolhead_entry_to_extruder': 8.4, 'toolhead_residual_filament': 0.0}
+        if head != want or float(p['gcode_macro _MMU_CUT_TIP_VARS']['blade_pos']) != 41.2:
+            err('[MMU toolhead v%d] after a restart: %s %s' % (v, head, p['gcode_macro _MMU_CUT_TIP_VARS']))
+        # a sensor that is switched off: nothing that Happy Hare refuses
+        p['mmu']['sensors'] = {'toolhead': None}
+        restart()
+        p['mmu']['sensors'] = {'toolhead': False, 'extruder': False}
+        # somebody wrote a number in the config file: that one wins, the others stay
+        conf['toolhead_sensor_to_nozzle'] = 60.5
+        restart()
+        if 'toolhead_sensor_to_nozzle' in head or head.get('toolhead_extruder_to_nozzle') != 72.8 or not sim.saw('the config file has other numbers'):
+            err('[MMU toolhead v%d] config file changed: %s' % (v, head))
+        restart()
+        if sim.saw('the config file has other numbers'):
+            err('[MMU toolhead v%d] says it every time' % v)
+        # back to the config file
+        sim.step('_JKS_CAL_MMU_HEAD U=0')
+        press(sim, 'Back to the config file')
+        if head.get('toolhead_extruder_to_nozzle') != 72.0 or float(p['gcode_macro _MMU_CUT_TIP_VARS']['blade_pos']) != 37.5 or sv['jks_mmu_head']:
+            err('[MMU toolhead v%d] back to the file: %s %s' % (v, head, sv['jks_mmu_head']))
+        restart()
+        if head:
+            err('[MMU toolhead v%d] forgotten, but sent %s' % (v, head))
+        # nothing measured, or nonsense: nothing saved
+        for args in ('PART=clean', 'PART=cut', 'PART=clean E2N=abc S2N=60', 'PART=clean E2N=2 S2N=60', 'PART=dirty RES=-20', 'PART=dirty RES=900', ''):
+            sim.out.clear(); sim.log.clear()
+            sim.step('_JKS_CAL_MMU_HEARD U=0 ' + args)
+            title(sim, 'Toolhead: not saved')
+            nothing(sim, args)
+        sim.step('_JKS_CAL_MMU_HEARD PART=clean U=0 WHY="Not homed. Use MMU_HOME"')
+        sim.require('It said: Not homed. Use MMU_HOME', 'the reason, without the console')
+        # not in a print
+        p['print_stats']['state'] = 'printing'
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_CAL_MMU_HEARD U=0 PART=clean E2N=70 S2N=60')
+        nothing(sim, 'in a print')
+        if sv['jks_mmu_head']:
+            err('[MMU toolhead v%d] saved in a print' % v)
+        # nobody measured: the start sends nothing. An old "I have copied them" still counts
+        sim, p, conf, head, sv = fresh()
+        sim.step('_JKS_MMU_HEAD_APPLY')
+        nothing(sim, 'nothing kept')
+        sv['jks_mmu_kept'] = ['toolhead0']
+        sim.step('_JKS_CAL_MMU')
+        if not any('Toolhead distances (done)' in n for n in names_of(sim)):
+            err('[MMU toolhead v%d] copied by hand before: %s' % (v, names_of(sim)))
+        # two units
+        sim, p, conf, head, sv = fresh(units=2)
+        if v == 4:
+            p['configfile']['settings'].update({'mmu_unit unit1': {'toolhead': 'Second'}, 'mmu_toolhead second': {'toolhead_extruder_to_nozzle': 50.0}})
+        p['mmu']['gate'] = 4
+        sim.step('_JKS_CAL_MMU_DO STEP=toolhead U=1')
+        press(sim, '1. Clean nozzle, right after a cold pull')
+        sim.step('_JKS_CAL_MMU_HEARD PART=clean U=1 E2N=55.5 S2N=44.4')
+        sim.out.clear(); sim.log.clear()
+        sim.step('_JKS_MMU_HEAD_APPLY')
+        sim.require('toolhead_extruder_to_nozzle=55.5', 'second unit')
+        if v == 4:
+            sim.require('UNIT=1', 'second unit')
+        if set(sv['jks_mmu_head']) != {'v3' if v == 3 else 'Second'}:
+            err('[MMU toolhead v%d] two units: %s' % (v, sv['jks_mmu_head']))
+
     for v in (3, 4):
         # selector
         sim, p = make(v)
@@ -1635,18 +1884,22 @@ def scenario_mmu_cal(macros, delayed):
             p['mmu']['sensors'], p['mmu']['gate'] = sensors, 0
             sim.step('_JKS_CAL_MMU_DO STEP=toolhead')
             labels = [b[0] for b in p['gcode_macro _JKS_UI']['buttons']]
-            if len(labels) != (1 if cut is None else 4):
+            if len(labels) != (1 if cut is None else 3):
                 err('[MMU cal v%d] %s: %s' % (v, name, labels))
-        # other selectors have no button that can only fail
-        for kind, text in (('VirtualSelector', 'no selector to calibrate'), ('MacroSelector', 'no selector to calibrate'),
-                           ('RotarySelector', 'MMU_CALIBRATE_SELECTOR.' if v == 3 else 'MMU_CALIBRATE_ROTARY_SELECTOR.'),
-                           ('ServoSelector', 'MMU_CALIBRATE_SELECTOR.' if v == 3 else 'MMU_CALIBRATE_SERVO_SELECTOR.'),
-                           ('IndexedSelector', 'no selector to calibrate' if v == 3 else 'MMU_CALIBRATE_SELECTOR_INDEXES.')):
+        # a changer without a selector has no button that can only fail
+        for kind in ('VirtualSelector', 'MacroSelector') + (('IndexedSelector',) if v == 3 else ()):
             sim, p = make(v, kind)
             sim.step('_JKS_CAL_MMU_DO STEP=selector')
-            sim.require(text, kind)
+            sim.require('no selector to calibrate', kind)
             if len(p['gcode_macro _JKS_UI']['buttons']) != 1:
                 err('[MMU cal v%d] %s has buttons that fail' % (v, kind))
+            sim.out.clear(); sim.log.clear()
+            for go in ('off', 'auto', 'first', 'last', 'quick', 'angle A=20', 'here A=20', 'index'):
+                sim.step('_JKS_CAL_MMU_RUN STEP=selector GO=' + go)
+            if [l for l in sim.log if l.startswith('MMU_CAL')]:
+                err('[MMU cal v%d] %s calibrates nothing: %s' % (v, kind, sim.log))
+        selectors(v)
+        toolhead(v)
         # two units: asks which one, and says so in every command
         sim, p = make(v, units=2)
         sim.step('_JKS_CAL_MMU_DO STEP=selector')
@@ -2067,7 +2320,7 @@ def scenario_bug_report(macros, delayed):
     sim.step('JKS_BUG_REPORT WHAT="purge line too short"')
     sim.require('==== JKS diagnostics', 'diagnostics run first')
     sim.require('/issues/new?template=bug_report.yml', 'issue form link')
-    sim.require('jks_version=0.7.14-macro', 'version in the link')
+    sim.require('jks_version=0.7.15-macro', 'version in the link')
     sim.require('title=%5Bbug%5D%20purge%20line%20too%20short', 'title is encoded')
     sim.require('engine_version=not%20running', 'Engine not running is said')
     sim.require('Copy the', 'no Engine: copy the block')

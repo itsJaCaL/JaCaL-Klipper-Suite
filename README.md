@@ -24,7 +24,7 @@ Every feature in detail: [Everything JKS does](docs/FEATURES.md).
 
 **When do I use it?** On a new printer, after changing a part, or when your prints could look better. Klipper has to run already. JKS is not for printers with Marlin.
 
-> **This is a public beta** (JKS Macro 0.7.14, JKS Engine 0.6.15). Expect bugs, keep a copy of your `printer.cfg`, and stay with the printer the first few times. [What has hardly been tested yet](docs/FEATURES.md#hardly-tested-yet)
+> **This is a public beta** (JKS Macro 0.7.15, JKS Engine 0.6.15). Expect bugs, keep a copy of your `printer.cfg`, and stay with the printer the first few times. [What has hardly been tested yet](docs/FEATURES.md#hardly-tested-yet)
 
 ## The three parts
 

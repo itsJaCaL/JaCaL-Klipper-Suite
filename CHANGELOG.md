@@ -2,6 +2,20 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.15: the Happy Hare guide does every selector, and keeps the toolhead numbers
+
+Tested on made-up changers with Happy Hare 3 and 4, not on a real one yet.
+
+- **Rotary selector** (3D Chameleon and others): line up the first gate by hand, then the last one for a better fit. Or let Happy Hare use the sizes of the design.
+- **Servo selector** (PicoMMU): buttons turn the servo until a gate is right, then you save that gate and go to the next. It stays inside the limits of your servo.
+- **Indexed selector** (BTT ViViD): nothing to line up. On Happy Hare 4 one button measures the order of the gates.
+- **Toolhead numbers without the console.** Happy Hare only writes them in the console and forgets them at a restart. JKS Deck now reads them by itself. JKS saves them, and gives them back to Happy Hare at every start. The cutter numbers too.
+- When nothing was measured, JKS Deck shows the reason Happy Hare gave.
+- In Mainsail or Fluidd you set the numbers with buttons.
+- JKS Deck no longer shows the hint to type `JKS_PICK`.
+- You can see and change them in the toolhead step, or go back to your config file. If you later write another number in the config file, JKS uses that one.
+- Update: **jks** and **JKS Deck** in the update list. Klipper restarts.
+
 ## 0.7.14: make your own look for JKS Deck, and share it
 
 Tested in a browser on a PC, in PC, tablet and phone sizes. Not on a real printer, phone or touch screen yet.

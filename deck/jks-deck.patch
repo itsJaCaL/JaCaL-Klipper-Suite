@@ -11680,10 +11680,10 @@ index 0000000..0661732
 +</script>
 diff --git a/src/components/jks/TheJksNotice.vue b/src/components/jks/TheJksNotice.vue
 new file mode 100644
-index 0000000..50a917d
+index 0000000..7695aaf
 --- /dev/null
 +++ b/src/components/jks/TheJksNotice.vue
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,166 @@
 +<template>
 +    <v-snackbar
 +        :value="shown"
@@ -11722,6 +11722,7 @@ index 0000000..50a917d
 +import JksMixin from '@/components/mixins/jks'
 +import JksForm from '@/components/jks/JksForm.vue'
 +import { buildNotice, Form, Notice, readText } from '@/jks/popupText'
++import { measuredToolhead } from '@/jks/toolhead'
 +import { ServerStateEvent } from '@/store/server/types'
 +import { mdiCloseThick } from '@mdi/js'
 +
@@ -11759,6 +11760,15 @@ index 0000000..50a917d
 +        return this.notice?.id ?? ''
 +    }
 +
++    /** Toolhead numbers Happy Hare measured while this page was open */
++    get measured(): string {
++        const found = measuredToolhead(this.events)
++        if (!found) return ''
++        const index = (id: string) => this.events.findIndex((event) => event.id === id)
++
++        return index(found.id) > index(this.from) ? found.id : ''
++    }
++
 +    /** In the console you can read it already */
 +    get shown(): boolean {
 +        return this.id !== '' && this.id !== this.closed && this.$route.path !== '/console'
@@ -11791,6 +11801,13 @@ index 0000000..50a917d
 +        if (events === this.store) return
 +        this.store = events
 +        this.from = events[events.length - 1]?.id ?? ''
++    }
++
++    /** Nobody has to copy them: JKS keeps them */
++    @Watch('measured')
++    keepMeasured() {
++        const found = this.measured ? measuredToolhead(this.events) : null
++        if (found) this.$store.dispatch('printer/sendGcode', found.command)
 +    }
 +
 +    @Watch('id')
@@ -17874,7 +17891,7 @@ index 0000000..441ce25
 +}
 diff --git a/src/jks/popupText.ts b/src/jks/popupText.ts
 new file mode 100644
-index 0000000..938496a
+index 0000000..9a2e5b3
 --- /dev/null
 +++ b/src/jks/popupText.ts
 @@ -0,0 +1,750 @@
@@ -18549,8 +18566,8 @@ index 0000000..938496a
 +    date: Date
 +}
 +
-+/** The temperatures an old firmware or a slicer asks for all the time */
-+const NOISE = /^(ok )?(B|T\d?|C):-?\d|^ok$|^echo: *$/
++/** The temperatures an old firmware or a slicer asks for all the time, and a hint for screens without popups */
++const NOISE = /^(ok )?(B|T\d?|C):-?\d|^ok$|^echo: *$|^JKS: no popup on screen\?/
 +const clean = (message: string): string => message.replace(/^\/\/ ?/gm, '').trimEnd()
 +const spoken = (events: Said[]): string[] =>
 +    events
@@ -20780,6 +20797,62 @@ index 0000000..2c76c52
 +
 +A file from someone else goes through the same `readTheme`, plus `readBoard`. It can't take the place of a theme in this
 +folder. To add a good one here, save its file, take out `board` and give it a number.
+diff --git a/src/jks/toolhead.ts b/src/jks/toolhead.ts
+new file mode 100644
+index 0000000..3156988
+--- /dev/null
++++ b/src/jks/toolhead.ts
+@@ -0,0 +1,50 @@
++import { ServerStateEvent } from '@/store/server/types'
++
++type Said = Pick<ServerStateEvent, 'message' | 'type'> & { id: string }
++
++/** JKS says these around a measurement, because Happy Hare writes its numbers in the console only */
++const START = /JKS: Happy Hare measures the toolhead now\./
++const END = /JKS: the toolhead numbers of Happy Hare stand above\. PART=(clean|dirty) U=(\d+)/
++const NUMBER = /> toolhead_(\w+): (-?\d+(?:\.\d+)?)/g
++const NAMES: Record<string, string> = {
++    extruder_to_nozzle: 'E2N',
++    sensor_to_nozzle: 'S2N',
++    entry_to_extruder: 'ENTRY',
++    residual_filament: 'RES',
++}
++const MOST = 200
++
++/** Only what a macro takes inside quotes */
++function plain(text: string): string {
++    return text
++        .replace(/<[^>]*>/g, '')
++        .replace(/^(!!|\/\/) ?/, '')
++        .replace(/[^\w .,:()/-]+/g, ' ')
++        .replace(/\s+/g, ' ')
++        .trim()
++        .slice(0, MOST)
++}
++
++/** The command that gives JKS the toolhead numbers Happy Hare just measured, or the reason why there are none */
++export function measuredToolhead(events: Said[]): { id: string; command: string } | null {
++    const end = events.findLastIndex(({ type, message }) => type === 'response' && END.test(message))
++    if (end < 0) return null
++    const start = events.slice(0, end).findLastIndex(({ message }) => START.test(message))
++    if (start < 0) return null
++
++    const [, part, unit] = END.exec(events[end].message)!
++    const said = events.slice(start + 1, end).filter(({ type }) => type === 'response')
++    const numbers = new Map<string, string>()
++    for (const { message } of said)
++        for (const [, name, value] of message.matchAll(NUMBER)) if (NAMES[name]) numbers.set(NAMES[name], value)
++
++    const words = [`_JKS_CAL_MMU_HEARD PART=${part} U=${unit}`]
++    numbers.forEach((value, name) => words.push(`${name}=${value}`))
++    if (!numbers.size) {
++        const errors = said.filter(({ message }) => message.startsWith('!!'))
++        const why = plain((errors[0] ?? said[said.length - 1])?.message ?? '')
++        if (why) words.push(`WHY="${why}"`)
++    }
++
++    return { id: events[end].id, command: words.join(' ') }
++}
 diff --git a/src/locales/en.json b/src/locales/en.json
 index 0a6b3da..18f1b49 100644
 --- a/src/locales/en.json
@@ -23843,14 +23916,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..ddd1384
+index 0000000..64cfae7
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.14",
++    "version": "v0.7.15",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts
@@ -26398,10 +26471,10 @@ index 0000000..d5f455e
 +})
 diff --git a/tests/jks/popupText.spec.ts b/tests/jks/popupText.spec.ts
 new file mode 100644
-index 0000000..2141548
+index 0000000..c0d14b0
 --- /dev/null
 +++ b/tests/jks/popupText.spec.ts
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,244 @@
 +import { describe, expect, it } from 'vitest'
 +import { answerLines, buildNotice, fillIn, readText } from '@/jks/popupText'
 +
@@ -26613,6 +26686,8 @@ index 0000000..2141548
 +        const press = line('_JKS_X', 0, 'command')
 +        expect(buildNotice([press, line('// JKS: done', 1), line('// action:prompt_begin Done', 1)])).toBeNull()
 +        expect(buildNotice([press, line('// JKS: layer 7', 60)])).toBeNull()
++        const hint = line('// JKS: no popup on screen? Type JKS_PICK to see the choices.', 1)
++        expect(buildNotice([press, line('// action:prompt_begin Done', 1), hint])).toBeNull()
 +        expect(buildNotice([press, line('// Klipper state: Ready', 1)])).toBeNull()
 +        expect(buildNotice([line('// JKS: nobody pressed', 1)])).toBeNull()
 +        expect(buildNotice([line('JKS_BUG_REPORT', 0, 'command'), line('// JKS: report', 1)])).toBeNull()
@@ -27292,6 +27367,64 @@ index 0000000..9782f42
 +        }
 +        expect(keepSide('#102030', false)).toBe('#102030')
 +        expect(keepSide('#f0f0ff', true)).toBe('#f0f0ff')
++    })
++})
+diff --git a/tests/jks/toolhead.spec.ts b/tests/jks/toolhead.spec.ts
+new file mode 100644
+index 0000000..38546e3
+--- /dev/null
++++ b/tests/jks/toolhead.spec.ts
+@@ -0,0 +1,52 @@
++import { describe, expect, it } from 'vitest'
++import { measuredToolhead } from '@/jks/toolhead'
++
++let id = 0
++const said = (message: string, type: 'response' | 'command' = 'response') => ({ id: `${id++}`, message, type })
++const start = () => said('// JKS: Happy Hare measures the toolhead now.')
++const end = (part = 'clean', unit = 0) =>
++    said(`// JKS: the toolhead numbers of Happy Hare stand above. PART=${part} U=${unit}`)
++const line = '-----------------------------------------------\n'
++
++describe('toolhead numbers of Happy Hare', () => {
++    it('reads a clean nozzle', () => {
++        const events = [
++            said('_JKS_CAL_MMU_RUN STEP=toolhead GO=clean', 'command'),
++            start(),
++            said('// Measuring clean toolhead dimensions after cold pull...'),
++            said('// Measured toolhead_extruder_to_nozzle: 99.9'),
++            said(
++                `// ${line}// Calibration Results (clean nozzle):\n// > toolhead_extruder_to_nozzle: 72.3 (currently: 70.0)\n// > toolhead_sensor_to_nozzle: 61.8 (currently: 62.0)\n// > toolhead_entry_to_extruder: 8.1 (currently: 8.0)\n// ${line}`
++            ),
++            said('// New toolhead calibration active until restart.'),
++            end(),
++        ]
++        expect(measuredToolhead(events)).toEqual({
++            id: events[6].id,
++            command: '_JKS_CAL_MMU_HEARD PART=clean U=0 E2N=72.3 S2N=61.8 ENTRY=8.1',
++        })
++    })
++
++    it('reads a used nozzle of the second unit, also a bit under nothing', () => {
++        const events = [start(), said('// > toolhead_residual_filament: -0.4 (currently: 0.0)'), end('dirty', 1)]
++        expect(measuredToolhead(events)?.command).toBe('_JKS_CAL_MMU_HEARD PART=dirty U=1 RES=-0.4')
++    })
++
++    it('uses only the last measurement', () => {
++        const events = [start(), said('// > toolhead_residual_filament: 3.0'), end('dirty'), start(), end('dirty')]
++        expect(measuredToolhead(events)?.command).toBe('_JKS_CAL_MMU_HEARD PART=dirty U=0')
++    })
++
++    it('gives the reason when nothing was measured, without anything that could be a command', () => {
++        const events = [start(), said('!! Failed: "probe" didn\'t <b>hit</b>\nG28; M112 {x}'), said('// later'), end()]
++        expect(measuredToolhead(events)?.command).toBe(
++            '_JKS_CAL_MMU_HEARD PART=clean U=0 WHY="Failed: probe didn t hit G28 M112 x"'
++        )
++    })
++
++    it('keeps quiet when nothing was measured or it still runs', () => {
++        expect(measuredToolhead([])).toBeNull()
++        expect(measuredToolhead([start(), said('// > toolhead_sensor_to_nozzle: 61.8')])).toBeNull()
++        expect(measuredToolhead([said('// > toolhead_sensor_to_nozzle: 61.8'), end()])).toBeNull()
 +    })
 +})
 diff --git a/tests/plugins/jsonRpcSocket.spec.ts b/tests/plugins/jsonRpcSocket.spec.ts
