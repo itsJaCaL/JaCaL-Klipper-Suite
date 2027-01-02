@@ -7009,10 +7009,10 @@ index 0000000..b535e6e
 +}
 diff --git a/src/assets/styles/looks/own.css b/src/assets/styles/looks/own.css
 new file mode 100644
-index 0000000..9516cb5
+index 0000000..710a262
 --- /dev/null
 +++ b/src/assets/styles/looks/own.css
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,591 @@
 +/* A board the user made, see src/jks/ownBoard.ts and the page Edit look. Every box stands alone in its own place, and
 +   grows and shrinks with it. What does not fit scrolls. */
 +@media (min-width: 1100px) {
@@ -7097,13 +7097,71 @@ index 0000000..9516cb5
 +    .jks-look .deck-board--own .deck-job__files > :not(.deck-files) {
 +        flex: none;
 +    }
++    /* the buttons of Macros and Move fill their box, whatever size it has */
++    .jks-look .deck-board--own .deck-box--macros {
++        display: flex;
++        flex-direction: column;
++    }
 +    .jks-look .deck-board--own .deck-macros {
-+        display: grid;
-+        grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--deck-text) * 7)), 1fr));
++        display: flex;
++        flex: 1;
++        flex-wrap: wrap;
 +        gap: 6px;
 +    }
 +    .jks-look .deck-board--own .deck-macros button {
++        flex: 1 1 calc(var(--deck-text) * 7);
 +        min-width: 0;
++    }
++    .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__pad {
++        --deck-key: clamp(36px, min(25cqh, 13cqw), 150px);
++        align-self: stretch;
++        grid-auto-rows: minmax(36px, 1fr);
++    }
++    .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__pad button {
++        font-size: clamp(13px, min(7cqh, 3cqw), 24px);
++    }
++    /* an icon has its size on itself */
++    .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__pad :is(.v-icon, .v-icon svg) {
++        width: clamp(16px, min(13cqh, 5cqw), 52px) !important;
++        height: clamp(16px, min(13cqh, 5cqw), 52px) !important;
++    }
++}
++/* high enough for big buttons in rows of three */
++@media (min-width: 1100px) {
++    @container (min-width: 520px) and (min-height: 240px) {
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__extra button:not(.deck-choose) {
++            flex: 1 1 30%;
++            font-size: clamp(var(--deck-text), min(7cqh, 2.6cqw), 26px);
++        }
++    }
++}
++/* room beside the arrows: the steps and your own buttons share it */
++@media (min-width: 1100px) {
++    @container deck-move (min-width: 24em) {
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__side {
++            padding-right: 50px;
++        }
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__steps {
++            margin-right: -50px;
++        }
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__steps button {
++            flex: 1;
++            min-height: clamp(30px, 15cqh, 70px);
++        }
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__extra {
++            align-content: stretch;
++        }
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__extra button {
++            flex: 1 1 auto;
++        }
++        /* the pencil out of the way, in the corner */
++        .jks-look:not(.t-pad-cross) .deck-board--own .deck-move__extra .deck-choose {
++            position: absolute;
++            top: 8px;
++            right: 12px;
++            width: 40px;
++            min-height: 32px;
++        }
 +    }
 +}
 +/* a narrow box for the nozzle or the bed: no room for the word "set" */
@@ -24180,14 +24238,14 @@ index ee4c38f..50dd3b2 100644
      private stopHeartbeat(): void {
 diff --git a/src/plugins/release.json b/src/plugins/release.json
 new file mode 100644
-index 0000000..c412b31
+index 0000000..b7b9c4e
 --- /dev/null
 +++ b/src/plugins/release.json
 @@ -0,0 +1,6 @@
 +{
 +    "project_name": "JaCaL-Klipper-Suite",
 +    "project_owner": "itsJaCaL",
-+    "version": "v0.7.17",
++    "version": "v0.7.18",
 +    "asset_name": "jks-deck.zip"
 +}
 diff --git a/src/plugins/router.ts b/src/plugins/router.ts

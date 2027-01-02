@@ -2,6 +2,16 @@
 
 Older versions are described in [ROADMAP.md](ROADMAP.md).
 
+## 0.7.18: Move and Macros fill their box on your own board
+
+Tested in a browser on a PC, with a demo printer. Not on a real printer yet.
+
+- **On a board you made with Edit look**, the buttons of **Move** and **Macros** stayed small, however big you made the box. Now they fill it: bigger arrows, and your own buttons in rows.
+- The pencil that picks the buttons of Move is now in the corner of the box.
+- The 8-Bit look keeps its own cross of arrows. Only its Macros box fills up.
+- The boards that come with the looks, and the boards on a phone, are the same as before.
+- After updating JKS Deck, reload the page.
+
 ## 0.7.17: no more "Timer too close" from JKS on a slow pad
 
 **On a Nebula Pad or another rooted Creality: get this one, and run the installer again.** The Update button alone is not enough for this fix.
